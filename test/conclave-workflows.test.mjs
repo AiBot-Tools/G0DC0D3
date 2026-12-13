@@ -31,6 +31,14 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
     async turn(ctx) {
       const prompt = ctx.task.objective;
       calls.push({ role, prompt, kind: 'turn' });
+      if (prompt.includes('You are the team lead.')) {
+        assert.doesNotMatch(prompt, /Specialist 2/);
+        return { type: 'message', text: 'Specialist 1: inspect the queue timeout.', finish: 'done' };
+      }
+      if (prompt.includes('You are Specialist 1.')) {
+        assert.match(prompt, /inspect the queue timeout/);
+        return { type: 'message', text: 'QUEUE_REPORT: recommend a 30s timeout.', finish: 'done' };
+      }
       if (prompt.includes('LEAD DRAFTER')) {
         assert.equal(role, 'drafter');
         if (failDraft) throw new Error('Draft model offline');
@@ -45,6 +53,10 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
     async draft(messages) {
       const prompt = messages.map(m => m.content).join('\n');
       calls.push({ role, prompt, kind: 'synthesis' });
+      if (prompt.includes('Return as the team lead')) {
+        assert.match(prompt, /QUEUE_REPORT/);
+        return { type: 'message', text: 'Proposed timeout 30s. Checks NOT RUN.', finish: 'done' };
+      }
       assert.equal(role, 'finalizer');
       assert.match(prompt, /DRAFT_ARTIFACT/);
       assert.match(prompt, /test-planner_FINDINGS/);
@@ -73,13 +85,22 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
   try {
     await t.test('catalog exposes actual eligible models and rejects invalid requests before task creation', async () => {
       const meta = await request('/api/conclave/workflows');
-      assert.deepEqual(meta.json.workflows.map(w => w.id), ['pair-review', 'independent-audit', 'draft-review']);
+      assert.deepEqual(meta.json.workflows.map(w => w.id), ['pair-review', 'independent-audit', 'draft-review', 'lead-team']);
       assert.equal(meta.json.workflows.find(w => w.id === 'draft-review').slots.length, 4);
       assert.equal(meta.json.providers.length, 4);
       const before = app.runtime.store.listTaskSummaries().length;
       assert.equal((await request('/api/conclave/run', { ...payload, workflowId: 'unknown' })).status, 400);
       assert.equal((await request('/api/conclave/run', { ...payload, workflowAssignments: { finalizer: 'missing' } })).status, 400);
       assert.equal(app.runtime.store.listTaskSummaries().length, before);
+    });
+    await t.test('a pinned specialist does not replace the automatic lead on a new chat', async () => {
+      calls.length = 0;
+      const task = await run({ workflowId: 'lead-team', specialistCount: 1,
+        providerIds: ['local:drafter'], workflowAssignments: { 'specialist-1': 'local:reviewer' } });
+      assert.equal(task.conclaveState.phase, 'Completed', JSON.stringify(task.blocker));
+      assert.deepEqual(calls.map(c => c.role), ['drafter', 'reviewer', 'drafter']);
+      assert.equal(task.conclaveState.synthesisProviderId, 'local:drafter');
+      assert.equal(task.conclaveState.specialists.length, 2);
     });
     await t.test('one draft precedes both independent checks; finalizer receives their evidence', async () => {
       calls.length = 0;

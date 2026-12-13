@@ -24,6 +24,7 @@
   const chamberNoteDraftKey = (sectionId, scope = chamberDraftScope()) => `${scope}::${sectionId}`;
   let activeTemplateId = null;
   let forceShowLaunchpad = false;
+  let openedFromSidebar = false;
 
 
   let isOpenState = false;
@@ -190,7 +191,7 @@
         <span class="conclave-mode-pill" id="conclave-mode-pill">Standby</span>
         <div class="conclave-stat"><span class="conclave-stat-label">Active</span><strong id="conclave-stat-active">0</strong></div>
         <div class="conclave-stat"><span class="conclave-stat-label">Done</span><strong id="conclave-stat-done">0</strong></div>
-        <div class="conclave-stat"><span class="conclave-stat-label">Calls</span><strong id="conclave-stat-calls">0</strong></div>
+        <div class="conclave-stat"><span class="conclave-stat-label" id="conclave-calls-label">Calls</span><strong id="conclave-stat-calls">0</strong></div>
         <div class="conclave-stat"><span class="conclave-stat-label">Overlaps</span><strong id="conclave-stat-conflicts">0</strong></div>
         <div class="conclave-stat hidden" id="conclave-stat-cost-wrap"><span class="conclave-stat-label">Cost</span><strong id="conclave-stat-cost">$0.000</strong></div>
       </div>
@@ -920,7 +921,7 @@
       if (activeLens === 'timeline') drawTimeline();
     });
 
-    window.G0DConclaveWorkflows?.mount(document.getElementById('conclave-workflow-picker'));
+    window.G0DConclaveWorkflows?.mount(document.getElementById('conclave-workflow-picker'), openedFromSidebar ? 'lead-team' : undefined);
     renderLaunchpadControls();
     return dock;
   }
@@ -1072,14 +1073,9 @@
     dock.querySelector('#conclave-view-timeline')?.classList.toggle('hidden', activeLens !== 'timeline');
     dock.querySelector('#conclave-view-roster')?.classList.toggle('hidden', activeLens !== 'roster');
     dock.querySelector('#conclave-view-ranks')?.classList.toggle('hidden', activeLens !== 'ranks');
-    if (activeLens === 'chamber') renderChamber();
-    if (activeLens === 'stage') { drawStage(); startLoop(); }
-    if (activeLens === 'cards') renderCards();
-    if (activeLens === 'timeline') drawTimeline();
-    renderLiveTicker();
     if (activeLens === 'roster') loadRoster();
     if (activeLens === 'ranks') loadLeaderboard();
-    updateReplayBar();
+    renderAll();
   }
 
   function selectWorker(workerId) {
@@ -1098,7 +1094,18 @@
     }
   }
 
-  function canReplay(src = data) {
+  // Stage follows the latest guided run. Cards and Timeline keep the whole chat.
+  function stageSnapshot() {
+    const cs = data?.conclaveSession;
+    if (activeLens !== 'stage' || data?.mode !== 'swarm' || !cs?.workflowId || !cs.runId || demoMode) return data;
+    const all = data.workers || [];
+    if (!cs.active && all.at(-1)?.conclaveRunId !== cs.runId) return data;
+    if (all.some(w => w.conclaveRunId !== cs.runId && statusInfo(w.status).active)) return data;
+    const workers = all.filter(w => w.conclaveRunId === cs.runId);
+    return { ...data, workers, scopedRun: true };
+  }
+
+  function canReplay(src = stageSnapshot()) {
     if (!src) return false;
     if (src.mode === 'arena' && src.arena?.status === 'completed') return true;
     if ((src.workers || []).length > 0 && (src.stats?.activeWorkers || 0) === 0) return true;
@@ -1137,7 +1144,7 @@
       if (replayProgress >= 100 && !replayPlaying) {
         timeEl.textContent = 'DONE · 4×';
       } else {
-        const span = computeReplaySpanMs(data);
+        const span = computeReplaySpanMs(stageSnapshot());
         timeEl.textContent = `${fmtMs((replayProgress / 100) * span)} / ${fmtMs(span)} · 4×`;
       }
     }
@@ -1172,7 +1179,7 @@
     return Math.max(1200, maxT - minT);
   }
 
-  function getEffectiveData() {
+  function getEffectiveData(data = stageSnapshot()) {
     if (!data || !canReplay(data) || (replayProgress >= 100 && !replayPlaying)) return data;
     const frac = Math.max(0, Math.min(1, replayProgress / 100));
     if (data.mode === 'arena' && data.arena) {
@@ -1236,7 +1243,7 @@
       const dt = Math.min(0.05, Math.max(0, (now - lastFrameMs) / 1000));
       lastFrameMs = now;
       if (replayPlaying) {
-        const spanSec = Math.max(1.2, computeReplaySpanMs(data) / 1000);
+        const spanSec = Math.max(1.2, computeReplaySpanMs(stageSnapshot()) / 1000);
         const speedPctPerSec = Math.max(18, Math.min(55, (400 / spanSec)));
         replayProgress = Math.min(100, replayProgress + dt * speedPctPerSec);
         if (replayProgress >= 100) replayPlaying = false;
@@ -1258,6 +1265,7 @@
   }
 
   function open(options = {}) {
+    if (!isOpenState) openedFromSidebar = Boolean(options.fromSidebar);
     const dock = ensureShell();
     if (!dock) return;
     // Hide all other right-hand docks cleanly so split-screen never collides
@@ -1277,6 +1285,10 @@
     else renderAll();
     updateHeaderBadge();
     startLoop();
+    if (options.fromSidebar) {
+      const input = document.getElementById('conclave-mission-input');
+      (input?.getClientRects().length ? input : document.getElementById('conclave-close'))?.focus({ preventScroll: true });
+    }
   }
 
   function close() {
@@ -1301,7 +1313,10 @@
     }
     document.body.classList.remove('conclave-open');
     updateHeaderBadge();
-    if (wasInDock) document.getElementById('conclave-toggle-btn')?.focus();
+    if (wasInDock) {
+      const sidebar = openedFromSidebar && document.getElementById('conclave-sidebar-btn');
+      (sidebar && sidebar.getClientRects().length && !sidebar.closest('[inert]') ? sidebar : document.getElementById('conclave-toggle-btn'))?.focus();
+    }
   }
 
   function toggle(options = {}) {
@@ -1317,7 +1332,15 @@
     const badge = btn.querySelector('.conclave-btn-count');
     if (!badge) return;
     const active = data?.stats?.activeWorkers || 0;
-    const total = data?.stats?.totalWorkers || (data?.arena?.contenders?.length || 0);
+    const nav = document.getElementById('conclave-sidebar-btn');
+    nav?.setAttribute('aria-expanded', String(isOpenState));
+    const count = document.getElementById('conclave-nav-count');
+    if (count) {
+      count.textContent = active ? String(active) : '';
+      count.classList.toggle('hidden', !active);
+    }
+    const view = stageSnapshot();
+    const total = view?.scopedRun ? view.workers.length : data?.stats?.totalWorkers || (data?.arena?.contenders?.length || 0);
     btn.classList.toggle('is-active-swarm', active > 0);
     if (active > 0) {
       badge.textContent = String(active);
@@ -1903,9 +1926,10 @@
     if (!dockEl()?.dataset.conclaveInit) return;
     const mode = data?.mode || 'standby';
     const modeLabels = { arena: 'Conclave Race', crew: 'Coding Crew', swarm: 'Constellation', diff_race: 'Diff Race', standby: 'Standby' };
+    const view = stageSnapshot();
     const pill = document.getElementById('conclave-mode-pill');
     if (pill) {
-      pill.textContent = demoMode ? `${modeLabels[mode] || 'Preview'} · Demo` : (modeLabels[mode] || 'Standby');
+      pill.textContent = demoMode ? `${modeLabels[mode] || 'Preview'} · Demo` : view?.scopedRun ? 'This run' : (modeLabels[mode] || 'Standby');
       pill.className = `conclave-mode-pill mode-${mode}`;
     }
     const sub = document.getElementById('conclave-subtitle');
@@ -1916,7 +1940,8 @@
     }
     const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
     setT('conclave-stat-active', data?.stats?.activeWorkers ?? 0);
-    setT('conclave-stat-done', data?.stats?.completedWorkers ?? 0);
+    setT('conclave-stat-done', view?.scopedRun ? view.workers.filter(w => w.status === 'completed').length : data?.stats?.completedWorkers ?? 0);
+    setT('conclave-calls-label', view?.scopedRun ? 'Chat calls' : 'Calls');
     setT('conclave-stat-calls', data?.stats?.totalCalls ?? 0);
     setT('conclave-stat-conflicts', data?.fileConflicts?.length ?? 0);
 
@@ -1969,10 +1994,21 @@
     const roundBanner = document.getElementById('conclave-round-banner');
     if (roundBanner) {
       const cs = data?.conclaveSession;
-      const showRound = Boolean(cs && activeLens === 'stage' && !forceShowLaunchpad && !demoMode);
+      const showRound = Boolean(cs && (!cs.workflowId || view?.scopedRun) && activeLens === 'stage' && !forceShowLaunchpad && !demoMode);
       roundBanner.classList.toggle('hidden', !showRound);
       if (showRound) {
-        const html = `<span class="crb-badge">✦ ${esc(cs.modeLabel || cs.mode)}</span><strong class="crb-phase">${esc(cs.phase || `Round ${cs.round}/${cs.totalRounds}`)}</strong><span class="crb-count">${esc((cs.blackboard || []).length)} blackboard notes</span>`;
+        const notes = cs.blackboard || [];
+        const team = cs.workflowId === 'lead-team';
+        const reports = notes.filter(e => e.kind === 'report' && e.ok).length;
+        const count = team ? `${reports}/${cs.specialists.length - 1} reports` : `${notes.length} blackboard notes`;
+        const roles = team ? cs.specialists.map(s => {
+          const entry = notes.find(e => e.role === s.slug);
+          const worker = view.workers.find(w => w.role === s.slug);
+          const status = entry ? (entry.ok ? (s.slug === 'lead' ? 'Planned' : 'Reported') : 'Failed')
+            : worker ? statusInfo(worker.status).label : cs.active || cs.pendingGate ? 'Pending' : 'No report';
+          return `<span>${esc(s.displayName || s.name)} · ${entry?.modelLabel ? esc(entry.modelLabel) + ' · ' : ''}${status}</span>`;
+        }).join('') : '';
+        const html = `<span class="crb-badge">✦ ${esc(cs.modeLabel || cs.mode)}</span><strong class="crb-phase">${esc(cs.phase || `Round ${cs.round}/${cs.totalRounds}`)}</strong><span class="crb-count">${esc(count)}</span>${roles ? `<div class="crb-team">${roles}</div>` : ''}`;
         if (roundBanner.dataset.lastHtml !== html) {
           roundBanner.dataset.lastHtml = html;
           roundBanner.innerHTML = html;

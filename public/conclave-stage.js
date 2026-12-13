@@ -447,7 +447,7 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    const viewData = getEffectiveData();
+    const viewData = stageData;
     if (viewData?.mode === 'arena' && viewData?.arena) {
       drawArenaRace(ctx, w, h, pal, viewData.arena);
       return;
@@ -520,7 +520,14 @@
     ctx.stroke();
     ctx.restore();
 
-    const workers = (viewData?.workers || []).length
+    // The lead owns the hub. Specialists see the plan, never one another's reports.
+    const team = viewData?.scopedRun && viewData.conclaveSession.workflowId === 'lead-team';
+    const lead = team && viewData.workers.find(w => w.role === 'lead');
+    const workers = team
+      ? viewData.conclaveSession.specialists.filter(s => s.slug !== 'lead').map(s =>
+          viewData.workers.find(w => w.role === s.slug) ||
+          { workerId: s.slug, role: s.slug, displayName: s.displayName, status: 'queued', ghost: true })
+      : (viewData?.workers || []).length
       ? viewData.workers
       : [
           { workerId: '_ghost_1', role: 'explore', modelLabel: 'Standby', status: 'queued', ghost: true },
@@ -648,7 +655,7 @@
 
     // Draw Peer Clash Arcs during Round 2+ Critique / Debate sessions
     const cs = viewData?.conclaveSession;
-    if (cs && (cs.mode === 'critique' || cs.mode === 'debate') && (Number(cs.round || 1) >= 2 || (cs.blackboard || []).some(b => Number(b.round || 1) >= 2)) && workers.length >= 2) {
+    if (cs && !cs.workflowId && (cs.mode === 'critique' || cs.mode === 'debate') && (Number(cs.round || 1) >= 2 || (cs.blackboard || []).some(b => Number(b.round || 1) >= 2)) && workers.length >= 2) {
       ctx.save();
       for (let i = 0; i < workers.length; i++) {
         const a = coords.get(workers[i].workerId);
@@ -742,6 +749,7 @@
 
     // Draw Central Orchestrator Nucleus
     const coreR = 40;
+    if (lead) stageHitTargets.push({ workerId: lead.workerId, x: cx, y: cy, r: coreR });
     const pulse = 1 + Math.sin(animPhase * 2.4) * 0.08;
     ctx.save();
     const coreHalo = ctx.createRadialGradient(cx, cy, 8, cx, cy, coreR * 1.9 * pulse);
@@ -753,8 +761,8 @@
     ctx.fill();
 
     ctx.fillStyle = pal.panel;
-    ctx.strokeStyle = pal.violet;
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = lead?.status === 'failed' ? pal.coral : pal.violet;
+    ctx.lineWidth = lead && [selectedWorkerId, hoveredWorkerId].includes(lead.workerId) ? 4 : 2.2;
     ctx.beginPath();
     ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
     ctx.fill();
@@ -764,10 +772,11 @@
     ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('GODMODƎ', cx, cy - 6);
+    ctx.fillText(team ? 'LEAD' : 'GODMODƎ', cx, cy - 6);
     ctx.fillStyle = pal.muted;
     ctx.font = '500 9px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillText(shortModel(data?.orchestrator?.modelLabel || 'Orchestrator').slice(0, 13), cx, cy + 10);
+    const hub = team ? lead?.modelLabel || 'Planning' : data?.orchestrator?.modelLabel || 'Orchestrator';
+    ctx.fillText(fitCanvasText(ctx, shortModel(hub), 66), cx, cy + 10);
     ctx.restore();
 
     // Draw Orbiting Worker Nodes
@@ -824,12 +833,13 @@
 
       ctx.fillStyle = pal.text;
       ctx.font = '600 8.5px ui-monospace, SFMono-Regular, monospace';
-      const roleTxt = fitCanvasText(ctx, String(wk.displayName || wk.role || 'agent').toUpperCase(), r * 1.85);
+      const name = String(wk.displayName || wk.role || 'agent');
+      const roleTxt = fitCanvasText(ctx, (team ? name.replace(/^Specialist /, 'Spec ') : name).toUpperCase(), r * 1.85);
       ctx.fillText(roleTxt, pos.x, pos.y + 10);
 
       // Caption pill beneath node
       const caption = wk.ghost
-        ? 'ready'
+        ? (team ? (viewData.conclaveSession.active ? 'pending' : 'no report') : 'ready')
         : wk.tool && st.active
           ? wk.tool
           : `${shortModel(wk.modelLabel || wk.providerId || 'Auto').slice(0, 16)}`;

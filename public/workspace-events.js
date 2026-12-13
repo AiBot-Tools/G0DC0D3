@@ -801,6 +801,10 @@ $('#crew-review-dialog').addEventListener('close', () => { crewReview = null; ($
 $('#command-open')?.addEventListener('click', openCommands);
 $('#header-command-open')?.addEventListener('click', openCommands);
 $('#conclave-toggle-btn')?.addEventListener('click', () => window.G0DConclave?.toggle());
+$('#conclave-sidebar-btn')?.addEventListener('click', () => {
+  dismissDrawers();
+  window.G0DConclave?.toggle({ lens: 'stage', fromSidebar: true });
+});
 $('#browser-toggle-btn')?.addEventListener('click', () => window.G0DBrowserLive?.toggle());
 $('#command-palette-dialog')?.addEventListener('close', () => { if (commandReturnFocus?.isConnected && !commandReturnFocus.closest('[inert]')) commandReturnFocus.focus({ preventScroll: true }); });
 $('#palette-input')?.addEventListener('input', () => { commandIndex = 0; renderCommands(); });

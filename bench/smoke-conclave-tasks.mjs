@@ -47,7 +47,7 @@ for (const method of ['turn', 'draft']) {
 }
 const runtime = new Runtime({ dataDir: path.join(dir, 'state'), providers: new Map([[provider.id, provider]]), startScheduler: false, outboundSecrets: () => [] });
 runtime.updatePrivacy({ localOnly: true });
-const report = { model, baseUrl, effort: 'fast', temperature: 0, requestTimeoutMs: 120000, caseDeadlineMs: 240000, scope: 'Three presets × three tasks; real Runtime, read tools, local HttpProvider and synthesis. Read-only, local-only, sovereign Conclave gates; no shell or paid calls.',
+const report = { model, baseUrl, effort: 'fast', temperature: 0, requestTimeoutMs: 120000, caseDeadlineMs: 240000, scope: `${CONCLAVE_WORKFLOWS.length} presets × ${scenarios.length} tasks. Real Runtime, read tools, local HttpProvider and synthesis. Read-only, local-only, sovereign Conclave gates. No shell or paid calls.`,
   grading: 'Structural assertions plus narrow expected-content checks; not a comparative quality benchmark.', cases: [] };
 const save = () => fs.writeFile(reportPath, JSON.stringify(report, null, 2));
 try {
@@ -97,4 +97,4 @@ try {
   await runtime.close(); await save();
   console.log(`Report: ${reportPath}`);
 }
-if (report.cases.length !== (selectedCase ? 1 : 9) || report.cases.some(c => !c.pass)) process.exitCode = 1;
+if (report.cases.length !== (selectedCase ? 1 : CONCLAVE_WORKFLOWS.length * scenarios.length) || report.cases.some(c => !c.pass)) process.exitCode = 1;

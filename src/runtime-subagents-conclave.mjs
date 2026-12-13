@@ -940,7 +940,7 @@ export class RuntimeSubagentsConclaveMixin {
       if (ev.type === 'subagent.started') {
         const wId = d.workerId || d.callId || `sa-${ev.seq}`;
         workersById.set(wId, {
-          workerId: wId, callId: d.callId || wId, kind: 'subagent',
+          workerId: wId, callId: d.callId || wId, kind: 'subagent', conclaveRunId: d.conclaveRunId || null,
           role: d.role || 'explore', baseRole: d.baseRole || d.role || 'explore',
           displayName: d.displayName || null, sigil: d.sigil || null,
           stance: d.stance || '', veto: d.veto || '', autoCast: Boolean(d.autoCast),
@@ -955,6 +955,7 @@ export class RuntimeSubagentsConclaveMixin {
         const prev = workersById.get(wId) || { workerId: wId, kind: 'subagent', role: d.role || 'explore', startedAt: d.startedAt || ev.time };
         workersById.set(wId, {
           ...prev,
+          conclaveRunId: d.conclaveRunId || prev.conclaveRunId || null,
           role: d.role || prev.role || 'explore',
           baseRole: d.baseRole || prev.baseRole || d.role || prev.role || 'explore',
           displayName: d.displayName || prev.displayName || null,
@@ -1206,6 +1207,7 @@ export class RuntimeSubagentsConclaveMixin {
     if (liveConclave) {
       conclaveSession = {
         runId: liveConclave.runId,
+        workflowId: liveConclave.workflowId || null,
         mode: liveConclave.mode,
         modeLabel: liveConclave.modeLabel,
         formationName: liveConclave.formationName || null,
@@ -1224,6 +1226,7 @@ export class RuntimeSubagentsConclaveMixin {
     } else if (durableCs?.runId) {
       conclaveSession = {
         runId: durableCs.runId,
+        workflowId: durableCs.workflowId || null,
         mode: durableCs.mode || 'parallel',
         modeLabel: durableCs.modeLabel || 'Conclave',
         formationName: durableCs.formationName || null,

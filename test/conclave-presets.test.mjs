@@ -37,6 +37,15 @@ test('specialist fallback re-filters generation settings for the actual destinat
   } finally { await runtime.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
+test('Lead & Team accepts only the active specialist slots', () => {
+  const input = { mission: 'Assess the proposal', workflowId: 'lead-team', specialistCount: 1 };
+  assert.deepEqual(normalizeConclaveRunInput(input).agents, ['lead', 'specialist-1']);
+  for (const specialistCount of [0, 4, 1.5, '2', null]) {
+    assert.throws(() => normalizeConclaveRunInput({ ...input, specialistCount }), /one to three/);
+  }
+  assert.throws(() => normalizeConclaveRunInput({ ...input, workflowAssignments: { 'specialist-2': 'local:hidden' } }), /Invalid/);
+});
+
 test('preset assignments cannot introduce extra roles, stages or capabilities', () => {
   for (const workflow of CONCLAVE_WORKFLOWS) {
     const normalized = normalizeConclaveRunInput({ mission: 'Audit evidence', workflowId: workflow.id,
@@ -101,8 +110,8 @@ for (const workflow of CONCLAVE_WORKFLOWS) {
     rt = new Runtime({ dataDir: path.join(dir, 'state'), providers, startScheduler: false });
     const input = { mission: 'Read evidence.json. Review the arithmetic discrepancy and supply a correction proposal; checks NOT RUN.', workflowId: workflow.id,
       workflowAssignments: Object.fromEntries(workflow.slots.map(s => [s.id, `local:${s.id}`])) };
-    const seed = async (maxCalls = 30) => {
-      const task = await rt.createTask({ objective: 'Seed', workspace, workspaceKind: 'conversation', providers: [...providers.keys()], effort: 'fast', generation: { temperature: 0 },
+    const seed = async (maxCalls = 30, root = workspace) => {
+      const task = await rt.createTask({ objective: 'Seed', workspace: root, workspaceKind: 'conversation', providers: [...providers.keys()], effort: 'fast', generation: { temperature: 0 },
         policy: { mode: 'ask', maxCalls, maxAttempts: 0, learning: false }, execution: { enabled: false },
         permissionRules: [{ tool: '*', action: 'deny' }, { tool: 'repo.read', action: 'allow' }] });
       rt.store.updateTask(task.id, current => { current.status = 'waiting_input'; return current; });
@@ -121,7 +130,16 @@ for (const workflow of CONCLAVE_WORKFLOWS) {
         assert.deepEqual(calls.filter(c => c.kind === 'turn').map(c => c.role), roleIds.flatMap(id => [id, id]));
         assert.equal(calls.filter(c => c.kind === 'final').length, 1);
         assert.ok(calls.every(c => !c.prompt.includes('ROSTER_OVERRIDE')));
-        if (workflow.mode === 'critique') assert.match(calls.find(c => c.role === 'reviewer').prompt, /EVIDENCE_drafter/);
+        if (workflow.id === 'lead-team') {
+          for (const id of roleIds.slice(1)) {
+            const name = workflow.slots.find(s => s.id === id).name;
+            assert.ok(calls[0].prompt.includes(name));
+            const report = calls.find(c => c.role === id).prompt;
+            assert.ok(report.includes('You are ' + name));
+            assert.match(report, /EVIDENCE_lead/);
+            assert.doesNotMatch(report, /EVIDENCE_specialist/);
+          }
+        } else if (workflow.mode === 'critique') assert.match(calls.find(c => c.role === 'reviewer').prompt, /EVIDENCE_drafter/);
         assert.equal(await fs.readFile(path.join(workspace, 'evidence.json'), 'utf8'), '{"sum":26,"claimed":24}');
       });
       await t.test('human checkpoint resumes without replaying completed roles', async () => {
@@ -135,7 +153,19 @@ for (const workflow of CONCLAVE_WORKFLOWS) {
         assert.equal(rt.getTask(id).status, 'completed');
         assert.deepEqual(calls.filter(c => c.kind === 'turn').map(c => c.role), roleIds.flatMap(role => [role, role]));
       });
-      if (workflow.id === 'independent-audit') await t.test('cloud audit fan-out is bounded at two and remains independent', async () => {
+      if (workflow.id === 'lead-team') await t.test('a plan alone cannot be presented as a completed investigation', async () => {
+        calls.length = 0;
+        fail = 'specialist-1';
+        const isolated = path.join(dir, 'failed-run');
+        await fs.cp(workspace, isolated, { recursive: true });
+        const id = await seed(30, isolated);
+        await rt.startConclaveRun(id, { ...input, specialistCount: 1, workflowAssignments: { lead: 'local:lead', [fail]: 'local:' + fail } }).promise;
+        assert.equal(rt.getTask(id).blocker.code, 'CONCLAVE_DEPENDENCY_FAILED');
+        assert.ok(calls.some(c => c.role === fail));
+        assert.ok(!calls.some(c => c.kind === 'final'));
+        fail = null;
+      });
+      if (['independent-audit', 'lead-team'].includes(workflow.id)) await t.test('cloud specialist fan-out is bounded at two and remains independent', async () => {
         calls.length = 0; peak = 0;
         for (const provider of providers.values()) { provider.baseUrl = 'https://example.com/v1'; provider.tier = 'frontier'; }
         const task = await run(await seed());

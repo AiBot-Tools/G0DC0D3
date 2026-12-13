@@ -2216,9 +2216,11 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
 :root[data-theme="light"] .conclave-dock .tone-coral,
 :root[data-theme="light"] .conclave-dock .tone-coral .plt-phase { color: #b91c1c; }
 @media (max-width: 640px) {
-  .conclave-dock .conclave-header { flex-wrap: wrap; gap: 8px; }
-  .conclave-dock .conclave-title-wrap { flex: 1 1 100%; }
-  .conclave-dock .conclave-header-controls { flex: 1 1 100%; }
+  .conclave-dock .conclave-header { flex-wrap: nowrap; gap: 6px; padding-inline: 10px; }
+  .conclave-dock .conclave-title-wrap { flex: 1 1 auto; min-width: 0; }
+  .conclave-dock .conclave-subtitle { display: none; }
+  .conclave-dock .conclave-header-controls { flex: 0 0 auto; }
+  .conclave-dock .conclave-nav-bar { overflow-x: auto; }
   .conclave-dock .conclave-lenses { flex: 1; }
   .conclave-dock .conclave-lens { flex: 1; padding: 4px 6px; }
   .conclave-dock .plt-row { grid-template-columns: 8px minmax(0, 1fr) auto; }

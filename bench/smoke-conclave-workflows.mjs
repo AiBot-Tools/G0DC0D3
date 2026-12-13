@@ -7,11 +7,12 @@ import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
 
 const dir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-workflow-ui-'));
-const models = [['neon', 'Neon'], ['astra', 'Astra']].map(([id, label]) => ({
+const turns = [];
+const models = [['neon', 'Neon'], ['astra', 'Astra'], ['fable', 'Fable']].map(([id, label]) => ({
   id: `local:${id}`, label, model: id, kind: 'http', tier: 'frontier', available: true,
   baseUrl: 'http://127.0.0.1:11434/v1',
-  async turn() { return { type: 'message', text: 'Fixture draft or review. Checks NOT RUN.', finish: 'done' }; },
-  async draft() { return { type: 'message', text: 'Fixture final brief. Checks NOT RUN.', finish: 'done' }; },
+  async turn() { turns.push(id); return { type: 'message', text: 'Fixture draft or review. Checks NOT RUN.', finish: 'done' }; },
+  async draft() { turns.push(id); return { type: 'message', text: 'Fixture final brief. Checks NOT RUN.', finish: 'done' }; },
   close() {},
 }));
 const app = await createApp({ dataDir: dir, auth: false, providers: new Map(models.map(p => [p.id, p])), cliDiscovery: { probes: [] }, startScheduler: false });
@@ -33,14 +34,53 @@ try {
     addEventListener('unhandledrejection', e => workflowErrors.push(String(e.reason)));
     document.addEventListener('securitypolicyviolation', e => workflowErrors.push(e.violatedDirective));
     document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    return true;
+  })()`);
+  assert.equal(await ev(`document.querySelector('#loops-sidebar-btn').nextElementSibling.id`), 'conclave-sidebar-btn');
+  await pool.act(sid, { action: 'click', selector: '#conclave-sidebar-btn', waitMs: 120 });
+  await waitFor(`document.querySelector('[data-team-size="2"]')?.getAttribute('aria-pressed') === 'true'`);
+  assert.equal(await ev(`document.querySelector('#conclave-sidebar-btn').getAttribute('aria-expanded')`), 'true');
+  const setupTeam = async () => ev(`(() => {
+    const set = (slot, model) => { const s = document.querySelector('[data-workflow-model="' + slot + '"]'); s.value = 'local:' + model; s.dispatchEvent(new Event('change', { bubbles: true })); };
+    document.querySelector('[data-workflow-preset="lead-team"]').click();
+    document.querySelector('[data-team-size="3"]').click();
+    set('lead', 'astra'); set('specialist-1', 'neon');
+    document.querySelector('[data-team-match]').click();
+    return document.querySelector('.cwf-route').textContent;
+  })()`);
+  assert.equal(await setupTeam(), 'Astra → Neon ×3 → Astra · 5 passes');
+  await ev(`(() => {
+    document.querySelector('#conclave-mission-input').value = 'Compare our onboarding flows and recommend the three most useful changes.';
+    return true;
+  })()`);
+  const capture = async name => {
+    if (!process.env.CONCLAVE_SCREENSHOT_DIR) return;
+    await fs.mkdir(process.env.CONCLAVE_SCREENSHOT_DIR, { recursive: true });
+    await pool.sessions.get(sid).captureScreenshot();
+    await fs.writeFile(path.join(process.env.CONCLAVE_SCREENSHOT_DIR, name + '.png'), pool.getLatestScreenshot(sid).buffer);
+  };
+  await capture('team-desktop');
+  await ev(`(() => {
+    const last = document.querySelector('[data-workflow-model="specialist-3"]');
+    last.value = 'local:fable';
+    last.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  assert.equal(await ev(`document.querySelector('.cwf-route').textContent`), 'Astra → Neon ×2 + Fable → Astra · 5 passes');
+  await ev(`(() => { document.querySelector('[data-team-size="1"]').click(); return true; })()`);
+  assert.deepEqual(await ev(`G0DConclaveWorkflows.getInput()`), { workflowId: 'lead-team', specialistCount: 1, workflowAssignments: { lead: 'local:astra', 'specialist-1': 'local:neon' } });
+  await ev(`(() => { document.querySelector('#conclave-close').focus(); G0DConclave.close(); return true; })()`);
+  assert.equal(await ev(`document.activeElement.id`), 'conclave-sidebar-btn');
+  await ev(`(() => {
     G0DConclave.open({ lens: 'stage', launchpad: true });
     document.querySelector('#conclave-expand').click();
+    document.querySelector('[data-workflow-preset="pair-review"]').click();
     return true;
   })()`);
   await waitFor(`document.querySelectorAll('[data-workflow-model]').length === 2`);
   assert.equal(await ev(`G0DConclaveWorkflows.getInput().workflowId`), 'pair-review');
   // The catalog drives every shape; switching preserves each shape's own choices.
-  for (const [id, count] of [['pair-review', 2], ['independent-audit', 4], ['draft-review', 4]]) {
+  for (const [id, count] of [['lead-team', 2], ['pair-review', 2], ['independent-audit', 4], ['draft-review', 4]]) {
     await ev(`(() => { document.querySelector('[data-workflow-preset="${id}"]').click(); return true; })()`);
     assert.equal(await ev(`document.querySelectorAll('[data-workflow-model]').length`), count);
     assert.equal(await ev(`document.querySelectorAll('.cwf-badge').length`), 4);
@@ -87,7 +127,10 @@ try {
   await ev(`new Promise(resolve => requestAnimationFrame(() => resolve(true)))`);
   assert.equal(await ev(`(() => { const e = document.querySelector('#conclave-workflow-picker'); return e.scrollWidth <= e.clientWidth + 1; })()`), true, 'Workflow must fit a narrow viewport');
   assert.equal(await ev(`getComputedStyle(document.querySelector('.cwf-handle')).display`), 'none');
-  for (const id of ['pair-review', 'independent-audit', 'draft-review']) {
+  assert.equal(await setupTeam(), 'Astra → Neon ×3 → Astra · 5 passes');
+  assert.equal(await ev(`document.querySelector('#conclave-close').getBoundingClientRect().bottom <= document.querySelector('.conclave-nav-bar').getBoundingClientRect().top`), true, 'Header controls fit above tabs');
+  await capture('team-mobile');
+  for (const id of ['lead-team', 'pair-review', 'independent-audit', 'draft-review']) {
     await ev(`(() => { document.querySelector('[data-workflow-preset="${id}"]').click(); return true; })()`);
     assert.equal(await ev(`(() => { const e = document.querySelector('#conclave-workflow-picker'); return e.scrollWidth <= e.clientWidth + 1; })()`), true, `${id} must fit at 390px`);
     assert.equal(await ev(`(() => { const cards = [...document.querySelectorAll('[data-workflow-slot]')]; return cards.every(c => c.getBoundingClientRect().height > 0); })()`), true);
@@ -103,7 +146,7 @@ try {
   await app.runtime.runs.get(taskId)?.promise;
   assert.equal(app.runtime.getTask(taskId).conclaveState.workflowId, 'draft-review');
   assert.equal(app.runtime.getTask(taskId).status, 'completed');
-  for (const [id, name] of [['pair-review', 'Pair Review'], ['independent-audit', 'Independent Audit']]) {
+  for (const [id, name] of [['pair-review', 'Pair Review'], ['independent-audit', 'Independent Audit'], ['lead-team', 'Lead & Team']]) {
     await waitFor(`(() => { const t = G0DApp.getSelectedData()?.task; return t?.status === 'completed' && !t.draining && !t.crewBusy; })()`);
     await ev(`(() => { G0DConclave.open({ lens: 'stage', launchpad: true }); return true; })()`);
     await waitFor(`document.querySelector('#conclave-new-mission-btn')?.classList.contains('hidden') === false`);
@@ -111,6 +154,8 @@ try {
     await waitFor(`getComputedStyle(document.querySelector('.conclave-standby-bar')).display !== 'none'`);
     await waitFor(`document.querySelector('[data-workflow-preset="${id}"]') !== null`);
     await waitFor(`document.querySelector('#conclave-launch-btn')?.disabled === false`);
+    turns.length = 0;
+    if (id === 'lead-team') await setupTeam();
     await ev(`(() => {
       document.querySelector('[data-workflow-preset="${id}"]').click();
       document.querySelector('#conclave-mission-input').value = 'SMOKE_${id}: Review a local setup proposal and identify missing checks.';
@@ -126,9 +171,37 @@ try {
     assert.ok(launched, `${name} launches from the UI: ${JSON.stringify(await ev(`({ input: G0DConclaveWorkflows.getInput(), errors: workflowErrors, toasts: [...document.querySelectorAll('[role="status"], .toast')].map(e => e.textContent), selected: G0DApp.getState().selectedId, tasks: G0DApp.getState().tasks.map(t => ({id:t.id, status:t.status, title:t.title})) })`))}`);
     await app.runtime.runs.get(launched.id)?.promise;
     assert.equal(app.runtime.getTask(launched.id).status, 'completed');
+    if (id === 'lead-team') {
+      assert.deepEqual(turns, ['astra', 'neon', 'neon', 'neon', 'astra']);
+      await waitFor(`document.querySelector('#conclave-round-banner')?.textContent.includes('3/3 reports')`);
+      assert.equal(await ev(`document.querySelectorAll('#conclave-live-ticker .plt-row').length`), 4, 'Only workers from this run appear on Stage');
+      assert.equal(await ev(`document.querySelector('#conclave-stat-done').textContent`), '4');
+      await waitFor(`(() => { const t = G0DApp.getSelectedData()?.task; return t?.status === 'completed' && !t.draining; })()`);
+      await capture('team-report');
+      await ev(`(() => { document.querySelector('#conclave-tab-timeline').click(); return true; })()`);
+      assert.equal(await ev(`document.querySelector('#conclave-stat-done').textContent`), '12', 'Timeline preserves prior runs');
+    }
   }
+  // A single pinned specialist runs exactly once and returns to the selected lead.
+  turns.length = 0;
+  await ev(`(() => {
+    document.querySelector('#conclave-tab-stage').click();
+    document.querySelector('#conclave-new-mission-btn').click();
+    document.querySelector('[data-workflow-preset="lead-team"]').click();
+    document.querySelector('[data-team-size="1"]').click();
+    for (const [role, model] of [['lead','neon'], ['specialist-1','fable']]) {
+      const s = document.querySelector('[data-workflow-model="' + role + '"]');
+      s.value = 'local:' + model;
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    document.querySelector('#conclave-mission-input').value = 'Read the proposal and return a concise assessment.';
+    document.querySelector('#conclave-launch-btn').click();
+    return true;
+  })()`);
+  await waitFor(`document.querySelector('#conclave-round-banner')?.textContent.includes('1/1 reports')`);
+  assert.deepEqual(turns, ['neon', 'fable', 'neon']);
   assert.deepEqual(await ev(`workflowErrors`), []);
-  console.log('PASS: all three presets launch, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
+  console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
 } finally {
   await pool.closeAll();
   await app.close();

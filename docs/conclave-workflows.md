@@ -1,15 +1,31 @@
 # Guided Conclave workflows
 
-Choose a workflow, give it a mission, and assign a connected model to each role.
-Pair Review is the default. The three presets are:
+Open **Conclave** just below **Loops** in the sidebar. On first use this opens
+**Lead & Team**. The header shortcut still opens **Pair Review** on first use.
+Reopening the dock in the same chat keeps the current setup. If a mission is
+already on stage, use **+ New Mission** to configure the next one.
+
+Choose the shape that fits the job.
 
 | Preset | Shape | Best starting use |
 | --- | --- | --- |
+| Lead & Team | Lead plans → 1–3 specialists investigate → same lead answers | Divide an investigation across different models |
 | Pair Review | Writer → Reviewer → same writer revises once | Everyday proposals, explanations and patch drafts |
 | Independent Audit | Correctness + Security + Requirements → combined findings | Review supplied code or designs without anchoring reviewers on one another |
 | Draft & Review | Writer → Reviewer + Test planner → final brief | Larger proposals with a separate verification plan |
 
-Draft & Review's shape:
+## Set up a mixed team
+
+1. Give the lead a specific question. For example, ask it to explain onboarding friction across setup, error messages and keyboard navigation.
+2. Choose a lead model and one, two or three specialists. Pick the first specialist's model and click **Copy specialist 1** to reuse its selection across the visible specialists. You can then override any one of them.
+3. Check the route and pass count, then launch. A lead with three specialists takes five passes. Each pass may need multiple model calls. The chat budget still applies.
+4. On **Stage**, the lead appears at the center. Select a worker for details. The report count includes only successful specialist reports. **Timeline** and **Cards** retain the other runs in this chat.
+
+For example, use Neon with one Fable specialist, or Astra with three Neon specialists. Availability depends on your own connections. Each selector shows the connection type. Auto follows the chat route and the same provider that returned the plan produces the final answer.
+
+The lead writes one labeled assignment per specialist. Each specialist receives the original mission and the plan, works independently and sends evidence back to the lead. The plan is text. It cannot launch extra agents or change permissions. A failed plan stops dispatch. If some specialist reports are missing, the run is partial. If all are missing, the run fails.
+
+## Review workflows
 
 ```mermaid
 flowchart LR
@@ -27,7 +43,7 @@ revision, not a debate loop. Explicit selections are pinned; an unavailable or f
 model is reported instead of silently replaced. Auto retains the existing chat
 route and fallback policy. The existing Custom team modes remain available.
 
-Cards can move between positions with a pointer or arrow keys. Their stage
+In the three review workflows, cards can move between positions with a pointer or arrow keys. Their stage
 numbers and dependencies stay fixed. Small panels present the same sequence as
 a vertical list. Layout and selections are session UI state: they reset on chat
 changes and session clearing. Switching presets preserves each preset's selections
@@ -41,7 +57,7 @@ and layout separately within that session. They are not saved team templates.
   role IDs to provider IDs. Empty or missing values mean Auto. Pair Review uses
   `drafter` / `reviewer`; Independent Audit uses `correctness` / `security` /
   `requirements` / `finalizer`; Draft & Review uses `drafter` / `reviewer` /
-  `test-planner` / `finalizer`.
+  `test-planner` / `finalizer`. Lead & Team accepts a numeric `specialistCount` of 1 to 3 and assignments for `lead` and the first N of `specialist-1`, `specialist-2`, `specialist-3`. The picker starts at two and sends its chosen count. Direct API calls without a count use all three slots.
 - Client modes, personas and coordinates cannot rewrite a preset's topology.
   Both run endpoints validate the workflow before dispatch.
 - The existing Conclave round engine handles checkpoints, budgets, human gates,
@@ -96,7 +112,7 @@ local/cloud concurrency bounds, human and budget pause/resume, failures and
 read-only capabilities with deterministic providers.
 
 `npm run smoke:conclave-workflows` runs an isolated Chromium session through all
-three launch flows, per-preset model selection, keyboard/pointer movement,
+four launch flows, returning lead, repeated specialists, resizing, per-preset model selection, keyboard/pointer movement,
 capability labels, Custom team and 390px layouts. No paid provider calls are made.
 
 For opt-in live testing against an already-loaded loopback model:
@@ -109,7 +125,7 @@ npm run smoke:conclave-tasks
 ```
 
 This runs an invoice correction, a null-user/ownership code review and a local
-setup UX review through each preset (nine runs). It records outputs, timings,
+setup UX review through each preset (twelve runs). It records outputs, timings,
 calls, evidence reads, structural assertions and narrow content checks. Workspaces
 and runtime state are disposable; reports default to the temporary directory.
 No model download/reload, cloud calls, file writes by agents or shell execution.

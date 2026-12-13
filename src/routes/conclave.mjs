@@ -1,3 +1,4 @@
+import { classifyProviderZdr } from '../privacy.mjs';
 import { createConversationTask } from '../workspaces.mjs';
 import { CONCLAVE_WORKFLOWS, resolveConclaveWorkflow } from '../conclave-workflows.mjs';
 
@@ -16,7 +17,11 @@ export async function handleConclaveRoutes({ req, res, url, readBody, send, runt
   if (req.method === 'GET' && url.pathname === '/api/conclave/workflows') {
     const providers = [...runtime._privacyFilteredProviders().values()]
       .filter(p => p.available !== false && !p.closed && p.kind !== 'scripted')
-      .map(p => ({ id: p.id, label: p.label || p.model || p.id }));
+      .map(p => ({
+        id: p.id, label: p.label || p.model || p.id,
+        source: p.kind === 'acp' ? 'ACP' : ['codex', 'claude'].includes(p.kind) || p.kind?.endsWith('-cli') ? 'CLI'
+          : classifyProviderZdr(p).localOnly ? 'Local' : 'API',
+      }));
     send(res, 200, { workflows: CONCLAVE_WORKFLOWS, providers });
     return true;
   }
@@ -85,7 +90,9 @@ export async function handleConclaveRoutes({ req, res, url, readBody, send, runt
       const baseIds = explicitProviderIds.length
         ? explicitProviderIds
         : [...runtime._privacyFilteredProviders().values()].filter(p => p.available !== false && !p.closed && p.kind !== 'scripted').map(p => p.id);
-      const requestedIds = [...new Set([...personaProvIds, ...baseIds])];
+      // Pinning a specialist must not silently make it the default lead on a new chat.
+      const primary = body.workflowId && baseIds.length ? [baseIds[0]] : [];
+      const requestedIds = [...new Set([...primary, ...personaProvIds, ...baseIds])];
       if (!requestedIds.length) throw Object.assign(new Error('Connect at least one AI provider in Settings → Models before launching a Conclave.'), { code: 'NO_PROVIDER', status: 400 });
       await loadSelected(requestedIds);
       const allowedProviders = runtime._privacyFilteredProviders();
@@ -102,7 +109,7 @@ export async function handleConclaveRoutes({ req, res, url, readBody, send, runt
       const title = ((safeFormationName ? `${safeFormationName}: ` : '✦ Conclave: ') + (cleanMission.slice(0, 56) || 'Multi-Agent Mission')).slice(0, 200);
       const created = await createConversationTask(runtime, dataDir, {
         title,
-        objective: `✦ Conclave (${safeMode}): ${cleanMission}`,
+        objective: `✦ Conclave (${body.workflowId ? safeFormationName : safeMode}): ${cleanMission}`,
         providerIds: requestedIds.slice(0, 6),
       });
       taskId = created.id;

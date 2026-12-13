@@ -9,6 +9,8 @@
   let assignments = {};
   let positions = {};
   let guided = true;
+  let specialistCount = 2;
+  let initialPreset;
   let loadError = '';
   let loading = false;
   let generation = 0;
@@ -55,18 +57,56 @@
     }
   }
 
+  const isTeam = () => preset?.id === 'lead-team';
+  const activeSlots = () => isTeam() ? preset.slots.slice(0, specialistCount + 1) : preset.slots;
+
+  function modelSelect(slot) {
+    const chosen = assignments[slot.id] || '';
+    const missing = chosen && !providers.some(p => p.id === chosen);
+    return `<select data-workflow-model="${esc(slot.id)}" aria-label="Model for ${esc(slot.name)}">
+      <option value="">Auto · chat route</option>
+      ${missing ? `<option value="${esc(chosen)}" selected>Unavailable · choose another</option>` : ''}
+      ${providers.map(p => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(p.label)} · ${esc(p.source)}</option>`).join('')}
+    </select>`;
+  }
+
+  function teamSetup() {
+    const [lead, ...workers] = activeSlots();
+    const row = slot => `<label class="cwf-role" data-workflow-slot="${esc(slot.id)}">
+      <strong>${esc(slot.name)}</strong>${modelSelect(slot)}</label>`;
+    return `<section class="cwf-team" aria-label="Lead and specialists">
+      ${row(lead)}
+      <div class="cwf-team-toolbar">
+        <div role="group" aria-label="Number of specialists"><span>Specialists</span>
+        ${preset.slots.slice(1).map((_, i) => `<button type="button" data-team-size="${i + 1}" aria-pressed="${i + 1 === specialistCount}">${i + 1}</button>`).join('')}</div>
+        ${workers.length > 1 ? '<button type="button" data-team-match title="Copy the first specialist’s model to every specialist">Copy specialist 1</button>' : ''}
+      </div>
+      <div class="cwf-branches">${workers.map(row).join('')}</div>
+      <output class="cwf-route" aria-live="polite"></output>
+    </section>`;
+  }
+
+  function updateRoute() {
+    const output = host.querySelector('.cwf-route');
+    if (!output) return;
+    const model = id => id ? providers.find(p => p.id === id)?.label || 'Unavailable' : 'Auto';
+    const [lead, ...workers] = activeSlots().map(s => assignments[s.id] || '');
+    const routes = new Map();
+    for (const id of workers) routes.set(id, (routes.get(id) || 0) + 1);
+    const group = [...routes].map(([id, n]) => model(id) + (n > 1 ? ` ×${n}` : '')).join(' + ');
+    output.textContent = `${model(lead)} → ${group} → ${model(lead)} · ${workers.length + 2} passes`;
+  }
+
   function renderGraph() {
     const graph = host?.querySelector('.cwf-graph');
     if (!graph || !preset) return;
     graph.innerHTML = `<svg class="cwf-edges" aria-hidden="true"><defs><marker id="cwf-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z"/></marker></defs></svg>` + Array.from({ length: 9 }, (_, position) => {
       const slot = preset.slots.find(s => positions[s.id] === position);
       if (!slot) return `<div class="cwf-cell cwf-empty" data-workflow-position="${position}" aria-hidden="true"></div>`;
-      const chosen = assignments[slot.id] || '';
-      const missing = chosen && !providers.some(p => p.id === chosen);
       return `<div class="cwf-cell cwf-slot-${preset.slots.indexOf(slot)}" data-workflow-position="${position}"><article class="cwf-card" data-workflow-slot="${esc(slot.id)}">
         <div class="cwf-card-top"><span class="cwf-stage">${esc(slot.stageLabel)}</span><button type="button" class="cwf-handle" data-workflow-move="${esc(slot.id)}" aria-label="Move ${esc(slot.name)} card; use arrow keys" title="Drag to move; arrow keys also work">⠿</button></div>
         <strong>${esc(slot.sigil)} ${esc(slot.name)}</strong><p>${esc(slot.description)}</p>
-        <label class="cwf-model-label">Model<select data-workflow-model="${esc(slot.id)}" aria-label="Model for ${esc(slot.name)}"><option value="">Auto · chat route</option>${missing ? `<option value="${esc(chosen)}" selected>Unavailable · choose another</option>` : ''}${providers.map(p => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>
+        <label class="cwf-model-label">Model${modelSelect(slot)}</label>
       </article></div>`;
     }).join('');
     requestAnimationFrame(drawEdges);
@@ -81,14 +121,16 @@
       return;
     }
     host.innerHTML += `<div class="cwf-presets" role="group" aria-label="Workflow preset">${presets.map(p => `<button type="button" data-workflow-preset="${esc(p.id)}" aria-pressed="${p.id === preset.id}"><strong>${esc(p.name)}</strong><span>${esc(p.cost)}</span></button>`).join('')}</div>
-      <div class="cwf-heading"><div><h4>${esc(preset.name)}</h4><p>${esc(preset.description)}</p><p>${esc(preset.useCase)}</p></div><button type="button" class="button button-quiet" data-workflow-reset>Reset layout</button></div>
+      ${isTeam() ? `<p class="cwf-order">${esc(preset.order)}</p>${teamSetup()}` : `
+      <div class="cwf-heading"><div><h4>${esc(preset.name)}</h4><p>${esc(preset.description)}</p><p>${esc(preset.useCase)}</p></div><button type="button" class="button button-quiet" data-workflow-reset>Reset layout</button></div>`}
       <div class="cwf-capabilities" aria-label="Workflow capabilities">${Object.entries({ inspect: ['Inspect files', 'No file inspection'], web: ['Browse web', 'No web browsing'], edit: ['Edit files', 'No file edits'], execute: ['Run checks', 'No test execution'] }).map(([key, labels]) => `<span class="cwf-badge ${preset.capabilities?.[key] ? 'cwf-enabled' : ''}">${labels[preset.capabilities?.[key] ? 0 : 1]}</span>`).join('')}</div>
-      <p class="cwf-order">${esc(preset.order)}</p>
+      ${isTeam() ? '' : `<p class="cwf-order">${esc(preset.order)}</p>
       <div class="cwf-graph" aria-label="Fixed workflow with movable role cards"></div>
-      <p class="cwf-layout-hint">Drag handles or use arrow keys to arrange cards. Stage order stays fixed.</p>
-      <p class="cwf-boundary">${esc(preset.boundary)} Chat permissions and budget still apply. Explicit model choices stay pinned; Auto uses the chat route.${preset.policy.maxRevisions ? ' The same writer returns for one revision.' : ''} Local model roles run one at a time.</p>
-      <div class="cwf-footer"><span class="cwf-status" role="status">${providers.length ? `${providers.length} connected model${providers.length === 1 ? '' : 's'} available` : 'Connect a model in Settings → Models to launch.'}</span><button type="button" class="button button-quiet" data-workflow-refresh>Refresh models</button></div>`;
-    renderGraph();
+      <p class="cwf-layout-hint">Drag handles or use arrow keys to arrange cards. Stage order stays fixed.</p>`}
+      <p class="cwf-boundary">Read only. Your chat permissions and budget apply. Auto uses the chat route. Chosen models stay pinned. Local routes run one at a time.${preset.policy.maxRevisions ? ' The writer returns for one revision.' : ''}</p>
+      <div class="cwf-footer"><span class="cwf-status" role="status">${providers.length ? `${providers.length} connected model${providers.length === 1 ? '' : 's'} available` : 'Connect a model in Settings → Models to launch.'}</span>${!providers.length ? '<button type="button" class="button button-quiet" data-workflow-connect>Connect model</button>' : ''}<button type="button" class="button button-quiet" data-workflow-refresh>Refresh models</button></div>`;
+    if (isTeam()) updateRoute();
+    else renderGraph();
   }
 
   async function refresh() {
@@ -101,8 +143,11 @@
       if (seq !== generation) return;
       if (!res.ok || !json.workflows?.length) throw new Error('Could not load workflows. Retry when connected.');
       presets = json.workflows;
-      selectPreset(preset?.id);
-      providers = Array.isArray(json.providers) ? json.providers : [];
+      selectPreset(preset?.id || initialPreset);
+      const models = Array.isArray(json.providers) ? json.providers : [];
+      const counts = new Map();
+      for (const p of models) counts.set(p.label, (counts.get(p.label) || 0) + 1);
+      providers = models.map(p => counts.get(p.label) > 1 ? { ...p, label: p.label + ' · ' + p.id } : p);
     } catch (err) {
       if (seq !== generation) return;
       loadError = err.message || 'Could not load workflows.';
@@ -120,10 +165,11 @@
     host.querySelector(`[data-workflow-move="${id}"]`)?.focus();
   }
 
-  function mount(element) {
+  function mount(element, preferredPreset) {
     if (!element || element === host) return;
     resizeObserver?.disconnect();
     host = element;
+    initialPreset = preferredPreset;
     resizeObserver = new ResizeObserver(drawEdges);
     resizeObserver.observe(host);
     host.addEventListener('click', e => {
@@ -131,6 +177,19 @@
       if (mode) setMode(mode.dataset.workflowMode === 'guided');
       const choice = e.target.closest('[data-workflow-preset]');
       if (choice) { selectPreset(choice.dataset.workflowPreset); render(); host.querySelector(`[data-workflow-preset="${preset.id}"]`)?.focus(); }
+      const size = e.target.closest('[data-team-size]');
+      if (size && isTeam()) {
+        specialistCount = Number(size.dataset.teamSize);
+        render();
+        host.querySelector(`[data-team-size="${specialistCount}"]`)?.focus();
+      }
+      if (e.target.closest('[data-team-match]') && isTeam()) {
+        const [, first, ...others] = activeSlots();
+        for (const slot of others) assignments[slot.id] = assignments[first.id] || '';
+        render();
+        host.querySelector('[data-team-match]')?.focus();
+      }
+      if (e.target.closest('[data-workflow-connect]')) openSettings('models', { subtab: 'connections' });
       if (e.target.closest('[data-workflow-refresh]')) void refresh();
       if (e.target.closest('[data-workflow-reset]') && preset) {
         positions = Object.fromEntries(preset.slots.map(s => [s.id, s.position]));
@@ -139,7 +198,10 @@
     });
     host.addEventListener('change', e => {
       const select = e.target.closest('[data-workflow-model]');
-      if (select) assignments[select.dataset.workflowModel] = select.value;
+      if (select) {
+        assignments[select.dataset.workflowModel] = select.value;
+        updateRoute();
+      }
     });
     host.addEventListener('keydown', e => {
       const handle = e.target.closest('[data-workflow-move]');
@@ -176,14 +238,16 @@
       if (!guided) return null;
       if (loading || !preset || loadError) throw new Error(loadError || 'Wait for the workflow to load.');
       if (!providers.length) throw new Error('Connect a model in Settings → Models first.');
-      if (Object.values(assignments).some(id => id && !providers.some(p => p.id === id))) throw new Error('A selected model is unavailable. Choose another model or Auto.');
-      return { workflowId: preset.id, workflowAssignments: { ...assignments } };
+      const workflowAssignments = Object.fromEntries(activeSlots().filter(s => assignments[s.id]).map(s => [s.id, assignments[s.id]]));
+      if (Object.values(workflowAssignments).some(id => !providers.some(p => p.id === id))) throw new Error('A selected model is unavailable. Choose another model or Auto.');
+      return { workflowId: preset.id, workflowAssignments, ...(isTeam() ? { specialistCount } : {}) };
     },
     reset() {
       generation += 1;
       assignments = {};
       positions = {};
       savedSetups = {};
+      specialistCount = 2;
       presets = [];
       providers = [];
       preset = null;
