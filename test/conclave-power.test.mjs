@@ -12,6 +12,8 @@ import {
 } from '../src/conclave-roster.mjs';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
+import { openConclaveFixture } from './helpers/conclave-browser.mjs';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 import { HttpProvider } from '../src/providers.mjs';
 
 test('Conclave Power #1: Bounded non-shell external CLI harness runner + injection guard + fallback', async () => {
@@ -227,34 +229,13 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
   const root = await app.listen(0);
   const pool = new BrowserPool();
   const sid = 'conclave-power-ui';
-  // A transition can cover a target before dispatch. Only retry that pre-click
-  // condition, never a click whose outcome is unknown.
-  const click = async (selector, waitMs) => {
-    const deadline = Date.now() + 5000;
-    for (;;) {
-      try {
-        return await pool.act(sid, { action: 'click', selector, waitMs }, { privacy: { localOnly: false } });
-      } catch (error) {
-        if (error.code !== 'BROWSER_ELEMENT_OCCLUDED' || Date.now() >= deadline) {
-          throw new Error(`Click ${selector} failed: ${error.message}`, { cause: error });
-        }
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-    }
-  };
-
   try {
     // Seed 5 runs of XP so Atlas displays Lv.2
     for (let i = 0; i < 5; i++) app.runtime.recordConclaveAgentRun('explore', { ok: true, durationMs: 1800 });
 
-    await pool.open(sid, { url: root + '/', viewport: { width: 1440, height: 900 }, waitMs: 900 }, { privacy: { localOnly: false } });
-    for (let i = 0; i < 60; i++) {
-      const ready = (await pool.evaluate(sid, { expression: `Boolean(window.G0DConclave?.open && window.G0DApp && !refreshing && document.querySelector('#connection.online'))` })).result;
-      if (ready === 'true') break;
-      await new Promise(r => setTimeout(r, 200));
-    }
+    const click = await openConclaveFixture(app, pool, sid, root);
     await pool.evaluate(sid, {
-      expression: `(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); window.__PP_ERRS = []; window.addEventListener('error', e => window.__PP_ERRS.push(e.message)); window.addEventListener('unhandledrejection', e => window.__PP_ERRS.push(String(e.reason))); return true; })()`
+      expression: `(() => { window.__PP_ERRS = []; window.addEventListener('error', e => window.__PP_ERRS.push(e.message)); window.addEventListener('unhandledrejection', e => window.__PP_ERRS.push(String(e.reason))); return true; })()`
     });
 
     // Keep the demo on the completed swarm while CI is busy. Explicit replay
@@ -284,7 +265,9 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
 
     // MVP is intentionally hidden while replay projects unfinished workers.
     // Seek to the completed state through the real range control before checking it.
-    await pool.act(sid, { action: 'press', selector: '#conclave-replay-scrub', key: 'End', waitMs: 0 }, { privacy: { localOnly: false } });
+    await pool.act(sid, { action: 'press', key: 'Tab', waitMs: 0 }, { privacy: { localOnly: false } });
+    await waitForBrowserState(pool, sid, "document.activeElement?.id === 'conclave-replay-scrub'", 'keyboard focus on the replay slider');
+    await pool.act(sid, { action: 'press', key: 'End', waitMs: 0 }, { privacy: { localOnly: false } });
     assert.equal(Number((await pool.evaluate(sid, { expression: `document.getElementById('conclave-replay-scrub')?.value` })).result), 100);
 
     // Check Cards lens shows ★ MVP badge at the completed replay position.
