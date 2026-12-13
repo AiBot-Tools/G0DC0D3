@@ -90,6 +90,10 @@ jobs:
         if: runner.os == 'Linux'
         run: npm run smoke:conclave-workflows
 
+      - name: Exercise native app conversations with isolated CLI fixtures
+        if: runner.os == 'Linux'
+        run: npm run smoke:apps
+
       - name: Run self-optimization & overseer benchmark
         run: npm run bench:self-opt
 

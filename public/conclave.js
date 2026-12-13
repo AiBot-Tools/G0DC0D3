@@ -181,6 +181,7 @@
         <div class="conclave-lenses" role="tablist" aria-label="Conclave views">
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-chamber" aria-controls="conclave-view-chamber" tabindex="-1" data-conclave-lens="chamber">Chamber<span class="chamber-dec-badge hidden" id="conclave-chamber-badge"></span></button>
           <button type="button" class="conclave-lens active" role="tab" aria-selected="true" id="conclave-tab-stage" aria-controls="conclave-view-stage" tabindex="0" data-conclave-lens="stage">Stage</button>
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-apps" aria-controls="conclave-view-apps" tabindex="-1" data-conclave-lens="apps">Apps</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-cards" aria-controls="conclave-view-cards" tabindex="-1" data-conclave-lens="cards">Cards</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-timeline" aria-controls="conclave-view-timeline" tabindex="-1" data-conclave-lens="timeline">Timeline</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-roster" aria-controls="conclave-view-roster" tabindex="-1" data-conclave-lens="roster">Roster</button>
@@ -262,6 +263,7 @@
             <span class="conclave-legend-hint">Select a worker to inspect or steer</span>
           </div>
         </section>
+        <section class="conclave-view conclave-apps-view hidden" id="conclave-view-apps" role="tabpanel" aria-labelledby="conclave-tab-apps"></section>
         <section class="conclave-view conclave-cards-view hidden" id="conclave-view-cards" role="tabpanel" aria-labelledby="conclave-tab-cards"></section>
         <section class="conclave-view conclave-timeline-view hidden" id="conclave-view-timeline" role="tabpanel" aria-labelledby="conclave-tab-timeline">
           <canvas id="conclave-timeline-canvas" class="conclave-timeline-canvas" role="img" aria-label="Parallel worker timeline. Select workers using the buttons below."></canvas>
@@ -1103,7 +1105,7 @@
   }
 
   function setLens(lens) {
-    activeLens = ['chamber', 'stage', 'cards', 'timeline', 'roster', 'ranks'].includes(lens) ? lens : 'stage';
+    activeLens = ['chamber', 'stage', 'apps', 'cards', 'timeline', 'roster', 'ranks'].includes(lens) ? lens : 'stage';
     const dock = dockEl();
     if (!dock) return;
     dock.querySelectorAll('[data-conclave-lens]').forEach(btn => {
@@ -1114,6 +1116,7 @@
     });
     dock.querySelector('#conclave-view-chamber')?.classList.toggle('hidden', activeLens !== 'chamber');
     dock.querySelector('#conclave-view-stage')?.classList.toggle('hidden', activeLens !== 'stage');
+    dock.querySelector('#conclave-view-apps')?.classList.toggle('hidden', activeLens !== 'apps');
     dock.querySelector('#conclave-view-cards')?.classList.toggle('hidden', activeLens !== 'cards');
     dock.querySelector('#conclave-view-timeline')?.classList.toggle('hidden', activeLens !== 'timeline');
     dock.querySelector('#conclave-view-roster')?.classList.toggle('hidden', activeLens !== 'roster');
@@ -1363,6 +1366,7 @@
     const dock = dockEl();
     const wasInDock = Boolean(dock && dock.contains(document.activeElement));
     isOpenState = false;
+    window.G0DNativeApps.reset();
     forceShowLaunchpad = false;
     replayPlaying = false;
     stopDemo();
@@ -2021,6 +2025,10 @@
 
   function renderAll() {
     if (!dockEl()?.dataset.conclaveInit) return;
+    const appsOpen = activeLens === 'apps' && isOpenState;
+    dockEl().classList.toggle('native-apps-open', appsOpen);
+    if (appsOpen) window.G0DNativeApps.show(document.getElementById('conclave-view-apps'), currentTaskId, demoMode);
+    else window.G0DNativeApps.reset();
     const mode = data?.mode || 'standby';
     const modeLabels = { arena: 'Conclave Race', crew: 'Coding Crew', swarm: 'Constellation', diff_race: 'Diff Race', standby: 'Standby' };
     const view = stageSnapshot();
@@ -2783,7 +2791,7 @@
     const focusThread = Boolean(worker && !forceShowLaunchpad && !demoMode && activeLens === 'stage' &&
       data?.conclaveSession?.workflowId === 'lead-team' && worker.conclaveRunId === data.conclaveSession.runId);
     dockEl().classList.toggle('ct-focus', focusThread);
-    if (!worker || forceShowLaunchpad) {
+    if (!worker || forceShowLaunchpad || activeLens === 'apps') {
       window.G0DWorkerThread.clear();
       panel.classList.add('hidden');
       return;

@@ -934,6 +934,14 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             decisionHandler(.cancel); return
         }
         if scheme == "blob" && navigationAction.shouldPerformDownload { decisionHandler(.download); return }
+        // Only explicit main-frame clicks on a canonical local thread ID.
+        if scheme == "codex", navigationAction.navigationType == .linkActivated,
+           navigationAction.sourceFrame.isMainFrame, navigationAction.targetFrame?.isMainFrame == true,
+           url.absoluteString.range(of: #"^codex://threads/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"#, options: .regularExpression) != nil {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
         let local = scheme == "http" && url.host == "127.0.0.1" && url.port == port
         if local { decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow) }
         else {

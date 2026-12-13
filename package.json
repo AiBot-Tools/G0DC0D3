@@ -34,6 +34,7 @@
     "smoke:browser": "node --import ./test/helpers/isolated-home.mjs bench/smoke-browser.mjs",
     "smoke:features": "node --import ./test/helpers/isolated-home.mjs bench/smoke-features.mjs",
     "smoke:deep": "node --import ./test/helpers/isolated-home.mjs bench/smoke-deep.mjs",
+    "smoke:apps": "node --import ./test/helpers/isolated-home.mjs bench/smoke-native-sessions.mjs",
     "smoke:conclave-workflows": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-workflows.mjs",
     "smoke:conclave-mixed": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-mixed.mjs",
     "smoke:conclave-tasks": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-tasks.mjs",

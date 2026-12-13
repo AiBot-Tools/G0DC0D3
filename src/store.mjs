@@ -913,6 +913,10 @@ export class Store {
     const value = safeParse(this._stmt('SELECT data FROM local_state WHERE key=?').get(String(key)));
     return value === undefined ? fallback : value;
   }
+  clearNativeSessions(taskId) {
+    if (taskId) this._stmt('DELETE FROM local_state WHERE key=?').run('nativeSessions:' + taskId);
+    else this._stmt("DELETE FROM local_state WHERE key GLOB 'nativeSessions:*'").run();
+  }
   setLocalState(key, value) {
     return this.transaction(() => {
       this._stmt('INSERT INTO local_state(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').run(String(key), json(value));

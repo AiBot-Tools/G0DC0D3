@@ -1,3 +1,4 @@
+import { NativeSessions } from './native-sessions.mjs';
 import { runAnswerRace, validateAnswerRace } from './answer-race.mjs';
 import { cleanInstantTitle } from './title-gen.mjs';
 import { stitchContinuation } from './providers.mjs';
@@ -69,6 +70,7 @@ export class Runtime {
     this.autoTitle = Boolean(autoTitle);
     if (!dataDir) throw new Error('dataDir is required');
     this.store = new Store(dataDir);
+    this.nativeSessions = new NativeSessions(this);
     this.catalog = catalog;
     this.providers = providers instanceof Map ? providers : new Map(Object.entries(providers));
     // Existing fixture checks cannot certify requirements added by an owner.

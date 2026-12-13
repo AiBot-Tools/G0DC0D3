@@ -384,7 +384,10 @@ internal sealed class MainForm : Form
                 !uri.GetLeftPart(UriPartial.Authority).Equals(_origin, StringComparison.OrdinalIgnoreCase))
             {
                 e.Cancel = true;
-                if (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+                // Only user clicks on canonical local Codex thread IDs. No query parameters or redirects.
+                var codexThread = e.IsUserInitiated && !e.IsRedirected &&
+                    System.Text.RegularExpressions.Regex.IsMatch(e.Uri, @"\Acodex://threads/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z");
+                if (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps || codexThread)
                 {
                     try { Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true }); } catch { }
                 }

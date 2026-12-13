@@ -14,6 +14,56 @@ Choose the shape that fits the job.
 | Independent Audit | Correctness + Security + Requirements → combined findings | Review supplied code or designs without anchoring reviewers on one another |
 | Draft & Review | Writer → Reviewer + Test planner → final brief | Larger proposals with a separate verification plan |
 
+## Use installed apps
+
+**Conclave → Apps** is opt-in. The ordinary CLI provider and specialist paths
+keep their existing session behavior. The new panel starts native chats only
+when you submit a prompt.
+
+1. Connect a signed-in CLI in **Settings → Models → Connections**. Open a project
+   or attach a repository to a chat. Check the folder displayed in Apps. A copy
+   or worktree uses its own path, which may appear separately in the other app.
+2. Choose a model in **Run in** and type a message. **Use project brief** copies
+   the task objective into the draft so you can edit it before sending.
+3. Optionally select **Second opinion**. After a successful answer, Godmode starts
+   a new chat in the selected reviewer app. Only the request and final reply
+   (up to 7,800 characters each) are forwarded. The reviewer can use its own
+   project context. **Hand off reply** instead prepares an editable draft.
+4. Confirm the account and project. Use **Start chat**, watch for tool labels,
+   send follow-ups or **Stop turn**. Closing the panel leaves the turn running.
+   Each Godmode task runs one native turn at a time with a four-minute deadline
+   shared by the optional review. Avoid sending concurrent follow-ups from two
+   clients. Use **Copy resume command** from the project folder after the turn.
+
+| Connected CLI | Integration | History and handoff |
+| --- | --- | --- |
+| Codex | App Server with read-only sandbox and native command tools gated on project execution | **Open in Codex** uses the thread ID. **Refresh history** asks the CLI for recent turns. Paste a single chat link or UUID in **Link Codex chat** to read an existing thread in the exact same workspace. Imported links are read-only. |
+| Claude Code | Streaming CLI with session ID and resume. Built-ins limited to Read, Glob and Grep on execution-enabled projects. | Continue from the terminal with `claude --resume` and the ID. |
+| Antigravity | Streaming CLI, plan mode and sandbox requested. Requires an execution-enabled project. | Continue from the terminal with `agy --conversation` and the ID. |
+
+The desktop app and CLI must share a local profile for deep links to work.
+Automatic live mirroring in another client depends on that client. Claude Code
+and Antigravity show turns captured through Godmode. They do not import an
+existing native history or sync changes made elsewhere.
+
+These CLIs use their own accounts, context, native tools and billing. They run
+outside Godmode's tool sandbox. Use trusted projects and CLI installations.
+Godmode filters outbound prompt secrets and stores only recent messages and
+tool labels. A CLI's own context and tool traffic go directly to its provider.
+Local Only and strict ZDR block these integrations. Tightening privacy stops
+active requests. A stopped local process cannot retract an already sent prompt.
+
+Each task keeps up to 12 links and 40 recent messages or tool labels per link
+in local app state. Native replies are separate from the normal chat and memory.
+**Unlink**, project deletion and **Clear Session** remove the local copies.
+Clear the other app's history in that app. No global chat inventory is read.
+
+### Verify with disposable sessions
+
+Run `npm run smoke:apps` to exercise the UI against local protocol fixtures.
+This uses no vendor account. Native app visibility and real subscription access
+need separate verification in each installed client.
+
 ## Set up a mixed team
 
 1. Give the lead a specific question. For example, ask it to explain onboarding friction across setup, error messages and keyboard navigation.

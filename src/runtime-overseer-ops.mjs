@@ -1275,6 +1275,7 @@ export class RuntimeOverseerOpsMixin {
     this._lastOutboundRequest = null;
     this._lastOutboundRequests?.clear?.();
     clearWidgetDataCache();
+    await attempt('native app sessions', () => this.nativeSessions.clear());
     // Pause all background autonomous loops immediately
     await attempt('autopilot', () => this.autopilot?.pauseAll?.('Stopped by Burn Bag wipe'));
     await attempt('dream loops', () => this.dreams?.pauseAll?.('Stopped by Burn Bag wipe'));
@@ -1446,6 +1447,7 @@ export class RuntimeOverseerOpsMixin {
       const pendingSidecars = [...(this._sidecars.get(id) || [])].map(e => e.promise).filter(Boolean);
       if (pendingSidecars.length) await Promise.allSettled(pendingSidecars);
       if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
+      await this.nativeSessions.clear(id);
       const result = this.store.purgeTask(id);
       const purgeIds = [id, ...childTasks.map(c => c.id)];
       for (const pid of purgeIds) {

@@ -14,6 +14,13 @@ function decodeSlugParam(raw) {
 }
 
 export async function handleConclaveRoutes({ req, res, url, readBody, send, runtime, dataDir, loadSelected, publicTask }) {
+  const apps = url.pathname.match(/^\/api\/tasks\/([^/]+)\/conclave\/apps$/);
+  if (apps && (req.method === 'GET' || req.method === 'POST')) {
+    const id = decodeSlugParam(apps[1]);
+    if (req.method === 'GET') send(res, 200, await runtime.nativeSessions.view(id, url.searchParams.get('session')));
+    else send(res, 200, await runtime.nativeSessions.action(id, await readBody(req, 96 * 1024)));
+    return true;
+  }
   if (req.method === 'GET' && url.pathname === '/api/conclave/workflows') {
     const providers = [...runtime._privacyFilteredProviders().values()]
       .filter(p => p.available !== false && !p.closed && p.kind !== 'scripted')

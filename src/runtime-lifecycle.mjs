@@ -1310,6 +1310,7 @@ export class RuntimeLifecycleMixin {
     this._bgSweepControllers.clear();
     this.closePromise = (async () => {
       try {
+        await this.nativeSessions.close();
         await this.crew.close();
         for (const id of [...this._sidecars.keys(), ...this._vizAborts.keys()]) this._abortTaskSidecars(id);
         for (const id of new Set([...this._subagentSessions.keys(), ...[...this._subagentSpawns.values()].map(spawn => spawn.taskId)])) await this._cleanupTaskSubagents(id).catch(() => {});
