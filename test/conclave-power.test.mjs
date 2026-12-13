@@ -257,6 +257,11 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
       expression: `(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); window.__PP_ERRS = []; window.addEventListener('error', e => window.__PP_ERRS.push(e.message)); window.addEventListener('unhandledrejection', e => window.__PP_ERRS.push(String(e.reason))); return true; })()`
     });
 
+    // Keep the demo on the completed swarm while CI is busy. Explicit replay
+    // still runs, but the automatic 2.8s rotation into a new race is disabled.
+    await pool.sessions.get(sid).send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
     // Open Conclave in completed Demo Swarm (tick 4) to test ★ MVP, Est. Cost & Replay 4x
     await pool.evaluate(sid, { expression: `window.G0DConclave.open({ demo: true, demoTick: 4 }); true;` });
     await new Promise(r => setTimeout(r, 350));
