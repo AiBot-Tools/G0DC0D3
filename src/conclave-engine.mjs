@@ -670,9 +670,12 @@ async function synthesizeVerdict({ runtime, task, mission, mode, formationName, 
   }
 
   const modeLabel = workflow?.name || MODE_LABELS[mode] || 'Parallel Squad';
-  const transcript = blackboard.map(e => (
-    `[Round ${e.round} · ${e.roundLabel} | ${e.agentName} (${e.role}) · ${e.kind.toUpperCase()}${workflowId ? (e.ok ? ' · Completed' : ' · FAILED / incomplete evidence') : ''}]\n${String(e.content || '').slice(0, 6000)}`
-  )).join('\n\n---\n\n');
+  const transcript = blackboard.map(e => {
+    const status = !workflowId ? '' : e.ok ? ' · Completed' : ' · FAILED / incomplete evidence';
+    const reads = Number.isInteger(e.filesRead) ? ` · Direct file reads: ${e.filesRead}` : '';
+    const header = `Round ${e.round} · ${e.roundLabel} | ${e.agentName} (${e.role}) · ${e.kind.toUpperCase()}${status}${reads}`;
+    return `[${header}]\n${String(e.content || '').slice(0, 6000)}`;
+  }).join('\n\n---\n\n');
 
   const shape = detectDeliverableShape(mission);
   const synthDirective = workflow ? workflow.finalDirective : mode === 'debate'
@@ -825,7 +828,8 @@ function buildRound1Prompt(mission, mode, spec, index, total, humanDirectives = 
   const rawMission = String(mission || '').trim();
   const buildParts = (missionText) => {
     if (team) return [
-      'You are the team lead. Return only a short plan. Give one clearly labeled, non-overlapping assignment to each of these specialists: ' + team.map(s => s.displayName).join(', ') + '.',
+      'You are the team lead. First, if the mission requires inspecting a file, use repo.read yourself and cite one observation. If unavailable, say what remains unverified.',
+      'Then give a short plan with a separate, non-overlapping assignment for each specialist: ' + team.map(s => s.displayName).join(', ') + '.',
       'Each specialist sees the mission and this plan, and works independently. Ask for concrete evidence. They can inspect files only. You will combine their reports in the final round.',
       ...dirPart,
       `Mission:\n${missionText}`,
@@ -1364,6 +1368,7 @@ export async function runConclaveSession({
           providerId: res?.providerId || null,
           modelLabel: res?.modelLabel || res?.providerId || 'Auto',
           kind: job.kind,
+          ...(workflow && Array.isArray(res?.readPaths) ? { filesRead: res.readPaths.length } : {}),
           ...(job.question ? { question: job.question } : {}),
           ok: Boolean(res?.ok && (!workflow || content)),
           content: content.slice(0, 8000),

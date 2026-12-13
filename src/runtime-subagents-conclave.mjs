@@ -1490,12 +1490,12 @@ export class RuntimeSubagentsConclaveMixin {
         decisions.push({
           id: `diff-${worktreeRace.worktreeId}`,
           kind: 'taste',
-          title: `Adopt patch for ${worktreeRace.repository}`,
-          detail: `${readyCands.length} candidate patches ready to apply.`,
-          options: readyCands.slice(0, 3).map((c, idx) => ({
+          title: `Review patches for ${worktreeRace.repository}`,
+          detail: `${readyCands.length} patches available. Review the diff before applying one.`,
+          options: readyCands.slice(0, 4).map((c, idx) => ({
             id: c.id,
-            label: `Adopt ${c.slot} (+${c.additions}/−${c.deletions})`,
-            action: 'adopt',
+            label: `Review ${c.slot} (+${c.additions}/−${c.deletions})`,
+            action: 'review-patch',
             worktreeId: worktreeRace.worktreeId,
             candidateId: c.id,
             primary: idx === 0,

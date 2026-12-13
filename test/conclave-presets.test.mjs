@@ -88,7 +88,10 @@ for (const workflow of CONCLAVE_WORKFLOWS) {
           if (slot.id === fail || fail === '*') throw new Error('Fixture provider offline');
           active++; peak = Math.max(peak, active);
           await new Promise(resolve => setTimeout(resolve, 8)); active--;
-          if (!ctx.history.some(e => e.type === 'tool.completed')) return { type: 'tool', calls: [{ id: `read-${slot.id}`, name: 'repo.read', args: { path: 'evidence.json' } }] };
+          if (!ctx.history.some(e => e.type === 'tool.completed')) return { type: 'tool', calls: [
+            { id: `read-${slot.id}`, name: 'repo.read', args: { path: 'evidence.json' } },
+            { id: `miss-${slot.id}`, name: 'repo.read', args: { path: 'missing.json' } },
+          ] };
           const observation = ctx.history.find(e => e.type === 'tool.completed');
           assert.equal(observation.data.result.ok, true);
           assert.match(JSON.stringify(observation.data.result), /26/);
@@ -130,6 +133,13 @@ for (const workflow of CONCLAVE_WORKFLOWS) {
         assert.deepEqual(calls.filter(c => c.kind === 'turn').map(c => c.role), roleIds.flatMap(id => [id, id]));
         assert.equal(calls.filter(c => c.kind === 'final').length, 1);
         assert.ok(calls.every(c => !c.prompt.includes('ROSTER_OVERRIDE')));
+        const reports = rt.store.getEvents(task.id).filter(e => e.type === 'subagent.completed');
+        assert.equal(reports.length, roleIds.length);
+        for (const { data } of reports) {
+          assert.ok(data.files.includes('missing.json'));
+          assert.deepEqual(data.readPaths, ['evidence.json']);
+        }
+        assert.equal(calls.at(-1).prompt.match(/Direct file reads: 1/g)?.length, roleIds.length);
         if (workflow.id === 'lead-team') {
           for (const id of roleIds.slice(1)) {
             const name = workflow.slots.find(s => s.id === id).name;

@@ -60,6 +60,9 @@ CLI: `node src/cli.mjs --help` · Tests: `npm test` · Deep Smoke: `npm run smok
 
 - **Unified Context & Per-Chat Clean Slate**: Every chat has a 1-click composer toggle between **Memory** (Unified Context across saved memories, active projects, and recent chats) and **Clean Slate** (zero memory, zero cross-chat history, zero auto-learning, and stripped `memory.*` tools — built for clean model evals and red-teaming).
 - **Overseer, AI-Screened Permissions & 8-Phase Overwatch**: Optional **AI Screened** permission gate where Overseer judges shell commands, deletes, and fetches in real time; plus **Overwatch** 8-phase read-only security sweeps (tasks, memories, workspace files, MCP/skills integrity, SSH/credential permissions & unignored `.env` files, shell profile & cron persistence) with expandable forensic history and 1-click **Ask model** triage.
+- **[Conclave quick start](docs/conclave-workflows.md)** — Open Conclave above Loops, describe the mission and assign a lead and specialists. Search a large model list without losing pinned choices. Inspect worker conversations, pause or delegate a step and review a verified copy before adoption.
+- **Saved local model checks** — Choose **Test model** on a saved loopback connection for a synthetic chat and tool-call check. No tools execute and no chat history is sent.
+- **Dated recall** — Calendar dates and yesterday use local time. Weeks start on Monday. A dated search with no matches stays empty. Turn off cross-chat recall to keep other conversations out of context.
 - **The Conclave 2.0 & Live Split View**: Dispatch parallel specialist agents across *different* engines at once (Claude, Codex, OpenRouter, Venice, Grok, Gemini, Meta, or local models), run multi-round collaborative blackboards with live Constellation/Timeline/Card telemetry, or run side-by-side multi-chat **Split View** with live token streaming.
 - **Loops Hub — DreamLab, North Star, Autopilot & Crons**: Unattended overnight **Dreams** across 9 presets with stack-agnostic local hardware discovery (prioritizing loaded models across Ollama, LM Studio, MLX, llama.cpp, vLLM & custom URLs), cloud Dreamer Model selection with stackable `GODMODƎ` + `Ultra-Plinian` toggles, **North Star** git-atomic hill-climbing, **Conversation Autopilot** with **Overseer Twin** synthesis, and zero-dep **Scheduled Jobs & Crons** (`launchd` plist export).
 - **Unified Calm Spine, Voice Dictation 2.0 + MLX-Whisper & Anytime Model Queuing**: Collapsible Calm Spine rail for tools, thinking traces, and Overseer checks; hands-free dictation via native macOS Speech or local **MLX-Whisper**; queue a new model mid-turn without waiting for active runs to finish; structured **Clickable Chat Choices** (`ui.ask`); **Instant Steer**; and **Parallel (sidecar)** interjections.
@@ -149,3 +152,18 @@ selection cannot enlarge it. Existing saved limits without an intent marker are
 also treated as ceilings. The API can explicitly restore adaptive patience with
 `explicitRequestTimeout: false`. Task call limits and autopilot duration are
 separate bounds; changing this setting does not restart an already active request.
+
+## Where to make a change
+
+Start with the behavior you want to change. The focused tests below use disposable data.
+
+| Area | Implementation | First check |
+| --- | --- | --- |
+| Tasks and retries | [Turn loop](src/runtime-turns.mjs) · [Recovery](src/runtime-recovery.mjs) | [Runtime boundaries](test/runtime-boundaries.test.mjs) |
+| Tools and permissions | [Broker](src/broker.mjs) · [Policy](src/permissions.mjs) | [Interrupted batches](test/tool-batch-recovery.test.mjs) |
+| Local models | [Connection UI](public/workspace-actions.js) · [API](src/routes/providers.mjs) · [Probes](src/local-providers.mjs) | [Credentials and test prompts](test/local-credentials.test.mjs) |
+| Conclave | [Workflow and worker map](docs/conclave-workflows.md#code-map) · [Worker tools](src/subagents.mjs) | [Presets](test/conclave-presets.test.mjs) · [Browser workflows](bench/smoke-conclave-workflows.mjs) |
+| Memory and past chats | [Memory](src/memory.mjs) · [Chat index](src/store.mjs) · [Date filters](src/recall-time.mjs) | [Recall and deletion](test/chat-recall-lifecycle.test.mjs) |
+| Browser | [Session](src/browser-env.mjs) · [Input](src/browser-interaction.mjs) | [Browser reliability](test/browser-reliability.test.mjs) |
+| Loops | [Routes](src/routes/loops.mjs) · [Controls](src/loop-controls.mjs) | [Loop lifecycle](test/unified-loops.test.mjs) |
+| Releases | [Release guide](docs/RELEASING.md) · [Publish policy](scripts/release-policy.mjs) | [Channel checks](test/release-policy.test.mjs) |

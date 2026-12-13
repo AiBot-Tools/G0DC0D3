@@ -112,7 +112,7 @@
   .cwf-presets button { padding: 7px 9px; }
   .cwf-tabs { margin-bottom: 8px; }
 }
-@container (max-width: 300px) {
+@container (max-width: 380px) {
   .cwf-role { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .cwf-presets strong { overflow-wrap: anywhere; }
 }
@@ -187,3 +187,12 @@
   .ct-focus .crb-team b { display: block; color: var(--muted); }
   .ct-focus .crb-team b::before { content: ''; }
 }
+
+.cwf-filter { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; }
+.cwf-filter input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: inherit; }
+.cwf-filter input:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.cwf-filter output, .cwf-pinned { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.cwf-pinned { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.cwf-model-label .cwf-pinned:not([hidden]) { display: block; margin-top: 3px; }
+.cwf-alternatives { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.cwf-alternatives span { flex: 1 1 180px; color: var(--muted); font-size: 12px; }

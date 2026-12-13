@@ -1,7 +1,7 @@
 # Guided Conclave workflows
 
-Open **Conclave** between **New chat** and **Loops** in the sidebar. On first use this opens
-**Lead & Team**. The header shortcut still opens **Pair Review** on first use.
+Open **Conclave** above **Loops** in the sidebar or use the header shortcut.
+Both start with **Lead & Team** and focus the mission field on first use.
 Reopening the dock in the same chat keeps the current setup. If a mission is
 already on stage, use **+ New Mission** to configure the next one.
 
@@ -24,6 +24,16 @@ Choose the shape that fits the job.
 For example, use Neon with one Fable specialist, or Astra with three Neon specialists. Availability depends on your own connections. Each selector shows the connection type. Auto follows the chat route and the same provider that returned the plan produces the final answer.
 
 The lead writes one labeled assignment per specialist. Each specialist receives the original mission and the plan, works independently and sends evidence back to the lead. The plan is text. It cannot launch extra agents or change permissions. A failed plan stops dispatch. If some specialist reports are missing, the run is partial. If all are missing, the run fails.
+
+With eight or more connected models, search by name, provider, ID or quantization.
+Filtering keeps the current choices available, including pins that no longer match.
+Long names show their full label underneath. Clearing the search restores the full list.
+
+For a saved model on this computer, choose **Settings → Models → Test model**.
+This sends two small synthetic prompts to the saved loopback endpoint. The first checks for
+a chat reply. The second asks for a structured tool call. No tool executes, and the
+test sends no project files or conversation history. An unverified result can also mean
+the template, output limit or timeout needs attention. This test is optional.
 
 ## Talk to a worker
 
@@ -54,6 +64,19 @@ A coding crew works in sequence. Select its active builder or reviewer to pause 
 To redirect a running builder or reviewer, select that worker on Stage and choose **Steer**. The inspector distinguishes an instruction waiting for a turn from one added to the worker's context. The latter confirms delivery to the task. Check the resulting work to see whether the model followed it. The independent verifier cannot receive steering instructions.
 
 The picker caps a crew at 12 calls or the remaining task budget, whichever is lower, and ten minutes. Plan Mode, read-only workspaces and missing checks still block coding. Use **Review changes** to inspect the candidate and its checks. Applying a verified candidate requires a separate confirmation. The original project directory stays unchanged. Godmode manages these disposable task copies inside the existing crew engine.
+
+### Review and apply
+
+**Review changes** shows the changed files, the verified copy’s short identifier,
+the check results and any reviewer findings. **Use verified copy** changes the task’s
+working copy. It leaves the original project alone. If the task, files or verification
+record changes, reopen review before deciding.
+
+For a conversation with an attached Git worktree, **Compare patches** opens Code.
+Choose up to four models and the files they should read. Proposals run in parallel
+against the same inputs. Stage, Cards and Chamber open the selected patch for review.
+Only **Apply to branch** modifies that worktree. Run the branch checks after applying.
+These are alternative solutions. They do not merge automatically.
 
 ## Review workflows
 
@@ -208,3 +231,27 @@ Set `CONCLAVE_CASE=pair-review:invoice` (or another preset/task pair) to repeat 
 
 Set `CONCLAVE_SCREENSHOT_DIR` to save desktop and mobile previews from the smoke.
 The repository's full test, typecheck, deep-smoke and desktop-build gates also apply.
+
+### Compare against a single model
+
+Use the same loopback server and model settings as above, then run
+`npm run smoke:conclave-tasks -- --compare`. The suite rotates Solo, Pair Review
+and Lead & Team (two specialists) across three disposable tasks. Set
+`CONCLAVE_REPEATS=3` for three rounds and `CONCLAVE_REPORT` to a private output
+path. Each case has the same deadline and 25-call ceiling. The report keeps
+individual assertions, response text, time, call counts and available token counts.
+Each role must successfully read the requested file. Failed reads and directory
+listings do not count. The comparison also checks the 250-word response limit.
+A missing token count is unknown. Spending can vary within the same ceiling.
+Use one round for diagnostics. Repeat before drawing conclusions about quality.
+
+### Code map
+
+| Concern | Files |
+| --- | --- |
+| Stage, launch and chat handoff | `public/conclave.js`, `public/workspace-events.js`, `public/app-tasks.js` |
+| Search, roles and model pins | `public/conclave-workflows.js`, `src/conclave-workflows.mjs` |
+| History, pause and delegation | `public/conclave-threads.js`, `src/conclave-threads.mjs` |
+| Worker dispatch and synthesis | `src/runtime-subagents-conclave.mjs`, `src/conclave-engine.mjs` |
+| Checked copies and adoption | `src/conclave-contract.mjs`, `src/crew.mjs`, `public/services-hub.js` |
+| Parallel proposals and review | `src/worktree-projects.mjs`, `public/desktop.js` |

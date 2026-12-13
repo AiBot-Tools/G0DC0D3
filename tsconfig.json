@@ -40,6 +40,12 @@
     "src/widget-contract.mjs",
     "scripts/release-policy.mjs",
     "public/gguf-library.js",
+    "public/conclave-workflows.js",
+    "public/conclave-threads.js",
+    "src/conclave-threads.mjs",
+    "src/conclave-contract.mjs",
+    "src/memory.mjs",
+    "src/recall-time.mjs",
     "bench/grade.mjs",
     "bench/reliability.mjs",
     "bin/g0d.mjs"

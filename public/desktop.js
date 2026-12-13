@@ -378,6 +378,19 @@
     return act(() => refresh(chat?.codeWorkspace?.id));
   }
   window.openChatCode = openView;
+  // Conclave and Code use the same review surface and adoption gate.
+  window.reviewChatPatch = async (task, worktreeId, candidateId) => {
+    await openView(task);
+    if (view?.chatId !== task.id || !dialog.open) return;
+    if (project?.id !== worktreeId || !project.candidates.some(c => c.id === candidateId && c.patch)) {
+      status('The patch list changed. Review the current proposals.');
+      return;
+    }
+    get('tree-candidates').value = candidateId;
+    showTab('changes');
+    renderCandidate();
+    get('tree-candidates').focus();
+  };
   window.closeChatCode = ({ remember = false } = {}) => { if (view?.chatId) resetView(remember); };
   window.restoreChatCode = chat => {
     try { if (!view && chat.codeWorkspace && localStorage.getItem('g0dc0d3.codePanel') === chat.id) openView(chat); } catch {}

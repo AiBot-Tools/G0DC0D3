@@ -1,15 +1,14 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { snapshotWorkspace, sha256, stableJson, scopedPath } from './broker.mjs';
+import { snapshotWorkspace, scopedPath } from './broker.mjs';
+import { contractHash, fault, parseReview, verifiedCandidate } from './conclave-contract.mjs';
 import { diagnoseIncident, providerIdentity } from './routing.mjs';
 
 const working = new Set(['preparing', 'running', 'verifying', 'applying']);
 const locked = new Set([...working, 'paused', 'ready']);
 const activeTask = new Set(['running', 'recovering', 'verifying']);
-const fault = (code, message) => Object.assign(new Error(message), { code });
 const snapshot = workspace => snapshotWorkspace(workspace, { expectedRoot: workspace });
-const contractHash = task => sha256(stableJson({ objective: task.objective, constraints: task.constraints, followups: task.followups || [], contractVersion: task.contractVersion, checks: task.checks, checksContractVersion: task.checksContractVersion, acceptance: task.acceptance, execution: task.execution, providers: task.providers, persona: task.persona, policy: task.policy }));
 const problem = error => ({ code: error.code || 'CREW_ERROR', message: error.message });
 
 /** One task owns the contract and budget. Members only work on disposable copies. */
@@ -50,14 +49,7 @@ export class CrewController {
   finishReview(id, response) {
     const task = this.runtime.getTask(id);
     if (!this.workerCurrent(task)) throw fault('STALE_RUN', 'Review no longer belongs to an active crew.');
-    let review;
-    try {
-      if (typeof response.text !== 'string' || response.text.length > 10000 || response.finish !== 'done') throw new Error();
-      review = JSON.parse(response.text);
-      if (!review || Object.keys(review).some(key => !['verdict', 'findings'].includes(key)) || !['approve', 'changes_requested'].includes(review.verdict) || !Array.isArray(review.findings) || review.findings.length > 6) throw new Error();
-      if (review.verdict === 'approve' && review.findings.length || review.verdict === 'changes_requested' && !review.findings.length) throw new Error();
-      for (const finding of review.findings) if (!finding || Object.keys(finding).some(key => !['path','detail'].includes(key)) || typeof finding.path !== 'string' || finding.path.length > 400 || typeof finding.detail !== 'string' || !finding.detail.trim() || finding.detail.length > 1200) throw new Error();
-    } catch { throw fault('INVALID_REVIEW', 'Return a JSON verdict with approve and no findings, or changes_requested with 1–6 {path, detail} findings.'); }
+    const review = parseReview(response);
     return this.store.updateTask(id, current => {
       current.crewReview = { ...review, snapshotHash: current.initialSnapshot.snapshotHash, authority: 'model-authored advisory evidence' };
       current.status = 'completed'; current.completionKind = 'reviewed'; current.completedAt = new Date().toISOString(); current.blocker = null;
@@ -422,7 +414,7 @@ export class CrewController {
     this._live(id, signal);
     if (this.runtime.getOperations(verifier.id).some(op => !['succeeded','failed'].includes(op.status))) throw fault('OUTCOME_UNKNOWN', 'Verifier command effects are unresolved.');
     const verified = await snapshot(verifier.workspace); this._live(id, signal);
-    if (verification.status !== 'pass' || !verification.checks?.length || verification.checks.some(check => check.status !== 'pass') || verification.snapshotHash !== verified.snapshotHash || verified.snapshotHash !== captured.snapshotHash) {
+    if (!verifiedCandidate({ verification, snapshotHash: verified.snapshotHash }) || verified.snapshotHash !== captured.snapshotHash) {
       this.store.updateTask(verifier.id, task => { task.status = 'blocked'; task.blocker = { code: 'CREW_VERIFICATION_FAILED', message: 'Candidate did not pass the unchanged current checks.' }; return task; });
       throw fault(verification.code || 'CREW_VERIFICATION_FAILED', 'The verifier could not certify this candidate. Original task files are preserved.');
     }
@@ -442,10 +434,16 @@ export class CrewController {
     }
     this._update(id, { status: 'ready', phase: 'done', error: null, candidate: { taskId: verifier.id, snapshotHash: verified.snapshotHash, verification }, finishedAt: new Date().toISOString() }, 'crew.ready');
   }
+  _assertVerified(crew) {
+    if (!verifiedCandidate(crew.candidate) || this.unresolved(crew.parentId).length) {
+      throw fault('CREW_UNVERIFIED', 'Resolve outstanding operations and verify all checks before adopting this candidate.');
+    }
+  }
   async candidate(parentId) {
     const crew = this.record(parentId);
     if (!crew || crew.status !== 'ready' || !crew.candidate) throw fault('CREW_STATE', 'No verified crew candidate is ready.');
     this._assertParent(crew);
+    this._assertVerified(crew);
     const task = this.runtime.getTask(crew.candidate.taskId);
     const [base, current] = await Promise.all([snapshot(crew.originalWorkspace), snapshot(task.workspace)]);
     this._assertParent(crew);
@@ -482,6 +480,7 @@ export class CrewController {
         this._assertParent(crew);
         if (base.snapshotHash !== crew.baseSnapshot.snapshotHash) throw fault('CREW_STALE_PARENT', 'Parent files changed before adoption.');
         if (current.snapshotHash !== input.snapshotHash || adopted.snapshotHash !== input.snapshotHash) throw fault('CREW_STALE_CANDIDATE', 'Candidate or copied files changed during adoption.');
+        this._assertVerified(this.store.getCrew(crew.id));
         // One SQLite transaction moves the task pointer. Original and reviewed
         // workspaces remain intact; no partial multi-file merge can be exposed.
         const adoptedTask = this.store.adoptCrew(crew.id, workspace, crew.candidate.verification);

@@ -22,17 +22,22 @@ declare module 'node:fs' {
   export function accessSync(p: string, mode?: number): void;
   export function existsSync(p: string): boolean;
   export function lstatSync(p: string): any;
-  export function openSync(path: string, flags: number): number;
+  export function openSync(path: string, flags: string | number, mode?: number): number;
+  export function fsyncSync(fd: number): void;
+  export function renameSync(source: string, destination: string): void;
+  export function unlinkSync(path: string): void;
+  export function chmodSync(path: string, mode: number): void;
   export function fstatSync(fd: number): { size: number; isFile(): boolean };
   export function readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number): number;
   export function closeSync(fd: number): void;
   export function statSync(p: string): any;
   export function realpathSync(p: string): string;
   export function readFileSync(p: string | URL, enc?: string): any;
+  export function readdirSync(path: string): string[];
   export function mkdirSync(p: string, opts?: any): any;
   export function rmSync(p: string, opts?: any): void;
   export function appendFileSync(p: string, data: string): void;
-  export function writeFileSync(p: string, data: any, enc?: any): void;
+  export function writeFileSync(p: string | number, data: any, enc?: any): void;
   export const promises: any;
 }
 declare module 'node:os' {

@@ -1,7 +1,11 @@
 // One inspector for the selected worker. Discard in-flight history reads when
 // the user changes chats or roles. Conversation data stays in the task journal.
 (() => {
-  const el = id => document.getElementById('pi-' + id);
+  /** @overload @param {'recipient'} id @returns {HTMLSelectElement} */
+  /** @overload @param {'steer-input'} id @returns {HTMLInputElement} */
+  /** @overload @param {'delegate'|'control'} id @returns {HTMLButtonElement} */
+  /** @overload @param {string} id @returns {HTMLElement} */
+  function el(id) { return document.getElementById('pi-' + id); }
   let scope = '', version = '', read = null, delegating = false, crewWorker = null;
 
   function clear() {
@@ -74,7 +78,7 @@
     const controller = read = new AbortController();
     const params = new URLSearchParams({ runId: worker.conclaveRunId || worker.crewId, role: worker.role, before: String(before) });
     const older = output.querySelector('.ct-older');
-    if (older) older.disabled = true;
+    if (older instanceof HTMLButtonElement) older.disabled = true;
     try {
       const page = await api(`/api/tasks/${encodeURIComponent(taskId)}/conclave/thread?${params}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
@@ -105,7 +109,7 @@
       }
     } catch (err) {
       if (controller.signal.aborted) return;
-      if (older) older.disabled = false;
+      if (older instanceof HTMLButtonElement) older.disabled = false;
       const again = document.createElement('button');
       again.type = 'button';
       again.className = 'button button-secondary';
@@ -151,6 +155,9 @@
       const tools = worker.tools?.length ? ' · ' + [...new Set(worker.tools)].join(', ') : '';
       el('meta').textContent = (worker.role === 'lead' ? 'Team plan' : 'Worker conversation') + tools;
     }
+    if (isTeam && report && !active && !item?.paused && !delegating) {
+      el('meta').title = 'Follow-ups include the plan, current report and up to four earlier replies in shortened form.';
+    } else el('meta').removeAttribute('title');
     if (isTeam && item?.paused) {
       el('cost').classList.remove('hidden');
       el('cost').textContent = cs.remainingCalls ? 'Resumes from the last saved report. Other specialists keep their work.' : 'No calls left. Increase the chat budget to resume.';
@@ -158,7 +165,11 @@
     const nextVersion = JSON.stringify([worker.workerId, active, worker.status === 'paused', cs?.revision, cs?.active, worker.epoch, worker.steerState]);
     if (nextVersion !== version) {
       version = nextVersion;
-      el('output').textContent = active || crewWorker ? '' : response;
+      // Updating the lead also increments the run revision. Keep the current
+      // thread visible until its replacement arrives. clear() isolates roles.
+      const output = el('output');
+      output.querySelector('.ct-live')?.remove();
+      if (!output.querySelector('.ct-row')) output.textContent = active || crewWorker ? '' : response;
       void history(taskId, worker);
     }
     if (active || crewWorker) {

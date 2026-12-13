@@ -5,6 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
+import { execFileSync } from 'node:child_process';
 import { snapshotWorkspace } from '../src/broker.mjs';
 
 const dir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-workflow-ui-'));
@@ -16,6 +17,10 @@ const models = [['neon', 'Neon'], ['astra', 'Astra'], ['fable', 'Fable']].map(([
   async draft() { turns.push(id); return { type: 'message', text: 'Fixture final brief. Checks NOT RUN.', finish: 'done' }; },
   close() {},
 }));
+for (let n = 4; n <= 141; n++) {
+  const id = `local:fixture-${n}`;
+  models.push({ ...models[0], id, model: id, label: `Long context model for software engineering • Q4_K_M • ${n}` });
+}
 const evaluator = async task => {
   const { snapshotHash } = await snapshotWorkspace(task.workspace, { expectedRoot: task.workspace });
   const status = (await fs.readFile(path.join(task.workspace, 'title.txt'), 'utf8')) === 'Welcome' ? 'pass' : 'fail';
@@ -30,7 +35,15 @@ const waitFor = async expression => {
     if (await ev(expression)) return;
     await new Promise(r => setTimeout(r, 100));
   }
-  throw new Error(`Timed out: ${expression}`);
+  const diagnostic = await ev(`(() => {
+    const stage = G0DConclave.getState()?.conclaveSession;
+    const button = document.querySelector('#pi-control');
+    return { status: stage?.status, phase: stage?.phase, revision: stage?.revision,
+      correct: stage?.canCorrect, active: stage?.active, action: button?.dataset.action,
+      disabled: button?.disabled, chat: G0DApp.getSelectedData()?.task?.status,
+      toast: document.querySelector('.toast')?.textContent, errors: window.workflowErrors };
+  })()`);
+  throw new Error(`Timed out: ${expression} ${JSON.stringify(diagnostic)}`);
 };
 try {
   const root = await app.listen(0);
@@ -47,6 +60,30 @@ try {
   await pool.act(sid, { action: 'click', selector: '#conclave-sidebar-btn', waitMs: 120 });
   await waitFor(`document.querySelector('[data-team-size="2"]')?.getAttribute('aria-pressed') === 'true'`);
   assert.equal(await ev(`document.querySelector('#conclave-sidebar-btn').getAttribute('aria-expanded')`), 'true');
+  assert.equal(await ev(`document.activeElement.id`), 'conclave-mission-input');
+  assert.deepEqual(await ev(`(() => {
+    const field = document.querySelector('[data-model-filter]');
+    const lead = document.querySelector('[data-workflow-model="lead"]');
+    const filter = text => { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); };
+    const count = lead.options.length;
+    filter('q4_k_m 141');
+    const subset = lead.options.length;
+    lead.value = 'local:fixture-141';
+    lead.dispatchEvent(new Event('change', { bubbles: true }));
+    filter('no-such-model');
+    const kept = G0DConclaveWorkflows.getInput().workflowAssignments.lead;
+    const label = lead.nextElementSibling.textContent;
+    filter('');
+    lead.value = '';
+    lead.dispatchEvent(new Event('change', { bubbles: true }));
+    return [count, subset, kept, label.includes('Q4_K_M • 141'), lead.options.length];
+  })()`), [142, 2, 'local:fixture-141', true, 142]);
+  await pool.act(sid, { action: 'click', selector: '#conclave-close', waitMs: 80 });
+  await pool.act(sid, { action: 'click', selector: '#conclave-toggle-btn', waitMs: 120 });
+  assert.deepEqual(await ev(`[G0DConclaveWorkflows.getInput().workflowId, document.activeElement.id]`), ['lead-team', 'conclave-mission-input']);
+  await pool.act(sid, { action: 'click', selector: '#conclave-close', waitMs: 80 });
+  assert.equal(await ev(`document.activeElement.id`), 'conclave-toggle-btn');
+  await pool.act(sid, { action: 'click', selector: '#conclave-sidebar-btn', waitMs: 120 });
   await ev(`(() => { document.querySelector('[data-workflow-mode="crew"]').click(); return true; })()`);
   await waitFor(`document.querySelector('#conclave-workflow-picker')?.textContent.includes('Open a project task')`);
   assert.equal(await ev(`document.querySelector('#conclave-launch-btn').getClientRects().length`), 0);
@@ -157,8 +194,17 @@ try {
   await app.runtime.runs.get(taskId)?.promise;
   assert.equal(app.runtime.getTask(taskId).conclaveState.workflowId, 'draft-review');
   assert.equal(app.runtime.getTask(taskId).status, 'completed');
+  const waitForRun = async id => {
+    const runId = app.runtime.getTask(id).conclaveState.runId;
+    await waitFor(`(() => {
+      const task = G0DApp.getSelectedData()?.task;
+      const stage = G0DConclave.getState()?.conclaveSession;
+      return task?.id === '${id}' && task.status === 'completed' && !task.draining && !task.crewBusy &&
+        stage?.runId === '${runId}' && !stage.active && stage.status === 'completed';
+    })()`);
+  };
+  await waitForRun(taskId);
   for (const [id, name] of [['pair-review', 'Pair Review'], ['independent-audit', 'Independent Audit'], ['lead-team', 'Lead & Team']]) {
-    await waitFor(`(() => { const t = G0DApp.getSelectedData()?.task; return t?.status === 'completed' && !t.draining && !t.crewBusy; })()`);
     await ev(`(() => { G0DConclave.open({ lens: 'stage', launchpad: true }); return true; })()`);
     await waitFor(`document.querySelector('#conclave-new-mission-btn')?.classList.contains('hidden') === false`);
     await pool.act(sid, { action: 'click', selector: '#conclave-new-mission-btn', waitMs: 50 });
@@ -182,6 +228,7 @@ try {
     assert.ok(launched, `${name} launches from the UI: ${JSON.stringify(await ev(`({ input: G0DConclaveWorkflows.getInput(), errors: workflowErrors, toasts: [...document.querySelectorAll('[role="status"], .toast')].map(e => e.textContent), selected: G0DApp.getState().selectedId, tasks: G0DApp.getState().tasks.map(t => ({id:t.id, status:t.status, title:t.title})) })`))}`);
     await app.runtime.runs.get(launched.id)?.promise;
     assert.equal(app.runtime.getTask(launched.id).status, 'completed');
+    await waitForRun(launched.id);
     if (id === 'lead-team') {
       assert.deepEqual(turns, ['astra', 'neon', 'neon', 'neon', 'astra']);
       await waitFor(`document.querySelector('#conclave-round-banner')?.textContent.includes('3/3 reports')`);
@@ -228,7 +275,7 @@ try {
   await pool.act(sid, { action: 'click', selector: '[data-team-synthesize]', waitMs: 100 });
   await waitFor(`G0DConclave.getState()?.conclaveSession?.revision === 2 && !G0DConclave.getState().conclaveSession.needsSynthesis`);
   assert.deepEqual(turns, ['fable', 'neon']);
-  assert.match(await ev(`document.querySelector('#pi-output').textContent`), /Explain your strongest finding/);
+  await waitFor(`document.querySelector('#pi-output').textContent.includes('Explain your strongest finding')`);
   await pool.act(sid, { action: 'click', selector: '[data-team-reuse]', waitMs: 150 });
   await waitFor(`document.querySelector('.cwf-route')?.textContent.includes('Neon → Fable → Neon')`);
   assert.equal(await ev(`document.querySelector('#conclave-mission-input').value`), '');
@@ -292,11 +339,13 @@ try {
     return true;
   })()`);
   await waitFor(`G0DConclave.getState()?.workers.some(w => w.canPause && w.role === 'specialist-1')`);
+  for (let i = 0; firstReport && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(firstReport, false, 'The specialist must be inside the blocked provider turn');
   const clickWorker = async selector => pool.act(sid, { action: 'click', selector, waitMs: 90 });
   await clickWorker('.crb-team button:nth-child(2)');
-  await waitFor(`document.querySelector('#pi-control').dataset.action === 'pause'`);
+  await waitFor(`document.querySelector('#pi-control').dataset.action === 'pause' && !document.querySelector('#pi-control').disabled`);
   await clickWorker('#pi-control');
-  await waitFor(`G0DConclave.getState()?.conclaveSession?.canCorrect && document.querySelector('#pi-control').dataset.action === 'resume'`);
+  await waitFor(`G0DConclave.getState()?.conclaveSession?.canCorrect && document.querySelector('#pi-control').dataset.action === 'resume' && !document.querySelector('#pi-control').disabled`);
   assert.deepEqual(turns, ['neon', 'astra', 'fable']);
   await capture('worker-paused');
   await clickWorker('#pi-control');
@@ -408,8 +457,42 @@ try {
   assert.deepEqual(app.runtime.crew.summary(project.id).workers.map(w => w.providerId), ['local:fable', 'local:neon', null]);
   await pool.act(sid, { action: 'click', selector: '[data-stage-review]', waitMs: 100 });
   await waitFor(`document.querySelector('#crew-review-dialog').open && document.querySelector('#crew-review-files').textContent.includes('title.txt')`);
+  assert.match(await ev(`document.querySelector('#crew-review-note').textContent`), /1 modified · Verified copy [a-f0-9]{10}/);
+  assert.equal(await ev(`document.querySelector('#crew-review-confirm').disabled`), false);
+  assert.match(await ev(`document.querySelector('.crew-review-evidence summary').textContent`), /1\/1/);
   await capture('crew-review');
   assert.equal(await fs.readFile(path.join(workspace, 'title.txt'), 'utf8'), 'Hello');
+  await pool.act(sid, { action: 'click', selector: '#crew-review-confirm', waitMs: 100 });
+  await waitFor(`!document.querySelector('#crew-review-dialog').open`);
+  assert.equal(await fs.readFile(path.join(app.runtime.getTask(project.id).workspace, 'title.txt'), 'utf8'), 'Welcome');
+  assert.equal(await fs.readFile(path.join(workspace, 'title.txt'), 'utf8'), 'Hello');
+
+  // Independent patch proposals share read-only inputs. Choosing one for
+  // review must never write it to either the branch or the original project.
+  const repo = path.join(dir, 'review-repo');
+  await fs.mkdir(repo);
+  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture',
+    '-c', 'user.email=fixture@example.invalid', ...args], { cwd: repo, stdio: 'pipe' });
+  git('init', '-b', 'main');
+  await fs.writeFile(path.join(repo, 'title.txt'), 'Hello\n');
+  git('add', 'title.txt');
+  git('commit', '-m', 'fixture');
+  for (const model of models.slice(0, 2)) {
+    model.protocol = 'openai-chat';
+    model.maxOutputTokensCeiling = 16000;
+    model.proposePatch = async () => `diff --git a/title.txt b/title.txt\n--- a/title.txt\n+++ b/title.txt\n@@ -1 +1 @@\n-Hello\n+Hello ${model.label}\n`;
+  }
+  const chat = await app.runtime.createTask({ workspace: repo, workspaceKind: 'conversation', objective: 'Compare title variants', providers: models.slice(0, 2).map(m => m.id) });
+  const wt = await app.runtime.worktrees.attach(chat.id, repo);
+  const build = await app.runtime.worktrees.build(wt.id, { objective: 'Revise the title', files: ['title.txt'], providerIds: ['local:neon', 'local:astra'] });
+  assert.ok(build.candidates.every(c => c.patch), JSON.stringify(build.candidates));
+  await ev(`(async () => { await G0DApp.refresh(); await selectTask('${chat.id}'); G0DConclave.open({ lens: 'stage' }); return true; })()`);
+  await waitFor(`document.querySelectorAll('#conclave-diff-actions [data-diff-review]').length === 2`);
+  await pool.act(sid, { action: 'click', selector: '#conclave-diff-actions [data-diff-review]:last-child', waitMs: 80 });
+  await waitFor(`document.querySelector('#tree-dialog').open && document.querySelector('#tree-patch').textContent.includes('Hello Astra')`);
+  assert.equal(await ev(`document.querySelector('#tree-candidates').value`), build.candidates[1].id);
+  assert.equal(await fs.readFile(path.join(wt.root, 'title.txt'), 'utf8'), 'Hello\n');
+  assert.equal(await fs.readFile(path.join(repo, 'title.txt'), 'utf8'), 'Hello\n');
   assert.deepEqual(await ev(`workflowErrors`), []);
   console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, follow-up, reuse, retry, worker pause, resume, delegation, persistent threads, direct steering receipts, coding crew handoff and review, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
 } finally {

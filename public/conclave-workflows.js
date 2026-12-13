@@ -12,7 +12,6 @@
   let crewSetup = null;
   let crewGeneration = 0;
   let specialistCount = 2;
-  let initialPreset;
   let loadError = '';
   let loading = false;
   let generation = 0;
@@ -47,26 +46,82 @@
         : { reason: 'Open a project task with checks to build and review changes.' };
     } catch (err) { setup = { reason: err.message }; }
     if (seq !== crewGeneration || mode !== 'crew' || taskId !== window.G0DApp?.getSelectedId?.()) return;
-    crewSetup = { ...setup, taskId };
+    crewSetup = { ...setup, taskId, models: distinctModels(setup.models) };
     render();
+  }
+
+  // Filter the catalog, never the assignments. A pinned route remains selectable
+  // even when the owner searches for another worker's model.
+  function distinctModels(list) {
+    const models = Array.isArray(list) ? list : [];
+    const counts = new Map();
+    for (const p of models) counts.set(p.label, (counts.get(p.label) || 0) + 1);
+    return models.map(p => counts.get(p.label) > 1 ? { ...p, label: p.label + ' · ' + p.id } : p);
+  }
+
+  function modelFilter(models) {
+    if (models.length < 8) return '';
+    return `<div class="cwf-filter"><input type="search" data-model-filter aria-label="Filter models for all roles" autocomplete="off" spellcheck="false" placeholder="Find a model or provider…"><output role="status">${models.length} models</output></div>`;
+  }
+
+  function optionText(p) {
+    const name = p.label || p.id;
+    const short = name.length > 23 ? name.slice(0, 7) + '…' + name.slice(-11) : name;
+    return p.source ? short + ' · ' + p.source : short;
+  }
+
+  function filterModels() {
+    const filter = host.querySelector('[data-model-filter]');
+    const terms = filter?.value.trim().toLowerCase().split(/\s+/).filter(Boolean) || [];
+    const models = mode === 'crew' ? crewSetup?.models : providers;
+    if (!models) return;
+    const matches = models.filter(p => terms.every(t => [p.label, p.id, p.source].join(' ').toLowerCase().includes(t)));
+    if (filter) filter.nextElementSibling.textContent = matches.length ? `${matches.length} of ${models.length}` : 'No matches';
+    for (const select of host.querySelectorAll('[data-workflow-model], [data-crew-model]')) {
+      const slot = select.dataset.workflowModel;
+      const fallback = mode === 'crew' ? (select.dataset.crewModel === 'challenger' ? models[1] || models[0] : models[0])?.id : assignments[slot];
+      const value = select.options.length ? select.value : fallback || '';
+      const current = models.find(p => p.id === value);
+      const options = mode === 'crew' ? [] : [new Option('Auto · chat route', '')];
+      if (value && !current) options.push(new Option('Unavailable · choose another', value));
+      for (const p of current && !matches.includes(current) ? [current, ...matches] : matches) {
+        const option = new Option(optionText(p), p.id);
+        option.title = [p.label, p.source].filter(Boolean).join(' · ');
+        options.push(option);
+      }
+      select.replaceChildren(...options);
+      select.value = value;
+      showModel(select);
+    }
+  }
+
+  function showModel(select) {
+    const opt = select.selectedOptions[0];
+    const text = opt?.title || opt?.text || '';
+    select.title = text;
+    const note = select.closest('label').querySelector('.cwf-pinned');
+    note.textContent = text;
+    note.hidden = !select.value || text === opt?.text;
   }
 
   function crewPanel() {
     if (!crewSetup) return '<p class="cwf-status" role="status">Checking project…</p>';
-    const { reason, models, title, maxCalls } = crewSetup;
+    const { reason, title, maxCalls } = crewSetup;
+    const task = window.G0DApp?.getSelectedData?.()?.task;
+    const parallel = task?.id === crewSetup.taskId && task?.codeWorkspace?.id && window.openChatCode
+      ? '<div class="cwf-alternatives"><span>Ask up to four models for patches in parallel. Review them before choosing one.</span><button type="button" class="button button-quiet" data-crew-compare>Compare patches</button></div>' : '';
     const refresh = '<button type="button" class="button button-quiet" data-crew-refresh>Refresh</button>';
-    if (reason) return `<div class="cwf-boundary" role="status">${esc(reason)} ${refresh}</div>`;
-    const select = (role, name, index) => `<label class="cwf-role"><strong>${name}</strong>
-      <select data-crew-model="${role}" aria-label="Model for ${name}">${models.map((p, i) =>
-        `<option value="${esc(p.id)}" ${i === index ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>`;
-    return `<div class="cwf-team cwf-crew">
+    if (reason) return `<div class="cwf-boundary" role="status">${esc(reason)} ${refresh}</div>${parallel}`;
+    const select = (role, name) => `<label class="cwf-role"><strong>${name}</strong>
+      <select data-crew-model="${role}" aria-label="Model for ${name}"></select><small class="cwf-pinned" hidden></small></label>`;
+    return `${modelFilter(crewSetup.models)}<div class="cwf-team cwf-crew">
       <strong>${esc(title)}</strong>
       <p class="cwf-status">Uses the current task instructions, checks and permissions. Each role works in a separate copy.</p>
-      ${select('solver', 'Builder', 0)}
-      ${select('challenger', 'Reviewer', Math.min(1, models.length - 1))}
+      ${select('solver', 'Builder')}
+      ${select('challenger', 'Reviewer')}
       <div class="cwf-role"><strong>Verifier</strong><span>Independent task checks</span></div>
       <p class="cwf-boundary">Up to ${maxCalls} calls and 10 minutes. Models stay pinned. Review the verified changes before applying them.</p>
-      <div class="cwf-footer"><button type="button" class="button button-primary" data-crew-launch>Start coding crew</button>${refresh}</div>
+      <div class="cwf-footer"><button type="button" class="button button-primary" data-crew-launch>Start coding crew</button>${refresh}</div>${parallel}
     </div>`;
   }
 
@@ -100,13 +155,7 @@
   const activeSlots = () => isTeam() ? preset.slots.slice(0, specialistCount + 1) : preset.slots;
 
   function modelSelect(slot) {
-    const chosen = assignments[slot.id] || '';
-    const missing = chosen && !providers.some(p => p.id === chosen);
-    return `<select data-workflow-model="${esc(slot.id)}" aria-label="Model for ${esc(slot.name)}">
-      <option value="">Auto · chat route</option>
-      ${missing ? `<option value="${esc(chosen)}" selected>Unavailable · choose another</option>` : ''}
-      ${providers.map(p => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(p.label)} · ${esc(p.source)}</option>`).join('')}
-    </select>`;
+    return `<select data-workflow-model="${esc(slot.id)}" aria-label="Model for ${esc(slot.name)}"></select><small class="cwf-pinned" hidden></small>`;
   }
 
   function teamSetup() {
@@ -148,6 +197,7 @@
         <label class="cwf-model-label">Model${modelSelect(slot)}</label>
       </article></div>`;
     }).join('');
+    filterModels();
     requestAnimationFrame(drawEdges);
   }
 
@@ -156,13 +206,14 @@
     const tabs = { guided: 'Guided', crew: 'Coding crew', custom: 'Custom team' };
     host.innerHTML = `<div class="cwf-tabs" role="group" aria-label="Conclave setup">${Object.entries(tabs).map(([id, name]) =>
       `<button type="button" data-workflow-mode="${id}" aria-pressed="${mode === id}">${name}</button>`).join('')}</div>`;
-    if (mode === 'crew') { host.innerHTML += crewPanel(); return; }
+    if (mode === 'crew') { host.innerHTML += crewPanel(); filterModels(); return; }
     if (mode === 'custom') return;
     if (!preset || loadError) {
       host.innerHTML += `<p class="cwf-status" role="status">${esc(loadError || 'Loading workflow…')}</p>${loadError ? '<button type="button" class="button button-quiet" data-workflow-refresh>Retry</button>' : ''}`;
       return;
     }
     host.innerHTML += `<div class="cwf-presets" role="group" aria-label="Workflow preset">${presets.map(p => `<button type="button" data-workflow-preset="${esc(p.id)}" aria-pressed="${p.id === preset.id}"><strong>${esc(p.name)}</strong><span>${esc(p.cost)}</span></button>`).join('')}</div>
+      ${modelFilter(providers)}
       ${isTeam() ? `<p class="cwf-order">${esc(preset.order)}</p>${teamSetup()}` : `
       <div class="cwf-heading"><div><h4>${esc(preset.name)}</h4><p>${esc(preset.description)}</p><p>${esc(preset.useCase)}</p></div><button type="button" class="button button-quiet" data-workflow-reset>Reset layout</button></div>`}
       <div class="cwf-capabilities" aria-label="Workflow capabilities">${Object.entries({ inspect: ['Inspect files', 'No file inspection'], web: ['Browse web', 'No web browsing'], edit: ['Edit files', 'No file edits'], execute: ['Run checks', 'No test execution'] }).map(([key, labels]) => `<span class="cwf-badge ${preset.capabilities?.[key] ? 'cwf-enabled' : ''}">${labels[preset.capabilities?.[key] ? 0 : 1]}</span>`).join('')}</div>
@@ -171,7 +222,7 @@
       <p class="cwf-layout-hint">Drag handles or use arrow keys to arrange cards. Stage order stays fixed.</p>`}
       <p class="cwf-boundary">Read only. Your chat permissions and budget apply. Auto uses the chat route. Chosen models stay pinned. Local routes run one at a time.${preset.policy.maxRevisions ? ' The writer returns for one revision.' : ''}</p>
       <div class="cwf-footer"><span class="cwf-status" role="status">${providers.length ? `${providers.length} connected model${providers.length === 1 ? '' : 's'} available` : 'Connect a model in Settings → Models to launch.'}</span>${!providers.length ? '<button type="button" class="button button-quiet" data-workflow-connect>Connect model</button>' : ''}<button type="button" class="button button-quiet" data-workflow-refresh>Refresh models</button></div>`;
-    if (isTeam()) updateRoute();
+    if (isTeam()) { filterModels(); updateRoute(); }
     else renderGraph();
   }
 
@@ -185,16 +236,16 @@
       if (seq !== generation) return;
       if (!res.ok || !json.workflows?.length) throw new Error('Could not load workflows. Retry when connected.');
       presets = json.workflows;
-      selectPreset(preset?.id || initialPreset);
-      const models = Array.isArray(json.providers) ? json.providers : [];
-      const counts = new Map();
-      for (const p of models) counts.set(p.label, (counts.get(p.label) || 0) + 1);
-      providers = models.map(p => counts.get(p.label) > 1 ? { ...p, label: p.label + ' · ' + p.id } : p);
+      selectPreset(preset?.id || 'lead-team');
+      providers = distinctModels(json.providers);
     } catch (err) {
       if (seq !== generation) return;
       loadError = err.message || 'Could not load workflows.';
     } finally {
-      if (seq === generation) { loading = false; render(); }
+      if (seq === generation) {
+        loading = false;
+        if (mode === 'guided') render();
+      }
     }
   }
 
@@ -207,16 +258,19 @@
     host.querySelector(`[data-workflow-move="${id}"]`)?.focus();
   }
 
-  function mount(element, preferredPreset) {
+  function mount(element) {
     if (!element || element === host) return;
     resizeObserver?.disconnect();
     host = element;
-    initialPreset = preferredPreset;
     resizeObserver = new ResizeObserver(drawEdges);
     resizeObserver.observe(host);
     host.addEventListener('click', e => {
       const mode = e.target.closest('[data-workflow-mode]');
       if (mode) { setMode(mode.dataset.workflowMode); host.querySelector('[data-workflow-mode][aria-pressed="true"]')?.focus(); }
+      if (e.target.closest('[data-crew-compare]')) {
+        const task = window.G0DApp?.getSelectedData?.()?.task;
+        if (task?.codeWorkspace?.id && task.id === crewSetup?.taskId) void window.openChatCode(task);
+      }
       if (e.target.closest('[data-crew-refresh]')) setMode('crew');
       const choice = e.target.closest('[data-workflow-preset]');
       if (choice) { selectPreset(choice.dataset.workflowPreset); render(); host.querySelector(`[data-workflow-preset="${preset.id}"]`)?.focus(); }
@@ -239,7 +293,11 @@
         renderGraph();
       }
     });
+    host.addEventListener('input', e => {
+      if (e.target.matches('[data-model-filter]')) filterModels();
+    });
     host.addEventListener('change', e => {
+      if (e.target.matches('[data-workflow-model], [data-crew-model]')) showModel(e.target);
       const select = e.target.closest('[data-workflow-model]');
       if (select) {
         assignments[select.dataset.workflowModel] = select.value;
@@ -266,7 +324,7 @@
         handle.removeEventListener('pointercancel', finish);
         if (event.type === 'pointercancel') return;
         const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-workflow-position]');
-        if (cell && host.contains(cell)) move(handle.dataset.workflowMove, Number(cell.dataset.workflowPosition));
+        if (cell instanceof HTMLElement && host.contains(cell)) move(handle.dataset.workflowMove, Number(cell.dataset.workflowPosition));
       };
       handle.addEventListener('pointerup', finish);
       handle.addEventListener('pointercancel', finish);

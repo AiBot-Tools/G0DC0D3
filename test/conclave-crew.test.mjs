@@ -152,6 +152,19 @@ for (const action of ['default', 'steer', 'solver', 'challenger']) test({
   const candidate = await rt.crew.candidate(id);
   assert.equal(candidate.files[0].after, 'new\n');
   assert.equal(candidate.verification.status, 'pass');
+  if (action === 'default') {
+    const stored = rt.crew.record(id);
+    for (const bad of [{ snapshotHash: 'wrong' }, { checks: [] }, { checks: [{ status: 'fail' }] }]) {
+      const verification = { ...stored.candidate.verification, ...bad };
+      rt.store.putCrew({ ...stored, candidate: { ...stored.candidate, verification } }, 'crew.ready');
+      await assert.rejects(rt.crew.apply(id, { crewId: candidate.crewId, snapshotHash: candidate.snapshotHash }), { code: 'CREW_UNVERIFIED' });
+    }
+    rt.store.putCrew(stored, 'crew.ready');
+    const pending = { id: 'pending-check', taskId: verifier.id, name: 'verify', status: 'prepared' };
+    rt.store.putOperation(pending);
+    await assert.rejects(rt.crew.apply(id, { crewId: candidate.crewId, snapshotHash: candidate.snapshotHash }), { code: 'CREW_UNVERIFIED' });
+    rt.store.deletePreparedOperation(pending.id);
+  }
   await assert.rejects(rt.crew.apply(id, { crewId: candidate.crewId, snapshotHash: 'stale' }), { code: 'CREW_STALE_CANDIDATE' });
   await rt.crew.apply(id, { crewId: candidate.crewId, snapshotHash: candidate.snapshotHash });
   assert.equal(await fs.readFile(path.join(rt.getTask(id).workspace, 'app.txt'), 'utf8'), 'new\n');

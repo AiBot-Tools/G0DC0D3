@@ -1,4 +1,4 @@
-import { fault } from './runtime-helpers.mjs';
+import { fault } from './conclave-contract.mjs';
 
 // History is addressed by task, run and role. Attempt IDs change on every reply.
 // Only the selected thread is read. Never send tool payloads or raw provider messages to the dock.

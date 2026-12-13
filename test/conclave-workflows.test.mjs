@@ -109,6 +109,7 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
       assert.deepEqual(calls.map(c => c.role), ['drafter', 'reviewer', 'drafter']);
       assert.equal(task.conclaveState.synthesisProviderId, 'local:drafter');
       assert.equal(task.conclaveState.specialists.length, 2);
+      assert.match(calls.at(-1).prompt, /Direct file reads: 0/);
     });
     await t.test('one follow-up, no automatic synthesis, stale click rejected and original evidence retained on error', async () => {
       const task = await run({ workflowId: 'lead-team', specialistCount: 1, workflowAssignments: { lead: 'local:drafter', 'specialist-1': 'local:reviewer' } });

@@ -649,8 +649,8 @@
       if (formLaunch) { deployFormation(formLaunch.dataset.formationLaunch); return; }
       const formDel = e.target.closest('[data-formation-delete]');
       if (formDel) { e.stopPropagation(); deleteFormation(formDel.dataset.formationDelete); return; }
-      const adoptBtn = e.target.closest('[data-diff-adopt]');
-      if (adoptBtn) { adoptDiffCandidate(adoptBtn.dataset.diffWt, adoptBtn.dataset.diffAdopt); return; }
+      const review = e.target.closest('[data-diff-review]');
+      if (review) { reviewPatch(review.dataset.diffWt, review.dataset.diffReview); return; }
       const cardBtn = e.target.closest('[data-conclave-select]');
       if (cardBtn) { selectWorker(cardBtn.dataset.conclaveSelect); return; }
       const tickerRow = e.target.closest('[data-ticker-select]');
@@ -966,7 +966,7 @@
       if (activeLens === 'timeline') drawTimeline();
     });
 
-    window.G0DConclaveWorkflows?.mount(document.getElementById('conclave-workflow-picker'), openedFromSidebar ? 'lead-team' : undefined);
+    window.G0DConclaveWorkflows?.mount(document.getElementById('conclave-workflow-picker'));
     renderLaunchpadControls();
     return dock;
   }
@@ -1353,7 +1353,7 @@
     } else renderAll();
     updateHeaderBadge();
     startLoop();
-    if (options.fromSidebar) {
+    if (options.focus) {
       const input = document.getElementById('conclave-mission-input');
       (input?.getClientRects().length ? input : document.getElementById('conclave-close'))?.focus({ preventScroll: true });
     }
@@ -1992,6 +1992,12 @@
     if (focusedId) [...el.querySelectorAll('[data-ticker-select]')].find(button => button.dataset.tickerSelect === focusedId)?.focus({ preventScroll: true });
   }
 
+  function reviewPatch(worktreeId, candidateId) {
+    const task = window.G0DApp?.getSelectedData?.()?.task;
+    if (demoMode || !task || task.id !== currentTaskId || data?.worktreeRace?.worktreeId !== worktreeId) return;
+    void window.reviewChatPatch?.(task, worktreeId, candidateId);
+  }
+
   function renderDiffActionsBar() {
     const bar = document.getElementById('conclave-diff-actions');
     if (!bar) return;
@@ -2003,32 +2009,14 @@
       return;
     }
     const applied = race.appliedCandidateId;
-    const html = `<div class="pda-head"><strong>Code Diff Race</strong><span>${esc(race.repository)} · ${esc(race.branch)}</span>${race.lastCheck ? `<span class="conclave-status-pill tone-${race.lastCheck.ok ? 'sage' : 'coral'}">${race.lastCheck.ok ? 'Checks ✓' : 'Checks ✗'}</span>` : ''}</div><div class="pda-btns">${race.candidates.map(c => {
+    const html = `<div class="pda-head"><strong>Code Diff Race</strong><span>${esc(race.repository)} · ${esc(race.branch)}</span>${applied && race.lastCheck ? `<span class="conclave-status-pill tone-${race.lastCheck.ok ? 'sage' : 'coral'}">${race.lastCheck.ok ? 'Checks ✓' : 'Checks ✗'}</span>` : ''}</div><div class="pda-btns">${race.candidates.map(c => {
       const isApplied = applied === c.id;
-      const canAdopt = c.status === 'ready' && !applied;
-      return `<button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'} pda-btn" data-diff-wt="${esc(race.worktreeId)}" data-diff-adopt="${esc(c.id)}" ${canAdopt ? '' : 'disabled'}>${isApplied ? '✓ Adopted' : c.status === 'failed' ? '✗ Failed' : `✓ Adopt ${esc(c.slot)} (+${c.additions}/-${c.deletions})`}</button>`;
+      const canReview = c.status === 'ready' || isApplied;
+      return `<button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'} pda-btn" data-diff-wt="${esc(race.worktreeId)}" data-diff-review="${esc(c.id)}" ${canReview ? '' : 'disabled'}>${isApplied ? 'Applied' : c.status === 'failed' ? 'Unavailable' : `${canReview ? 'Review' : 'Waiting for'} ${esc(c.slot)} (+${c.additions}/-${c.deletions})`}</button>`;
     }).join('')}</div>`;
     if (bar.dataset.lastHtml === html) return;
     bar.dataset.lastHtml = html;
     bar.innerHTML = html;
-  }
-
-  async function adoptDiffCandidate(worktreeId, candidateId) {
-    if (!worktreeId || !candidateId) return;
-    try {
-      const res = await fetch(`/api/worktrees/${encodeURIComponent(worktreeId)}/apply`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
-        body: JSON.stringify({ candidateId }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Could not apply patch.');
-      if (typeof window.toast === 'function') window.toast('✓ Winner patch adopted cleanly into worktree!');
-      if (currentTaskId) await loadSnapshot(currentTaskId);
-      if (typeof window.refresh === 'function') window.refresh();
-    } catch (err) {
-      if (typeof window.toast === 'function') window.toast(err.message || 'Patch apply failed.');
-    }
   }
 
   function renderAll() {
@@ -2398,9 +2386,8 @@
       renderChamber();
       return;
     }
-    if (action === 'adopt') {
-      await adoptDiffCandidate(btn.dataset.chamberWt || '', btn.dataset.chamberCand || '');
-      renderChamber();
+    if (action === 'review-patch') {
+      reviewPatch(btn.dataset.chamberWt, btn.dataset.chamberCand);
       return;
     }
     if (demoMode || !currentTaskId) {
@@ -2723,7 +2710,7 @@
       const applied = race.appliedCandidateId;
       commitCards(`<div class="conclave-cards-grid">${race.candidates.map(c => {
         const isApplied = applied === c.id;
-        const canAdopt = c.status === 'ready' && !applied;
+        const canReview = c.status === 'ready' || isApplied;
         return `<article class="conclave-card ${isApplied ? 'is-winner' : ''}">
           <header class="conclave-card-head">
             <span class="conclave-role-chip">Patch ${esc(c.slot)}</span>
@@ -2734,7 +2721,7 @@
           ${c.error ? `<p class="conclave-card-tail">${esc(c.error)}</p>` : ''}
           ${c.files?.length ? `<div class="conclave-file-chips">${c.files.slice(0, 4).map(f => `<span class="conclave-file-chip">${esc(f.split('/').pop())}</span>`).join('')}</div>` : ''}
           <footer class="conclave-card-foot">
-            <button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'}" data-diff-wt="${esc(race.worktreeId)}" data-diff-adopt="${esc(c.id)}" ${canAdopt ? '' : 'disabled'}>${isApplied ? '✓ Winner Adopted' : '✓ Adopt Winner Patch'}</button>
+            <button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'}" data-diff-wt="${esc(race.worktreeId)}" data-diff-review="${esc(c.id)}" ${canReview ? '' : 'disabled'}>${isApplied ? 'View applied patch' : 'Review patch'}</button>
           </footer>
         </article>`;
       }).join('')}</div>`);
