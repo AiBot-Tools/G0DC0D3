@@ -659,7 +659,7 @@ export function collectHumanDirectives(runtime, taskId, { runId = null, consumeS
   };
 }
 
-async function synthesizeVerdict({ runtime, task, mission, mode, formationName, blackboard, workflowId, synthesisProviderId, humanDirectives = '', signal, onDelta }) {
+async function synthesizeVerdict({ runtime, task, mission, mode, formationName, blackboard, team, workflowId, synthesisProviderId, humanDirectives = '', signal, onDelta }) {
   const workflow = getConclaveWorkflow(workflowId);
   const privacy = runtime.getPrivacy?.()?.settings || DEFAULT_PRIVACY_SETTINGS;
   const candidates = selectSynthesisProviders(runtime, synthesisProviderId
@@ -696,7 +696,14 @@ async function synthesizeVerdict({ runtime, task, mission, mode, formationName, 
       'Honor every Human Editor Directive as binding ground truth. Write clearly in structured Markdown. Never mention internal prompt plumbing, blackboard mechanics, or XML tags. Deliver the complete, ready-to-use result directly.'
     ].join('\n\n');
 
-  const board = `Shared Conclave Blackboard (${blackboard.length} specialist contributions):\n\n${transcript}`;
+  // The plan is evidence of assignment, not another specialist report.
+  let heading = `Shared Conclave Blackboard (${blackboard.length} specialist contributions)`;
+  if (team) {
+    const missing = team.filter(s => !blackboard.some(e => e.kind === 'report' && e.role === s.slug && e.ok));
+    heading = `Lead plan and ${team.length - missing.length} of ${team.length} assigned specialist reports. ` +
+      (missing.length ? `Missing reports: ${missing.map(s => s.slug).join(', ')}.` : 'All assigned specialists reported.');
+  }
+  const board = `${heading}\n\n${transcript}`;
   const objective = `Mission:\n${mission}`;
   // Keep the owner's requirements after the evidence so a long peer draft
   // doesn't become the final instruction to a small local model.
@@ -1649,6 +1656,7 @@ export async function runConclaveSession({
       workflowId,
       synthesisProviderId,
       blackboard,
+      team,
       humanDirectives: synthDirectives,
       signal,
       onDelta: (delta) => {

@@ -83,7 +83,7 @@ export const LEAD_TEAM = freeze({
   edges: specialists.flatMap(s => [['lead', s.id], [s.id, 'lead']]),
   rounds: [{ label: 'Team plan', roles: ['lead'] }, { label: 'Specialist reports', roles: specialists.map(s => s.id) }],
   finalRole: 'lead', finalLabel: 'Lead answer',
-  finalDirective: 'Return as the team lead. Answer the original mission using the specialist reports as evidence. Distinguish the plan from completed work, reconcile disagreements and identify missing reports and uncertainty. Label unexecuted checks NOT RUN. Preserve any exact wording the owner requires.',
+  finalDirective: 'Return as the team lead. Answer the original mission using the specialist reports as evidence. Distinguish the plan from completed work, reconcile disagreements and mention only reports marked missing. When asked for a verification check, include a reproducible step and expected result. Label unexecuted checks NOT RUN. Preserve any exact wording the owner requires.',
 });
 
 export const CONCLAVE_WORKFLOWS = Object.freeze([PAIR_REVIEW, INDEPENDENT_AUDIT, DRAFT_REVIEW, LEAD_TEAM]);

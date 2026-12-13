@@ -141,6 +141,7 @@ for (const workflow of CONCLAVE_WORKFLOWS) {
         }
         assert.equal(calls.at(-1).prompt.match(/Direct file reads: 1/g)?.length, roleIds.length);
         if (workflow.id === 'lead-team') {
+          assert.match(calls.at(-1).prompt, /3 of 3 assigned specialist reports\. All assigned specialists reported\./);
           for (const id of roleIds.slice(1)) {
             const name = workflow.slots.find(s => s.id === id).name;
             assert.ok(calls[0].prompt.includes(name));
@@ -224,6 +225,7 @@ for (const workflow of CONCLAVE_WORKFLOWS) {
         assert.equal(calls.filter(c => c.kind === 'final').length, 1);
         fail = null;
         if (workflow.id === 'lead-team') {
+          assert.match(calls.at(-1).prompt, /2 of 3 assigned specialist reports\. Missing reports: specialist-3\./);
           const cs = task.conclaveState;
           const before = cs.blackboard.slice(0, -1);
           calls.length = 0;
