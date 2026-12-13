@@ -17,7 +17,7 @@ export const SAFE_GIT_FLAGS = [
   '-c', `core.sshCommand=${FALSE_CMD}`,
 ];
 
-function sanitizedGitEnv(extra = {}) {
+export function sanitizedGitEnv(extra = {}) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key.startsWith('GIT_')) delete env[key];

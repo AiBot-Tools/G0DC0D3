@@ -264,13 +264,19 @@
   min-height: 100px;
   max-height: none;
 }
+#tree-candidates { width: 100%; min-width: 0; text-overflow: ellipsis; }
+#tree-evidence { color: var(--muted); overflow-wrap: anywhere; line-height: 1.35; }
+#tree-evidence.has-issue { color: var(--red); }
 #tree-dialog[data-project='open'] #tree-review:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   margin: 0;
+  min-height: 19rem;
+  overflow: auto;
 }
 #tree-review #tree-patch {
+  min-height: 6rem;
   max-height: none;
   flex: 1;
   margin: 0;
@@ -284,7 +290,7 @@
   letter-spacing: .06em;
 }
 #tree-selection, #tree-status { font-family: var(--mono); color: var(--muted); }
-.tree-review-actions { display: flex; justify-content: flex-end; align-items: center; gap: .5rem; }
+.tree-review-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .5rem; }
 #tree-check-form,
 #tree-build-form {
   margin: 0;
@@ -357,8 +363,9 @@ body.code-open .inspector { display: none; }
 #code-dock .tree-rail { max-height: 180px; min-height: 112px; flex: 0 0 auto; border: 0; border-bottom: 1px solid var(--line); padding: .7rem 1rem; }
 #code-dock #tree-files { overflow: auto; min-height: 32px; }
 #code-dock .tree-main { overflow: visible; flex: 1 0 auto; padding: .7rem 1rem; }
-#code-dock :is(#tree-preview, #tree-review) { min-height: 110px; max-height: 34vh; }
-#code-dock #tree-review #tree-patch { overflow: auto; }
+#code-dock #tree-preview { min-height: 110px; max-height: 34vh; }
+#code-dock #tree-dialog #tree-review { flex: 0 0 auto; overflow: visible; }
+#code-dock #tree-review #tree-patch { flex: 0 0 auto; max-height: 32vh; overflow: auto; }
 #code-dock #tree-output { max-height: 20vh; overflow: auto; }
 #code-dock #tree-status { overflow-wrap: anywhere; }
 #tree-share { display: block; color: var(--muted); line-height: 1.4; }

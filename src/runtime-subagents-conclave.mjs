@@ -1161,13 +1161,13 @@ export class RuntimeSubagentsConclaveMixin {
             const building = Boolean(wtApi.jobs?.get?.(wtId)?.building);
             const appliedId = proj.review?.applied || null;
             const candidates = proj.candidates.map((c, idx) => {
-              let additions = 0;
-              let deletions = 0;
-              if (typeof c.patch === 'string' && c.patch) {
+              // Older saved proposals predate Git's persisted --numstat totals.
+              let { additions = 0, deletions = 0 } = c.counts || {};
+              if (!c.counts && typeof c.patch === 'string' && c.patch) {
                 let inHunk = false;
                 for (const line of c.patch.split('\n')) {
                   if (line.startsWith('@@ ')) { inHunk = true; continue; }
-                  if (line.startsWith('diff --git ') || line.startsWith('+++ ') || line.startsWith('--- ')) { inHunk = false; continue; }
+                  if (line.startsWith('diff --git ')) { inHunk = false; continue; }
                   if (!inHunk) continue;
                   if (line.startsWith('+')) additions += 1;
                   else if (line.startsWith('-')) deletions += 1;
@@ -1182,19 +1182,25 @@ export class RuntimeSubagentsConclaveMixin {
                 status,
                 elapsedMs: c.elapsedMs || 0,
                 files: Array.isArray(c.paths) ? c.paths : [],
+                syntax: c.syntax ?? null,
                 additions,
                 deletions,
                 error: c.error || null
               };
             });
+            const fileCounts = new Map();
+            for (const c of candidates) {
+              for (const name of new Set(c.files)) fileCounts.set(name, (fileCounts.get(name) || 0) + 1);
+            }
             worktreeRace = {
+              sharedFiles: [...fileCounts.values()].filter(count => count > 1).length,
               worktreeId: proj.id,
               repository: proj.repository ? proj.repository.split('/').pop() : 'workspace',
               branch: proj.branch || '',
               objective: proj.review?.objective || '',
               building,
               appliedCandidateId: appliedId,
-              lastCheck: proj.lastCheck ? {
+              lastCheck: appliedId && proj.lastCheck ? {
                 command: proj.lastCheck.command,
                 exitCode: proj.lastCheck.exitCode,
                 ok: proj.lastCheck.exitCode === 0 && !proj.lastCheck.timedOut && !proj.lastCheck.cancelled
@@ -1492,13 +1498,13 @@ export class RuntimeSubagentsConclaveMixin {
           kind: 'taste',
           title: `Review patches for ${worktreeRace.repository}`,
           detail: `${readyCands.length} patches available. Review the diff before applying one.`,
-          options: readyCands.slice(0, 4).map((c, idx) => ({
+          options: readyCands.slice(0, 4).map(c => ({
             id: c.id,
-            label: `Review ${c.slot} (+${c.additions}/−${c.deletions})`,
+            label: `Review ${c.slot} (+${c.additions}/−${c.deletions})${c.syntax?.issue ? ' · Syntax error' : ''}`,
             action: 'review-patch',
             worktreeId: worktreeRace.worktreeId,
             candidateId: c.id,
-            primary: idx === 0,
+            primary: false,
           })),
           resolved: false,
         });
