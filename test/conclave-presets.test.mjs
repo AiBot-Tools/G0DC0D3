@@ -141,6 +141,8 @@ for (const workflow of CONCLAVE_WORKFLOWS) {
         }
         assert.equal(calls.at(-1).prompt.match(/Direct file reads: 1/g)?.length, roleIds.length);
         if (workflow.id === 'lead-team') {
+          assert.equal(calls.at(-1).prompt.match(/\[Round /g)?.length, 3);
+          assert.ok(calls.at(-1).prompt.indexOf('EVIDENCE_lead') < calls.at(-1).prompt.indexOf('Specialist reports'));
           assert.match(calls.at(-1).prompt, /3 of 3 assigned specialist reports\. All assigned specialists reported\./);
           for (const id of roleIds.slice(1)) {
             const name = workflow.slots.find(s => s.id === id).name;
