@@ -42,7 +42,8 @@ try {
     document.querySelectorAll('dialog[open]').forEach(d => d.close());
     return true;
   })()`);
-  assert.equal(await ev(`document.querySelector('#loops-sidebar-btn').nextElementSibling.id`), 'conclave-sidebar-btn');
+  assert.equal(await ev(`document.querySelector('#new-thread').nextElementSibling.id`), 'conclave-sidebar-btn');
+  assert.equal(await ev(`document.querySelector('#conclave-sidebar-btn').nextElementSibling.id`), 'loops-sidebar-btn');
   await pool.act(sid, { action: 'click', selector: '#conclave-sidebar-btn', waitMs: 120 });
   await waitFor(`document.querySelector('[data-team-size="2"]')?.getAttribute('aria-pressed') === 'true'`);
   assert.equal(await ev(`document.querySelector('#conclave-sidebar-btn').getAttribute('aria-expanded')`), 'true');
@@ -255,28 +256,113 @@ try {
     return true;
   })()`);
   await waitFor(`document.activeElement.id === 'pi-close'`);
+  // A blocked first worker must release the local inference slot when paused.
+  turns.length = 0;
+  const turnOne = models[1].turn;
+  let firstReport = true;
+  models[1].turn = async (ctx, { signal }) => {
+    turns.push('astra');
+    if (firstReport) {
+      firstReport = false;
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      return { type: 'message', text: 'Discarded generation.', finish: 'done' };
+    }
+    return { type: 'message', text: 'The invoice has 12 items. The total should be $96 before tax.', finish: 'done' };
+  };
+  models[2].turn = async ctx => {
+    turns.push('fable');
+    const delegated = ctx.task.objective.includes('Recheck the quantity');
+    return { type: 'message', text: delegated
+      ? 'Confirmed. 12 items at $8 each total $96. The original invoice was missing one item.'
+      : 'The listed unit price is $8 before tax.', finish: 'done' };
+  };
+  await ev(`(() => {
+    document.querySelector('#pi-close').click();
+    document.querySelector('#conclave-tab-stage').click();
+    document.querySelector('#conclave-new-mission-btn').click();
+    document.querySelector('[data-workflow-preset="lead-team"]').click();
+    document.querySelector('[data-team-size="2"]').click();
+    for (const [role, model] of [['lead','neon'], ['specialist-1','astra'], ['specialist-2','fable']]) {
+      const s = document.querySelector('[data-workflow-model="' + role + '"]');
+      s.value = 'local:' + model;
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    document.querySelector('#conclave-mission-input').value = 'Check the quantity and price on the invoice.';
+    document.querySelector('#conclave-launch-btn').click();
+    return true;
+  })()`);
+  await waitFor(`G0DConclave.getState()?.workers.some(w => w.canPause && w.role === 'specialist-1')`);
+  const clickWorker = async selector => pool.act(sid, { action: 'click', selector, waitMs: 90 });
+  await clickWorker('.crb-team button:nth-child(2)');
+  await waitFor(`document.querySelector('#pi-control').dataset.action === 'pause'`);
+  await clickWorker('#pi-control');
+  await waitFor(`G0DConclave.getState()?.conclaveSession?.canCorrect && document.querySelector('#pi-control').dataset.action === 'resume'`);
+  assert.deepEqual(turns, ['neon', 'astra', 'fable']);
+  await capture('worker-paused');
+  await clickWorker('#pi-control');
+  await waitFor(`G0DConclave.getState()?.conclaveSession?.revision === 1 && document.querySelector('#pi-delegate').getClientRects().length && document.querySelector('#pi-output').innerText.includes('12 items')`);
+  assert.deepEqual(turns, ['neon', 'astra', 'fable', 'astra']);
+  await clickWorker('#pi-delegate');
+  assert.equal(await ev(`document.querySelector('#pi-recipient option:checked').textContent`), 'Specialist 2 · Fable');
+  await ev(`(() => { document.querySelector('#pi-steer-input').value = 'Recheck the quantity against the unit price.'; return true; })()`);
+  await capture('worker-delegate');
+  await clickWorker('#pi-steer-form button[type=submit]');
+  await waitFor(`G0DConclave.getState()?.conclaveSession?.revision === 2 && document.querySelector('#pi-output').textContent.includes('Confirmed.')`);
+  assert.deepEqual(turns, ['neon', 'astra', 'fable', 'astra', 'fable']);
+  assert.match(await ev(`document.querySelector('#pi-output').textContent`), /Delegated from Specialist 1/);
+  await clickWorker('#pi-close');
+  await clickWorker('.crb-team button:nth-child(3)');
+  await waitFor(`document.querySelector('#pi-output').textContent.includes('Recheck the quantity')`);
+  await capture('worker-thread');
+  for (const width of [320, 390, 768]) {
+    await session.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
+    await waitFor(`document.querySelector('#pi-delegate').getClientRects().length > 0`);
+    assert.equal(await ev(`['#conclave-inspector','#pi-output','#pi-steer-form'].every(s => {
+      const el = document.querySelector(s); return el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1;
+    })`), true, `Conversation must fit at ${width}px`);
+    if (width === 390) {
+      await capture('worker-phone');
+      const originalTheme = await ev(`document.documentElement.dataset.themeSkin`);
+      const applyTheme = id => ev(`(() => {
+        window.G0DThemes.apply(${JSON.stringify(id)}, { persist: false, notify: false });
+        return document.documentElement.dataset.themeSkin;
+      })()`);
+      assert.equal(await applyTheme('light'), 'light');
+      await clickWorker('.crb-team button:nth-child(3)');
+      await capture('worker-phone-light');
+      assert.equal(await applyTheme(originalTheme), originalTheme);
+    }
+  }
+  await session.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await clickWorker('.crb-team button:nth-child(2)');
+  await waitFor(`document.querySelector('#pi-output').innerText.includes('Delegated to Specialist 2')`);
+  await clickWorker('#pi-close');
+  models[1].turn = turnOne;
+  models[2].turn = normalTurn;
   // Start an isolated crew on a different, disposable project from the same dock.
   const workspace = path.join(dir, 'crew-smoke-project');
   await fs.mkdir(workspace);
   await fs.writeFile(path.join(workspace, 'title.txt'), 'Hello');
   const project = await app.runtime.createTask({ workspace, title: 'Revise the welcome screen', objective: 'Change title.txt to Welcome.',
-    providers: ['local:neon', 'local:astra'], acceptance: { checkType: 'fixture' },
+    providers: ['local:neon', 'local:astra', 'local:fable'], acceptance: { checkType: 'fixture' },
     permissionRules: [{ tool: 'repo.write', action: 'allow' }], policy: { maxCalls: 12, learning: false } });
   app.runtime.store.updateTask(project.id, t => { t.status = 'waiting_input'; return t; });
   let edited = false;
   const releaseBuilder = Promise.withResolvers();
   let firstTurn = true;
-  models[1].turn = async () => {
+  models[1].turn = async (ctx, { signal }) => {
     if (firstTurn) {
       firstTurn = false;
       await releaseBuilder.promise;
       return { type: 'message', text: 'Superseded plan.', finish: 'done' };
     }
     await releaseBuilder.promise;
+    if (signal.aborted) return { type: 'message', text: 'Cancelled.', finish: 'done' };
     if (edited) return { type: 'message', text: 'Changed the title.', finish: 'done' };
     edited = true;
     return { type: 'tool', calls: [{ id: 'edit', name: 'repo.write', args: { path: 'title.txt', content: 'Welcome' } }] };
   };
+  models[2].turn = models[1].turn;
   models[0].turn = async () => ({ type: 'message', text: '{"verdict":"approve","findings":[]}', finish: 'done' });
   await ev(`(async () => { await G0DApp.refresh(); await selectTask('${project.id}'); G0DConclave.open({ lens:'stage' }); return true; })()`);
   await waitFor(`G0DConclave.getState()?.taskId === '${project.id}' && document.querySelector('[data-workflow-mode="crew"]')`);
@@ -304,18 +390,28 @@ try {
     assert.equal(await ev(`document.querySelector('#pi-role').textContent`), 'Builder');
     await waitFor(`G0DConclave.getState()?.crew?.calls === 2 && document.querySelector('#crew-details summary')?.textContent.includes('2 / 12 calls')`);
     await capture('crew-steer');
+    await clickWorker('#pi-control');
+    await waitFor(`document.querySelector('#pi-control').dataset.action === 'resume' && document.querySelector('#pi-delegate').getClientRects().length > 0`);
+    await clickWorker('#pi-delegate');
+    await ev(`(() => { document.querySelector('#pi-recipient').value = 'local:fable'; return true; })()`);
+    await capture('crew-delegate');
+    await clickWorker('#pi-transfer');
+    await waitFor(`G0DConclave.getState()?.crew?.workers[0]?.providerId === 'local:fable'`);
   } finally { releaseBuilder.resolve(); }
+  await app.runtime.crew.jobs.get(project.id)?.promise;
+  const reviewed = app.runtime.crew.summary(project.id);
+  assert.equal(reviewed.status, 'ready', JSON.stringify(reviewed));
   await waitFor(`Boolean(document.querySelector('[data-stage-review]'))`);
   await waitFor(`document.querySelector('#pi-cost').textContent.includes('added to worker context')`);
   assert.ok(await ev(`document.querySelector('#pi-steer-form').classList.contains('hidden')`));
   await pool.act(sid, { action: 'click', selector: '#pi-close', waitMs: 90 });
-  assert.deepEqual(app.runtime.crew.summary(project.id).workers.map(w => w.providerId), ['local:astra', 'local:neon', null]);
+  assert.deepEqual(app.runtime.crew.summary(project.id).workers.map(w => w.providerId), ['local:fable', 'local:neon', null]);
   await pool.act(sid, { action: 'click', selector: '[data-stage-review]', waitMs: 100 });
   await waitFor(`document.querySelector('#crew-review-dialog').open && document.querySelector('#crew-review-files').textContent.includes('title.txt')`);
   await capture('crew-review');
   assert.equal(await fs.readFile(path.join(workspace, 'title.txt'), 'utf8'), 'Hello');
   assert.deepEqual(await ev(`workflowErrors`), []);
-  console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, follow-up, reuse, retry, direct steering receipts, coding crew review, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
+  console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, follow-up, reuse, retry, worker pause, resume, delegation, persistent threads, direct steering receipts, coding crew handoff and review, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
 } finally {
   await pool.closeAll();
   await app.close();

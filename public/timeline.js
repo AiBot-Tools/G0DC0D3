@@ -686,6 +686,10 @@ function renderTimeline(events, total, task) {
       const specNames = (cd.specialists || []).map(s => `${s.sigil || '✦'} ${s.name || s.slug}`).join(' · ');
       const bbHtml = entries.map(e => `<div class="conclave-bb-entry"><div class="conclave-bb-head"><strong>R${escapeHTML(e.round)} · ${escapeHTML(e.agentName || e.role)}</strong><span class="conclave-bb-kind">${escapeHTML(e.kind || 'finding')} · ${escapeHTML(e.modelLabel || 'Auto')}</span></div><p class="conclave-bb-excerpt">${escapeHTML(String(e.excerpt || '').slice(0, 600))}</p></div>`).join('');
       messages.push(`<details class="overseer-receipt conclave-verdict-receipt" data-disclosure="${escapeHTML(cKey)}" ${openDetails.has(cKey) ? 'open' : ''}><summary><span aria-hidden="true">✦</span><span class="overseer-receipt-title">Conclave · ${escapeHTML(cd.modeLabel || cd.mode || 'Council')} (${escapeHTML(cd.rounds || 2)} rounds)</span><span>${escapeHTML(specNames || `${entries.length} specialist contributions`)}${cd.durationMs ? ` · ${escapeHTML(duration(cd.durationMs))}` : ''}</span></summary><div class="overseer-receipt-body">${bbHtml || '<p class="field-help">No blackboard notes recorded.</p>'}</div></details>`);
+    } else if (event.type === 'conclave.worker_paused' && event.data) {
+      flush();
+      const paused = event.data;
+      messages.push(`<button type="button" class="button button-quiet inline-worker-conclave-btn" data-open-conclave="1" data-inspect-worker="${escapeHTML(paused.workerId)}">${escapeHTML(paused.displayName || paused.role)} paused · Open conversation ↗</button>`);
     } else if (event.type === 'subagent.completed' && event.data) {
       if (inActiveTurn(evIdx)) { work.push(event); continue; }
       flush();
@@ -697,7 +701,7 @@ function renderTimeline(events, total, task) {
       const bodyMarkup = sa.summary
         ? formatMessageBody(sa.summary, true)
         : `<p class="field-help">${escapeHTML(workerErrorText(sa.error) || (ok ? 'Subagent completed with no summary.' : 'Subagent exited early.'))}</p>`;
-      messages.push(`<details class="subagent-card ${ok ? 'is-ok' : 'is-err'}" data-disclosure="${escapeHTML(key)}" ${openDetails.has(key) ? 'open' : ''}><summary class="subagent-card-summary">${statusDot}<span class="subagent-badge">${escapeHTML(sa.role || 'explore')}</span><span class="subagent-provider">${modelBrandSvg(sa.providerId, 12)}<span>${escapeHTML(providerById(sa.providerId)?.label || sa.providerId || 'model')}</span></span><span class="subagent-meta">${escapeHTML(`${sa.calls || 1} call${sa.calls === 1 ? '' : 's'} · ${duration(sa.durationMs || 0)}`)}</span></summary><div class="subagent-card-body">${sa.question ? `<p><strong>You</strong> · ${escapeHTML(sa.question)}</p>` : ''}${bodyMarkup}<div class="subagent-card-foot"><button type="button" class="button button-quiet inline-worker-conclave-btn" data-open-conclave="1" data-inspect-worker="${escapeHTML(sa.workerId || '')}">Inspect in Conclave ↗</button></div></div></details>`);
+      messages.push(`<details class="subagent-card ${ok ? 'is-ok' : 'is-err'}" data-disclosure="${escapeHTML(key)}" ${openDetails.has(key) ? 'open' : ''}><summary class="subagent-card-summary">${statusDot}<span class="subagent-badge">${escapeHTML(sa.displayName || sa.role || 'explore')}</span><span class="subagent-provider">${modelBrandSvg(sa.providerId, 12)}<span>${escapeHTML(providerById(sa.providerId)?.label || sa.providerId || 'model')}</span></span><span class="subagent-meta">${escapeHTML(`${sa.calls || 1} call${sa.calls === 1 ? '' : 's'} · ${duration(sa.durationMs || 0)}`)}</span></summary><div class="subagent-card-body">${sa.question ? `<p><strong>You</strong> · ${escapeHTML(sa.question)}</p>` : ''}${bodyMarkup}<div class="subagent-card-foot"><button type="button" class="button button-quiet inline-worker-conclave-btn" data-open-conclave="1" data-inspect-worker="${escapeHTML(sa.workerId || '')}">Inspect in Conclave ↗</button></div></div></details>`);
     } else if (event.type === 'advisor.interjection' && event.data?.title) {
       if (inActiveTurn(evIdx)) { work.push(event); continue; }
       flush();
@@ -766,7 +770,7 @@ function renderTimeline(events, total, task) {
     // Note: pinned #todo-strip right above the composer already displays Plan progress; keep Live Rail focused on steps.
     const planHtml = '';
 
-    const completedWorkerIds = new Set(events.filter(e => e.type === 'subagent.completed' && e.data?.workerId).map(e => e.data.workerId));
+    const completedWorkerIds = new Set(events.filter(e => (e.type === 'subagent.completed' || e.type === 'conclave.worker_paused') && e.data?.workerId).map(e => e.data.workerId));
     const runningSidecars = events.filter(e => e.type === 'subagent.started' && e.data?.workerId && !completedWorkerIds.has(e.data.workerId));
     const lastEvalCompletedSeq = turnSlice.reduce((m, e) => e.type === 'evaluation.completed' ? Math.max(m, Number(e.seq || 0)) : m, 0);
     const allTurnSteps = turnSlice.filter(e => {
@@ -845,6 +849,8 @@ function renderTimeline(events, total, task) {
           w.progress = String(ev.data.message || ev.data.tool || ev.data.status || w.progress).slice(0, 140);
           if (Number.isFinite(ev.data.calls)) w.calls = ev.data.calls;
         }
+      } else if (ev.type === 'conclave.worker_paused' && ev.data) {
+        workerMap.delete(ev.data.workerId);
       } else if (ev.type === 'subagent.completed' && ev.data) {
         const wid = String(ev.data.workerId || ev.id || ev.seq);
         const w = workerMap.get(wid) || {

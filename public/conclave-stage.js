@@ -431,7 +431,10 @@
     const columns = Math.max(2, Math.min(4, Math.floor((canvas?.getBoundingClientRect().width || 360) / 180)));
     const crowded = (stageData?.workers?.length || 0) > 6;
     const raceHeight = stageData?.mode === 'arena' ? Math.max(2, Math.min(4, stageData.arena?.contenders?.length || 0)) * 108 + 120 : 410;
-    const prep = prepCanvas(canvas, crowded ? Math.ceil(stageData.workers.length / columns) * 124 + 140 : raceHeight);
+    const compact = stageData?.conclaveSession?.specialists?.length === 3 && canvas?.closest?.('.ct-focus');
+    const threadHeight = compact ? Math.max(180, Math.min(390, canvas.parentElement.clientHeight -
+      (document.getElementById('conclave-round-banner')?.offsetHeight || 0) - 24)) : 0;
+    const prep = prepCanvas(canvas, threadHeight || (crowded ? Math.ceil(stageData.workers.length / columns) * 124 + 140 : raceHeight));
     if (!prep) return;
     const { ctx, w, h } = prep;
     const pal = themePalette();
@@ -520,7 +523,7 @@
     ctx.stroke();
     ctx.restore();
 
-    // The lead owns the hub. Specialists see the plan, never one another's reports.
+    // The lead owns the hub. Only an explicit handoff shares another worker's report.
     const team = viewData?.scopedRun && viewData.conclaveSession.workflowId === 'lead-team';
     const lead = team && viewData.workers.find(w => w.role === 'lead');
     const workers = team
@@ -539,7 +542,8 @@
     const count = workers.length;
     const standbyDrift = workers[0]?.ghost ? Math.sin(animPhase * 0.35) * 0.08 : 0;
     workers.forEach((wk, i) => {
-      const angle = -Math.PI / 2 + standbyDrift + (i * Math.PI * 2) / Math.max(1, count);
+      const angle = team && count === 2 ? (i === 0 ? Math.PI : 0)
+        : -Math.PI / 2 + standbyDrift + (i * Math.PI * 2) / Math.max(1, count);
       const x = crowded ? (i % columns + 0.5) * w / columns : cx + Math.cos(angle) * rx;
       const y = crowded ? 150 + Math.floor(i / columns) * 124 : cy + Math.sin(angle) * ry;
       coords.set(wk.workerId, { x, y, angle });
@@ -844,7 +848,8 @@
           ? wk.tool
           : `${shortModel(wk.modelLabel || wk.providerId || 'Auto').slice(0, 16)}`;
       ctx.font = '500 10px -apple-system, BlinkMacSystemFont, sans-serif';
-      const tw = Math.min(136, ctx.measureText(caption).width + 16);
+      const fitted = fitCanvasText(ctx, caption, Math.max(35, Math.min(120, 2 * Math.min(pos.x, w - pos.x) - 18)));
+      const tw = ctx.measureText(fitted).width + 16;
       const pillX = pos.x - tw / 2;
       const pillY = pos.y + r + 8;
       ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.9)' : 'rgba(18,19,22,0.88)';
@@ -854,7 +859,7 @@
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = pal.text;
-      ctx.fillText(caption, pos.x, pillY + 10.5);
+      ctx.fillText(fitted, pos.x, pillY + 10.5);
 
       // Rotating velocity arc + orbiting tool sparks for active workers
       if (st.active && !wk.ghost) {

@@ -127,3 +127,63 @@
   .cwf-card p { min-height: 0; }
   .cwf-card { max-width: none; }
 }
+
+/* Worker conversation. The team graph stays in view above the selected thread. */
+.ct-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.ct-actions .button, .ct-older.button { min-height: 28px; font-size: 12px; padding: 5px 10px; }
+.crb-team button[aria-pressed="true"], #pi-delegate[aria-expanded="true"] {
+  border-color: var(--violet);
+  background: color-mix(in srgb, var(--violet) 10%, var(--panel));
+}
+.ct-thread.conclave-inspector { max-height: 51%; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.ct-thread .conclave-inspector-title { min-width: 0; overflow-wrap: anywhere; }
+.ct-thread .conclave-inspector-meta { font: inherit; font-size: .74rem; line-height: 1.4; color: var(--muted); }
+.ct-thread .conclave-inspector-output {
+  font: inherit; font-size: 13px; line-height: 1.5; color: var(--text); white-space: pre-wrap;
+  overflow-wrap: anywhere; overscroll-behavior: contain; min-height: 56px; max-height: min(25vh, 300px);
+  border: 0; padding: 3px 4px 3px 0; background: transparent; scrollbar-gutter: stable;
+}
+.ct-row { padding: 6px 10px; border-radius: 10px; width: fit-content; max-width: 96%; }
+.ct-row + .ct-row { margin-top: 5px; }
+.ct-row strong { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.ct-owner, .ct-steer { margin-left: auto; background: color-mix(in srgb, var(--violet) 12%, var(--panel)); }
+.ct-reply, .ct-live { background: var(--panel-soft); }
+.ct-out, .ct-paused, .ct-error { border: 1px solid var(--line); color: var(--text-secondary); }
+.ct-handoff { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; font-size: 12px; }
+.ct-handoff select { width: 100%; min-width: 0; padding: 7px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+.ct-handoff span { grid-column: 1 / -1; color: var(--muted); }
+.ct-thread #pi-cost { font-size: 11px; margin: 0; }
+.ct-thread :focus-visible { outline: 2px solid var(--violet); outline-offset: 1px; }
+.ct-thread .conclave-steer-form input { width: 0; }
+@container (max-width: 420px) {
+  .ct-thread.conclave-inspector { padding: 9px 10px; }
+  .ct-thread .conclave-inspector-head { align-items: flex-start; }
+  .ct-thread .conclave-inspector-title { gap: 4px; }
+  .ct-thread .conclave-inspector-title strong { font-size: 12px; }
+  .ct-thread .conclave-inspector-meta { display: none; }
+}
+
+/* While reading a thread the switcher replaces the duplicate worker list. */
+.conclave-dock.ct-focus :is(.conclave-telemetry-bar,.conclave-replay-bar,.conclave-legend,.conclave-live-ticker) { display: none; }
+.conclave-dock.ct-focus .conclave-canvas { min-height: 0; margin-block: auto; }
+.conclave-dock.ct-focus .conclave-stage-view { container-type: inline-size; }
+.ct-thread.conclave-inspector { container-type: inline-size; }
+.crb-team button, .crb-team span { max-width: 100%; padding: 6px 8px; }
+.crb-team i { color: var(--muted); font-style: normal; font-weight: 700; }
+.crb-team [data-state="Failed"] i, .crb-team [data-state="Paused"] i { color: var(--amber, var(--text)); }
+.crb-team [data-state="Reported"] i, .crb-team [data-state="Planned"] i { color: var(--lime); }
+.ct-thread .conclave-inspector-meta:empty { display: none; }
+@container (max-width: 440px) {
+  .conclave-dock.ct-focus .crb-team { gap: 4px; }
+  .conclave-dock.ct-focus .crb-team button { flex: 1 1 80px; padding: 6px 4px; text-align: center; }
+  .conclave-dock.ct-focus .crb-team i { display: none; }
+  .conclave-dock.ct-focus .conclave-round-banner { padding: 7px; gap: 5px; margin: 8px; }
+  .conclave-dock.ct-focus .conclave-round-banner .button { padding: 6px 8px; font-size: 12px; }
+  .ct-thread .ct-actions { gap: 2px; }
+}
+.crb-team b { font-weight: 500; }
+.crb-team b::before { content: ' · '; }
+@container (max-width: 440px) {
+  .ct-focus .crb-team b { display: block; color: var(--muted); }
+  .ct-focus .crb-team b::before { content: ''; }
+}

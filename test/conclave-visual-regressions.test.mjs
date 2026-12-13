@@ -179,3 +179,28 @@ test('Roster text preserves zero, marks missing scores N/A and suppresses contra
   assert.doesNotMatch(cards[1], /OVR 0 · A/);
   assert.match(cards[2], /OVR 88 · S/);
 });
+
+test('Focused team fits a lead and two switchable workers in phone and desktop layouts', () => {
+  for (const [width, available] of [[296, 180], [366, 405], [632, 654]]) {
+    const f = fixture(width, available, width === 366 ? 'light' : 'dark');
+    f.canvas.closest = () => true;
+    f.canvas.parentElement = { clientHeight: available };
+    f.canvas.offsetHeight = 124;
+    const roles = ['lead', 'specialist-1', 'specialist-2'];
+    f.state.data = {
+      scopedRun: true, mode: 'swarm',
+      conclaveSession: { workflowId: 'lead-team', specialists: roles.map(slug => ({ slug })) },
+      workers: roles.map(role => ({ workerId: role, role, status: 'completed', modelLabel: 'Long Model Name With Versions' })),
+    };
+    f.drawers.drawStage();
+    assert.equal(f.state.stageHitTargets.length, 3);
+    for (const node of f.state.stageHitTargets) {
+      assert.ok(node.x - node.r >= 0 && node.x + node.r <= width);
+      assert.ok(node.y - node.r >= 0 && node.y + node.r <= f.canvas.height);
+      for (const other of f.state.stageHitTargets) {
+        if (other !== node) assert.ok(Math.abs(node.x - other.x) > node.r + other.r);
+      }
+    }
+    assert.ok(f.calls.text.every(row => row.y >= 0 && row.y <= f.canvas.height));
+  }
+});

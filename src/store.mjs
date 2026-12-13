@@ -591,6 +591,14 @@ export class Store {
     const count = Math.max(1, Math.min(1000, Math.trunc(limit) || 80));
     return this._stmt('SELECT id,data FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?').all(taskId, count).reverse().map(row => ({ id: Number(row.id), ...JSON.parse(row.data) }));
   }
+  // Worker conversations live in the existing task journal. Keep them out of the hot Stage poll.
+  getConclaveTurns(taskId, runId, role, before = 0, limit = 24) {
+    return this._stmt(`SELECT seq,data FROM events WHERE task_id=? AND seq < ?
+      AND type IN ('subagent.completed','conclave.worker_paused','conclave.delegated','conclave.steered')
+      AND json_extract(data,'$.data.conclaveRunId')=? AND json_extract(data,'$.data.role')=?
+      ORDER BY seq DESC LIMIT ?`).all(taskId, before || Number.MAX_SAFE_INTEGER, runId, role, limit)
+      .reverse().map(row => JSON.parse(row.data));
+  }
   latestModelResponse(taskId, { forRecall = false } = {}) {
     const row = this._stmt(`SELECT json_extract(data,'$.data.response') AS reply FROM ${forRecall ? 'chat_recall_events' : 'events'}
       WHERE task_id=? AND type='model.response'

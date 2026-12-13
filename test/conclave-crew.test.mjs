@@ -6,9 +6,14 @@ import path from 'node:path';
 import { Runtime } from '../src/runtime.mjs';
 import { snapshotWorkspace } from '../src/broker.mjs';
 
-for (const steer of [false, true]) test(steer
-  ? 'Live steering reaches only the builder, with separate queued and applied receipts'
-  : 'Conclave assigns separate coding models, verifies independently and requires review before adoption', async t => {
+for (const action of ['default', 'steer', 'solver', 'challenger']) test({
+  steer: 'Live steering reaches only the builder, with separate queued and applied receipts',
+  default: 'Conclave assigns separate coding models, verifies independently and requires review before adoption',
+  solver: 'An interrupted builder hands its existing copy to an eligible replacement',
+  challenger: 'A paused reviewer can delegate without repeating the build or changing permissions',
+}[action], async t => {
+  const steer = action === 'steer';
+  const delegate = ['solver', 'challenger'].includes(action);
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'crew-routing-')));
   const workspace = path.join(dir, 'project');
   await fs.mkdir(workspace);
@@ -18,18 +23,18 @@ for (const steer of [false, true]) test(steer
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
   const sawDirection = new Set();
-  const providers = new Map(['peer', 'builder', 'other'].map(id => [id, {
+  const providers = new Map(['peer', 'builder', 'other', 'alternate'].map(id => [id, {
     id, label: id, kind: 'http', available: true, baseUrl: 'http://127.0.0.1:11434/v1',
     capabilities: { tools: true, nativeTools: true },
     async turn(ctx) {
       calls.push(id);
-      if (steer && calls.length === 1) {
+      if (((steer || action === 'solver') && calls.length === 1) || (action === 'challenger' && id === 'peer')) {
         started.resolve();
         await release.promise;
         return { type: 'message', text: 'Obsolete plan.', finish: 'done' };
       }
       if (JSON.stringify(ctx.task).includes('builder-only-direction')) sawDirection.add(id);
-      if (id === 'peer') return { type: 'message', text: '{"verdict":"approve","findings":[]}', finish: 'done' };
+      if (id === 'peer' || (id === 'alternate' && action === 'challenger')) return { type: 'message', text: '{"verdict":"approve","findings":[]}', finish: 'done' };
       if (!edited) {
         edited = true;
         return { type: 'tool', calls: [{ id: 'edit', name: 'repo.write', args: { path: 'app.txt', content: 'new\n' } }] };
@@ -46,12 +51,12 @@ for (const steer of [false, true]) test(steer
   });
   t.after(async () => { await rt.close(); await fs.rm(dir, { recursive: true, force: true }); });
   const { id } = await rt.createTask({ workspace, objective: 'Replace old with new in app.txt',
-    providers: ['peer', 'builder'], acceptance: { checkType: 'fixture' },
+    providers: ['peer', 'builder', 'alternate'], acceptance: { checkType: 'fixture' },
     permissionRules: [{ tool: 'repo.write', action: 'allow' }], policy: { maxCalls: 14, learning: false } });
   rt.store.updateTask(id, task => { task.status = 'waiting_input'; return task; });
   const setup = rt.crew.options(id);
   assert.equal(setup.reason, '');
-  assert.deepEqual(setup.models.map(m => m.id), ['peer', 'builder']);
+  assert.deepEqual(setup.models.map(m => m.id), ['peer', 'builder', 'alternate']);
   const assignments = { solver: 'builder', challenger: 'peer' };
   const options = { contract: setup.contract, assignments };
   await assert.rejects(rt.crew.start(id, { ...options, contract: 'old' }), { code: 'CREW_STALE_PARENT' });
@@ -77,16 +82,51 @@ for (const steer of [false, true]) test(steer
       assert.equal(rt.getTask(builder.workerId).pendingMessages.at(-1).id, receipt.steerId);
     } finally { release.resolve(); }
   }
+  if (delegate) {
+    await Promise.race([started.promise, job.then(() => assert.fail('Worker never started'))]);
+    const live = inspect(action);
+    const crewId = live.crewId;
+    const workerId = live.workerId;
+    const before = rt.crew.summary(id);
+    const target = { crewId, workerId, epoch: live.epoch };
+    assert.throws(() => rt.crew.pause(id, { ...target, workerId: 'stale' }), { code: 'CREW_STATE' });
+    rt.crew.pause(id, target);
+    release.resolve();
+    await job;
+    const paused = inspect(action);
+    assert.ok(paused.canResume);
+    assert.ok(paused.targets.some(p => p.id === 'alternate'));
+    const selected = { ...target, epoch: paused.epoch, providerId: 'alternate' };
+    const copy = rt.getTask(workerId).workspace;
+    for (const bad of [target, { ...selected, workerId: 'stale' }, { ...selected, providerId: 'other' }]) {
+      await assert.rejects(rt.crew.resume(id, bad));
+    }
+    providers.get('alternate').available = false;
+    await assert.rejects(rt.crew.resume(id, selected), { code: 'INVALID_CREW' });
+    providers.get('alternate').available = true;
+    assert.equal(rt.crew.summary(id).status, 'paused');
+    assert.equal(rt.getTask(workerId).providerId, live.providerId);
+    await rt.crew.resume(id, selected);
+    await rt.crew.jobs.get(id).promise;
+    assert.equal(rt.getTask(workerId).workspace, copy);
+    assert.equal(rt.crew.summary(id).deadlineAt, before.deadlineAt);
+    assert.equal(rt.crew.summary(id).maxCalls, before.maxCalls);
+    assert.equal(rt.crew.record(id).assignments[action], 'alternate');
+    assert.deepEqual(rt.getTask(workerId).providers, ['alternate']);
+    await assert.rejects(rt.crew.resume(id, selected));
+  }
   await job;
   const result = rt.crew.summary(id);
   assert.equal(result.status, 'ready', JSON.stringify(result));
   assert.equal(calls[0], 'builder');
-  assert.equal(calls.at(-1), 'peer');
-  assert.deepEqual(result.workers.map(w => w.providerId), ['builder', 'peer', null]);
+  const solver = action === 'solver' ? 'alternate' : 'builder';
+  const challenger = action === 'challenger' ? 'alternate' : 'peer';
+  assert.equal(calls.at(-1), challenger);
+  assert.deepEqual(result.workers.map(w => w.providerId), [solver, challenger, null]);
   const [builder, reviewer, verifier] = result.workers.map(w => rt.getTask(w.taskId));
   assert.equal(new Set([workspace, builder.workspace, reviewer.workspace, verifier.workspace]).size, 4);
-  assert.deepEqual(builder.providers, ['builder']);
-  assert.deepEqual(reviewer.providers, ['peer']);
+  assert.deepEqual(builder.providers, [solver]);
+  assert.deepEqual(reviewer.providers, [challenger]);
   assert.equal(reviewer.execution.enabled, false);
   assert.equal(verifier.calls, 0);
   if (steer) {

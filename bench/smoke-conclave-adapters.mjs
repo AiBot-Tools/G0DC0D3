@@ -41,6 +41,9 @@ function fixture() {
       fs.writeFileSync(__dirname + '/received-' + owner, provider);
       text = '{"verdict":"approve","findings":[]}';
     }
+  } else if (structured && input.includes('AFTER_RESTART')) {
+    if (!input.includes('VERIFY_FOLLOW_UP') || !input.includes('RECHECKED_REPORT') || !input.includes('REF_REPORT')) process.exit(25);
+    text = 'RECHECKED_REPORT: earlier conversation restored.';
   } else if (structured && input.includes('VERIFY_FOLLOW_UP') && input.includes('REF_REPORT') && input.includes('REF_PLANNED')) {
     text = 'RECHECKED_REPORT: quantity times price confirmed. Checks NOT RUN.';
   } else if (!structured && input.includes('RECHECKED_REPORT') && input.includes('REF_PLANNED')) {
@@ -99,10 +102,16 @@ try {
     }).promise;
     assert.match(edit.text, /RECHECKED_REPORT/);
     assert.equal(runtime.getTask(t.id).calls, 4);
-    const finish = await runtime.resumeConclaveRun(t.id, { runId: cs.runId, revision: 1, action: 'synthesize' }).promise;
+    await runtime.close();
+    runtime = createRuntime();
+    const continuation = await runtime.resumeConclaveRun(t.id, {
+      runId: cs.runId, revision: 1, action: 'followup', workerId: edit.blackboard[1].workerId, message: 'AFTER_RESTART',
+    }).promise;
+    assert.match(continuation.text, /earlier conversation restored/);
+    const finish = await runtime.resumeConclaveRun(t.id, { runId: cs.runId, revision: 2, action: 'synthesize' }).promise;
     assert.match(finish.text, /RECHECKED_DELIVERED/);
-    assert.equal(runtime.getTask(t.id).calls, 5);
-    console.log('PASS', lead, '→', worker, '→', lead, 'including targeted follow-up and synthesis');
+    assert.equal(runtime.getTask(t.id).calls, 6);
+    console.log('PASS', lead, '→', worker, '→', lead, 'including follow-up, persisted conversation across restart and synthesis');
 
     const project = path.join(dir, 'project-' + lead);
     await fs.mkdir(project);

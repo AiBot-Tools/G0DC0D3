@@ -278,11 +278,21 @@
             <strong id="pi-model">Model</strong>
             <span class="conclave-status-pill" id="pi-status">Streaming</span>
           </div>
-          <button type="button" class="icon-button" id="pi-close" aria-label="Close worker inspector">${CLOSE_SVG}</button>
+          <div class="ct-actions">
+            <button type="button" class="button button-secondary hidden" id="pi-control"></button>
+            <button type="button" class="button button-secondary hidden" id="pi-delegate" aria-expanded="false" aria-controls="pi-handoff">Delegate</button>
+            <button type="button" class="icon-button" id="pi-close" aria-label="Close worker inspector">${CLOSE_SVG}</button>
+          </div>
         </header>
         <div class="conclave-inspector-meta" id="pi-meta"></div>
         <div class="conclave-inspector-files hidden" id="pi-files"></div>
-        <pre class="conclave-inspector-output" id="pi-output"></pre>
+        <div class="conclave-inspector-output" id="pi-output" tabindex="0" role="region" aria-label="Worker conversation"></div>
+        <div class="ct-handoff hidden" id="pi-handoff">
+          <label for="pi-recipient">Delegate to</label>
+          <select id="pi-recipient"></select>
+          <span id="pi-sharing"></span>
+          <button type="button" id="pi-transfer" class="button button-primary hidden">Delegate &amp; resume</button>
+        </div>
         <div id="pi-cost" class="cwf-status hidden"></div>
         <form class="conclave-steer-form" id="pi-steer-form" autocomplete="off">
           <input type="text" id="pi-steer-input" placeholder="Steer this worker or redirect its focus…" aria-label="Steer worker" maxlength="1000">
@@ -292,6 +302,13 @@
       </section>
     `;
 
+    window.G0DWorkerThread.bind(dock, correctReport, async (worker, action, providerId) => {
+      const taskId = currentTaskId;
+      if (taskId !== window.G0DApp?.getSelectedId() || selectedWorkerId !== worker.workerId || demoMode) return;
+      const { crewId, workerId, epoch } = worker;
+      await crewAction(action, { crewId, workerId, epoch, providerId });
+      if (currentTaskId === taskId) await loadSnapshot(taskId);
+    });
     // Wire left-edge drag-to-resize handle for Conclave dock
     (() => {
       const handle = dock.querySelector('#conclave-resize-handle');
@@ -841,7 +858,11 @@
       const input = dock.querySelector('#pi-steer-input');
       const msg = (input?.value || '').trim();
       if (!msg || !selectedWorkerId) return;
-      if (e.target.dataset.report === 'true') { await correctReport('followup', msg); return; }
+      if (e.target.dataset.report === 'true') {
+        const to = window.G0DWorkerThread.recipient();
+        await correctReport(to ? 'delegate' : 'followup', msg, to);
+        return;
+      }
       if (demoMode) {
         const w = (data?.workers || []).find(x => x.workerId === selectedWorkerId);
         if (w) {
@@ -1115,7 +1136,7 @@
     if (activeLens === 'cards') renderCards();
     if (!selectedWorkerId && wasInInspector && prevWorkerId) {
       const dock = dockEl();
-      const target = dock?.querySelector(`[data-conclave-select="${CSS.escape(prevWorkerId)}"], [data-ticker-select="${CSS.escape(prevWorkerId)}"]`);
+      const target = dock?.querySelector(`[data-team-worker="${CSS.escape(prevWorkerId)}"], [data-conclave-select="${CSS.escape(prevWorkerId)}"], [data-ticker-select="${CSS.escape(prevWorkerId)}"]`);
       target?.focus();
     }
   }
@@ -1135,7 +1156,8 @@
     // Earlier attempts remain on Timeline. A failed follow-up keeps the good report on Stage.
     const workers = cs.specialists.map(s => {
       const report = cs.blackboard.find(e => e.role === s.slug);
-      return current.find(w => w.workerId === report?.workerId) || current.findLast(w => w.role === s.slug);
+      return current.findLast(w => w.role === s.slug && w.canPause && statusInfo(w.status).active)
+        || current.find(w => w.workerId === report?.workerId) || current.findLast(w => w.role === s.slug);
     }).filter(Boolean);
     return { ...data, workers, scopedRun: true };
   }
@@ -1552,21 +1574,23 @@
     finally { button.disabled = false; }
   }
 
-  async function correctReport(action, message = '') {
+  async function correctReport(action, message = '', targetWorkerId) {
     const taskId = currentTaskId;
     const cs = data?.conclaveSession;
-    if (!taskId || !cs?.canCorrect || demoMode || pendingActions.has('correct')) return;
+    const liveControl = cs?.active && ['pause', 'resume'].includes(action);
+    if (!taskId || !(cs?.canCorrect || liveControl) || demoMode || pendingActions.has('correct')) return;
     const workerId = action === 'synthesize' ? undefined : selectedWorkerId;
     pendingActions.add('correct');
     renderAll();
     try {
       await api(`/api/tasks/${encodeURIComponent(taskId)}/conclave/correct`, {
-        method: 'POST', body: JSON.stringify({ action, message, workerId, runId: cs.runId, revision: cs.revision }),
+        method: 'POST', body: JSON.stringify({ action, message, workerId, targetWorkerId, runId: cs.runId, revision: cs.revision }),
       });
       if (taskId !== currentTaskId || demoMode) return;
       if (workerId && selectedWorkerId === workerId) {
         const input = document.getElementById('pi-steer-input');
         if (input.value.trim() === message) input.value = '';
+        if (targetWorkerId && data?.conclaveSession?.runId === cs.runId) selectWorker(targetWorkerId);
       }
       replayProgress = 100;
       replayPlaying = false;
@@ -2096,23 +2120,28 @@
       } else if (showRound) {
         const notes = cs.blackboard || [];
         const team = cs.workflowId === 'lead-team';
-        const reports = notes.filter(e => e.kind === 'report' && e.ok).length;
+        const reports = notes.filter(e => e.kind === 'report' && e.ok && !e.paused).length;
+        const held = notes.filter(e => e.paused).length;
         const count = team ? `${reports}/${cs.specialists.length - 1} ${cs.specialists.length === 2 ? 'report' : 'reports'}` : `${notes.length} blackboard notes`;
         const roles = team ? cs.specialists.map(s => {
           const entry = notes.find(e => e.role === s.slug);
           const worker = view.workers.find(w => w.role === s.slug);
-          const status = entry ? (entry.ok ? (s.slug === 'lead' ? 'Planned' : 'Reported') : 'Failed')
+          const status = worker?.canPause ? 'Working' : entry?.paused ? 'Paused' : entry ? (entry.ok ? (s.slug === 'lead' ? 'Planned' : 'Reported') : 'Failed')
             : worker ? statusInfo(worker.status).label : cs.active || cs.pendingGate ? 'Pending' : 'No report';
-          const label = `${esc(s.displayName || s.name)} · ${entry?.modelLabel ? esc(entry.modelLabel) + ' · ' : ''}${status}`;
-          return worker ? `<button type="button" data-team-worker="${esc(worker.workerId)}">${label}</button>` : `<span>${label}</span>`;
+          const model = worker?.modelLabel || entry?.modelLabel;
+          const title = [s.displayName || s.name, model, status].filter(Boolean).join(' · ');
+          const label = `<i aria-hidden="true">${status === 'Paused' ? 'Ⅱ' : status === 'Failed' ? '!' : entry?.ok && !worker?.canPause ? '✓' : '·'}</i> ${esc(s.displayName || s.name)}${model ? '<b>' + esc(model) + '</b>' : ''}`;
+          return worker ? `<button type="button" data-team-worker="${esc(worker.workerId)}" title="${esc(title)}" aria-label="${esc(title)}" data-state="${status}" aria-pressed="${worker.workerId === selectedWorkerId}">${label}</button>` : `<span>${label}</span>`;
         }).join('') : '';
         const reuse = team && cs.canCorrect ? '<button type="button" class="button button-quiet" data-team-reuse>Reuse team</button>' : '';
-        const synth = team && cs.canCorrect && cs.needsSynthesis
+        const synth = team && cs.canCorrect && !held && cs.needsSynthesis && reports
           ? `<button type="button" class="button button-primary" data-team-synthesize ${!cs.remainingCalls || pendingActions.has('correct') ? 'disabled' : ''}>Update lead answer · 1 call</button><span>${cs.remainingCalls} left</span>` : '';
-        const html = `<span class="crb-badge">✦ ${esc(cs.modeLabel || cs.mode)}</span><strong class="crb-phase">${esc(cs.phase || `Round ${cs.round}/${cs.totalRounds}`)}</strong><span class="crb-count">${esc(count)}</span>${roles ? `<div class="crb-team">${roles}</div>` : ''}${synth}${reuse}`;
+        const html = `<span class="crb-badge">✦ ${esc(cs.modeLabel || cs.mode)}</span><strong class="crb-phase">${esc(held && !cs.active ? 'Select a paused specialist to resume' : cs.phase || `Round ${cs.round}/${cs.totalRounds}`)}</strong><span class="crb-count">${esc(count)}</span>${roles ? `<div class="crb-team">${roles}</div>` : ''}${synth}${reuse}`;
         if (roundBanner.dataset.lastHtml !== html) {
+          const focused = roundBanner.contains(document.activeElement) && document.activeElement?.dataset?.teamWorker;
           roundBanner.dataset.lastHtml = html;
           roundBanner.innerHTML = html;
+          if (focused) roundBanner.querySelector(`[data-team-worker="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
         }
       }
     }
@@ -2121,12 +2150,12 @@
     renderDiffActionsBar();
     renderLiveTicker();
     updateHeaderBadge();
+    renderInspector();
     if (activeLens === 'chamber') renderChamber();
     if (activeLens === 'stage') drawStage();
     if (activeLens === 'cards') renderCards();
     if (activeLens === 'timeline') drawTimeline();
     updateChamberBadge();
-    renderInspector();
     if (shouldAnimate()) startLoop(); else stopLoop();
   }
 
@@ -2764,11 +2793,16 @@
         selectedWorkerId = latest.workerId;
       }
     }
-    if (!worker) {
+    const focusThread = Boolean(worker && !forceShowLaunchpad && !demoMode && activeLens === 'stage' &&
+      data?.conclaveSession?.workflowId === 'lead-team' && worker.conclaveRunId === data.conclaveSession.runId);
+    dockEl().classList.toggle('ct-focus', focusThread);
+    if (!worker || forceShowLaunchpad) {
+      window.G0DWorkerThread.clear();
       panel.classList.add('hidden');
       return;
     }
     panel.classList.remove('hidden');
+    dockEl().querySelectorAll('[data-team-worker]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.teamWorker === worker.workerId)));
     const st = statusInfo(worker.status);
     const setT = (id, v) => {
       const el = document.getElementById(id);
@@ -2782,8 +2816,9 @@
     const submit = form.querySelector('[type="submit"]');
     const retry = document.getElementById('pi-retry');
     form.dataset.report = String(Boolean(report));
+    const isTeam = !demoMode && cs?.workflowId === 'lead-team' && worker.conclaveRunId === cs.runId;
     const readOnly = worker.kind === 'crew' ? !worker.canSteer
-      : !report && !st.active && !demoMode && cs?.workflowId === 'lead-team' && worker.conclaveRunId === cs.runId;
+      : isTeam ? report?.paused || (!report && !st.active) : worker.conclaveRunId && !st.active && !demoMode;
     form.classList.toggle('hidden', readOnly);
     const disabled = Boolean(report && (!cs.remainingCalls || pendingActions.has('correct')));
     input.disabled = disabled;
@@ -2791,13 +2826,13 @@
     input.setAttribute('aria-label', report ? 'Specialist follow-up' : 'Steer worker');
     submit.textContent = report ? 'Ask' : 'Steer';
     submit.disabled = disabled || pendingActions.has('pi-steer');
-    retry.classList.toggle('hidden', !report || report.ok);
+    retry.classList.toggle('hidden', !report || report.ok || report.paused);
     retry.disabled = disabled;
     const receipt = { queued: 'Instruction queued for the next turn.', applied: 'Instruction added to worker context.', not_applied: 'Worker stopped before the instruction was applied.' }[worker.steerState];
     document.getElementById('pi-cost').classList.toggle('hidden', !report && !receipt);
     if (receipt) setT('pi-cost', receipt);
     if (report) setT('pi-cost', cs.remainingCalls
-      ? `Only this specialist runs · up to ${Math.min(cs.remainingCalls, 8)} calls · ${cs.remainingCalls} left. Update the lead answer separately.`
+      ? `Up to ${Math.min(cs.remainingCalls, 8)} calls · ${cs.remainingCalls} left · Lead answer stays unchanged`
       : 'No calls left. Increase the chat budget to continue.');
     setT('pi-role', worker.displayName || worker.role || 'worker');
     setT('pi-model', worker.modelLabel || worker.providerId || 'Auto');
@@ -2824,7 +2859,9 @@
     const nextOut = worker.question ? `You · ${worker.question}\n\n${response}` : response;
     const sel = window.getSelection?.();
     const selectingOutput = Boolean(outEl && sel && !sel.isCollapsed && outEl.contains(sel.anchorNode));
-    if (outEl && outEl.textContent !== nextOut && !selectingOutput) outEl.textContent = nextOut;
+    const threaded = window.G0DWorkerThread.render({ taskId: currentTaskId, worker, cs, report, isTeam,
+      active: st.active, demoMode, busy: pendingActions.has('correct'), response });
+    if (!threaded && outEl && outEl.textContent !== nextOut && !selectingOutput) outEl.textContent = nextOut;
   }
 
   const { prepCanvas, drawRoundedRect, drawStage, drawDiffRace, drawArenaRace, drawTimeline } = createStageDrawers({

@@ -113,13 +113,16 @@ export class CrewController {
     if (!ownerChecks && !registered) throw fault('CREW_CHECKS_REQUIRED', 'Add checks for the current task before using a crew.');
     if (ownerChecks && !parent.execution?.enabled) throw fault('EXECUTION_DISABLED', 'Enable the task command grant to run its configured checks.');
   }
-  options(parentId) {
-    const parent = this.runtime.getTask(parentId);
+  eligibleModels(parent) {
     const allowed = this.runtime._privacyFilteredProviders();
-    const models = parent.providers.map(id => allowed.get(id))
+    return parent.providers.map(id => allowed.get(id))
       .filter(p => p && p.available !== false && !p.closed && p.kind !== 'scripted' &&
         p.capabilities?.tools !== false && p.supportsFunctionCalling !== false)
       .map(p => ({ id: p.id, label: p.label || p.model || p.id }));
+  }
+  options(parentId) {
+    const parent = this.runtime.getTask(parentId);
+    const models = this.eligibleModels(parent);
     const maxCalls = Math.min(12, Math.max(0, parent.policy.maxCalls - parent.calls));
     let reason = '';
     try { this._canStart(parent); } catch (err) { reason = err.message; }
@@ -234,9 +237,26 @@ export class CrewController {
     }
     return this.summary(parentId);
   }
-  pause(parentId) { return this._stop(parentId, 'paused'); }
+  // A worker button is tied to the exact role and attempt the owner inspected.
+  // Keep the old whole-crew controls for callers without a worker selection.
+  _target(crew, selection, paused) {
+    if (!crew) throw fault('CREW_STATE', 'No crew to control.');
+    const role = crew.phase === 'revision' ? 'solver' : crew.phase;
+    const id = crew.members[role];
+    const task = id && this.store.getTask(id);
+    if (!['solver', 'challenger'].includes(role) || !task || selection.crewId !== crew.id ||
+        selection.workerId !== id || selection.epoch !== task.epoch ||
+        (paused ? task.status !== 'paused' : !activeTask.has(task.status))) {
+      throw fault('CREW_STATE', 'This worker has changed. Reopen it to continue.');
+    }
+    return task;
+  }
+  pause(parentId, selection = null) {
+    if (selection) this._target(this.record(parentId), selection, false);
+    return this._stop(parentId, 'paused');
+  }
   cancel(parentId) { return this._stop(parentId, 'cancelled'); }
-  async resume(parentId) {
+  async resume(parentId, selection = null) {
     if (this.closed || this.runtime.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     const crew = this.record(parentId);
     if (!crew || crew.status !== 'paused') throw fault('CREW_STATE', 'Only a paused crew can resume.');
@@ -252,6 +272,25 @@ export class CrewController {
     if (this.jobs.has(parentId)) throw fault('RUN_DRAINING', 'Crew workers are still settling.');
     this._assertParent(this.store.getCrew(crew.id));
     if (this.record(parentId)?.id !== crew.id || this.store.getCrew(crew.id).status !== 'paused') throw fault('CREW_STATE', 'Crew changed while resuming.');
+    if (selection) {
+      const worker = this._target(crew, selection, true);
+      const target = selection.providerId;
+      if (target !== undefined) {
+        if (!crew.assignments || crew.calls >= crew.maxCalls || worker.calls >= worker.policy.maxCalls ||
+            this.unresolved(parentId).length || this.runtime.runs.has(worker.id) || target === worker.providerId) {
+          throw fault('CREW_STATE', 'This worker cannot be reassigned right now.');
+        }
+        const model = this.eligibleModels(this.runtime.getTask(parentId)).find(p => p.id === target);
+        if (!model) throw fault('INVALID_CREW', 'Select an available model already allowed for this project.');
+        const role = worker.crewMember.role;
+        this.store.transaction(() => {
+          this.runtime.setProviders(worker.id, [target]);
+          this.store.putCrew({ ...crew, assignments: { ...crew.assignments, [role]: target } });
+          this.store.appendEvent(parentId, 'conclave.delegated', { conclaveRunId: crew.id, role, workerId: worker.id,
+            targetName: model.label, message: 'Continued with the same workspace, permissions and remaining budget.' });
+        });
+      }
+    }
     this._update(crew.id, { status: 'running', error: null }, 'crew.resumed'); this._launch(this.store.getCrew(crew.id));
     return this.summary(parentId);
   }

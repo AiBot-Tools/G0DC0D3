@@ -1,6 +1,6 @@
 # Guided Conclave workflows
 
-Open **Conclave** just below **Loops** in the sidebar. On first use this opens
+Open **Conclave** between **New chat** and **Loops** in the sidebar. On first use this opens
 **Lead & Team**. The header shortcut still opens **Pair Review** on first use.
 Reopening the dock in the same chat keeps the current setup. If a mission is
 already on stage, use **+ New Mission** to configure the next one.
@@ -25,11 +25,21 @@ For example, use Neon with one Fable specialist, or Astra with three Neon specia
 
 The lead writes one labeled assignment per specialist. Each specialist receives the original mission and the plan, works independently and sends evidence back to the lead. The plan is text. It cannot launch extra agents or change permissions. A failed plan stops dispatch. If some specialist reports are missing, the run is partial. If all are missing, the run fails.
 
-## Follow up without rerunning the whole team
+## Talk to a worker
+
+Open a role on **Stage** to read its conversation. On a phone, the team buttons stay above the thread. Close the thread to restore the activity counts, replay and full worker list. Historical attempts are also available through **Timeline** and the worker cards in chat.
+
+The chat journal stores conversations by mission and role. Reopening the same chat after a restart restores the messages. Older messages load on demand, 24 entries at a time. Starting a different mission creates fresh role conversations. A worker has no access to another role’s conversation through the thread controls.
+
+### Lead & Team
 
 Select the specialist on Stage or use **Inspect in Conclave** from a worker card in chat. The inspector shows the original model, how many calls are left and the maximum cost in calls of another specialist pass. During an active worker turn, **Steer** queues input for the worker. After the run, **Ask** sends a question to just that specialist. **Retry** is available for failed reports.
 
-Each follow-up uses the original mission, the plan and the specialist's previous successful report when available. A successful reply replaces that report on Stage. The previous attempts remain in the chat timeline. A failed follow-up preserves the last good report. The lead's answer stays as written until you choose **Update lead answer**, which costs one more logical call. **Reuse team** restores the number of specialists, explicit model choices and Auto slots for a new mission without copying the conversation.
+Each follow-up uses the original mission, the plan and the specialist's previous successful report when available. The model also gets compact excerpts from up to four earlier successful replies and their questions. The visible conversation can be longer than the model context. A successful reply replaces that report on Stage. The previous attempts remain in the chat timeline. A failed follow-up preserves the last good report. The lead's answer stays as written until you choose **Update lead answer**, which costs one more logical call. **Reuse team** restores the number of specialists, explicit model choices and Auto slots for a new mission without copying the conversation.
+
+**Pause** interrupts only the chosen specialist. Other specialists can finish, even when one local model handles the roles in sequence. **Resume** runs the interrupted assignment again from its last saved report and live instructions. The interrupted generation and any uncommitted tool observations are discarded. Calls already spent stay charged. Resuming during the original round reenters its queue. If the other reports finish first, resume the paused role and choose **Update lead answer** when ready.
+
+**Delegate** appears on a completed report when another specialist is available. Pick the recipient, enter one instruction and choose **Send**. The recipient gets the selected report as evidence, your instruction and its own context. The source role’s earlier questions stay in its thread. The recipient’s response updates its report, and the source report stays in place. Each handoff requires a user action. A specialist cannot start another chain of delegation.
 
 These actions apply to the current Lead & Team run. Starting new work, changing chats or losing access to the assigned provider can make an action unavailable. An old browser tab cannot replay an action on a newer report. For a missing lead plan, start a new mission.
 
@@ -38,6 +48,8 @@ These actions apply to the current Lead & Team run. Starting new work, changing 
 Open a project task with current checks and select **Coding crew**. This uses the existing project task, including its instructions, permissions, verification checks and remaining call budget. Check the task title before starting. A draft in the guided mission box stays separate.
 
 Choose **Builder** and **Reviewer** from tool-capable models on the task's permitted provider list. The builder works in an isolated copy. The reviewer sees a copy of that candidate, can request a revision and has command execution disabled. A separate verifier runs the registered checks on another copy. Verification takes no model assignment.
+
+A coding crew works in sequence. Select its active builder or reviewer to pause that step. **Resume** uses the existing model. For a crew launched with explicit model choices, **Delegate** lets you choose a different eligible model that the project already allows. **Delegate & resume** shares the worker’s project context and history with that model and continues on the same isolated copy. The deadline, budget, permissions and checks stay in place. The verifier has no model to reassign.
 
 To redirect a running builder or reviewer, select that worker on Stage and choose **Steer**. The inspector distinguishes an instruction waiting for a turn from one added to the worker's context. The latter confirms delivery to the task. Check the resulting work to see whether the model followed it. The independent verifier cannot receive steering instructions.
 
@@ -77,10 +89,13 @@ and layout separately within that session. They are not saved team templates.
   `requirements` / `finalizer`; Draft & Review uses `drafter` / `reviewer` /
   `test-planner` / `finalizer`. Lead & Team accepts a numeric `specialistCount` of 1 to 3 and assignments for `lead` and the first N of `specialist-1`, `specialist-2`, `specialist-3`. The picker starts at two and sends its chosen count. Direct API calls without a count use all three slots.
 - `POST /api/tasks/:id/conclave/correct` accepts the latest `runId`, numeric
-  `revision` and an action of `followup`, `retry` or `synthesize`. Follow-ups
+  `revision` and one action from `pause`, `resume`, `delegate`, `followup`, `retry` or `synthesize`. Follow-ups
   require the current report's `workerId` and a question of 1–1,000 characters.
+  Pause and resume use the current attempt's `workerId`. Delegation requires a successful source report's `workerId`, a distinct `targetWorkerId` from the same team and an instruction of 1–1,000 characters.
   Retry takes a failed report's `workerId`. Synthesis requires an update waiting
   for the lead. The server checks the task epoch and resolves the route from the run.
+- `GET /api/tasks/:id/conclave/thread?runId=…&role=…` returns conversation entries and an optional `before` cursor. Use that cursor to fetch the preceding page.
+- Worker-scoped `POST /api/tasks/:id/crew/pause` and `/crew/resume` take `crewId`, `workerId` and the current worker `epoch`. Resume can also take a replacement `providerId`. Empty objects retain the existing crew controls.
 - `GET /api/tasks/:id/crew/options` returns the eligible project models, remaining
   crew limit, setup blocker and contract digest. An explicit crew launch sends
   this digest with `assignments.solver` and `assignments.challenger` to the
