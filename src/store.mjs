@@ -1,3 +1,5 @@
+import { parseTemporalFilter } from './recall-time.mjs';
+export { parseTemporalFilter };
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync, unlinkSync, fsyncSync, linkSync, realpathSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -17,64 +19,6 @@ const safeParse = row => {
   if (!row) return undefined;
   try { return JSON.parse(row.data); } catch { return undefined; }
 };
-
-export function parseTemporalFilter(query = '', nowMs = Date.now()) {
-  const q = String(query || '').toLowerCase();
-  if (!q.trim()) return null;
-  const DAY = 86400000;
-  const HR = 3600000;
-  const startOfDay = (ms) => {
-    const d = new Date(ms);
-    d.setHours(0, 0, 0, 0);
-    return d.getTime();
-  };
-  const isoMatch = q.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
-  if (isoMatch) {
-    const start = Date.parse(`${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}T00:00:00`);
-    if (Number.isFinite(start)) return { afterMs: start, beforeMs: start + DAY, label: isoMatch[0] };
-  }
-  const pastN = q.match(/\b(?:last|past)\s+(\d{1,3})\s+(hour|hours|hr|hrs|day|days|week|weeks|month|months)\b/);
-  if (pastN) {
-    const n = Math.max(1, Math.min(365, Number(pastN[1]) || 1));
-    const unit = pastN[2];
-    const span = unit.startsWith('hour') || unit.startsWith('hr') ? n * HR
-      : unit.startsWith('week') ? n * 7 * DAY
-      : unit.startsWith('month') ? n * 30 * DAY
-      : n * DAY;
-    return { afterMs: nowMs - span, beforeMs: nowMs + HR, label: pastN[0] };
-  }
-  if (/\byesterday\b/.test(q)) {
-    const todayStart = startOfDay(nowMs);
-    return { afterMs: todayStart - DAY, beforeMs: todayStart, label: 'yesterday' };
-  }
-  if (/\btoday\b/.test(q)) {
-    const todayStart = startOfDay(nowMs);
-    return { afterMs: todayStart, beforeMs: nowMs + HR, label: 'today' };
-  }
-  if (/\blast\s+week\b/.test(q)) {
-    return { afterMs: nowMs - 14 * DAY, beforeMs: nowMs - 6 * DAY, label: 'last week' };
-  }
-  if (/\bthis\s+week\b/.test(q)) {
-    return { afterMs: nowMs - 7 * DAY, beforeMs: nowMs + HR, label: 'this week' };
-  }
-  if (/\blast\s+month\b/.test(q)) {
-    return { afterMs: nowMs - 62 * DAY, beforeMs: nowMs - 28 * DAY, label: 'last month' };
-  }
-  if (/\bthis\s+month\b/.test(q)) {
-    return { afterMs: nowMs - 31 * DAY, beforeMs: nowMs + HR, label: 'this month' };
-  }
-  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-  const monthMatch = q.match(/\bin\s+(january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+(20\d{2}))?\b/);
-  if (monthMatch) {
-    const mIdx = MONTHS.indexOf(monthMatch[1]);
-    const nowDate = new Date(nowMs);
-    const year = monthMatch[2] ? Number(monthMatch[2]) : (mIdx > nowDate.getMonth() ? nowDate.getFullYear() - 1 : nowDate.getFullYear());
-    const start = new Date(year, mIdx, 1).getTime();
-    const end = new Date(year, mIdx + 1, 1).getTime();
-    return { afterMs: start, beforeMs: end, label: monthMatch[0] };
-  }
-  return null;
-}
 
 export class Store {
   constructor(dataDir) {
@@ -635,6 +579,9 @@ export class Store {
     const cap = Math.max(1, Math.min(20, Math.trunc(Number(limit) || 12)));
     const excerptCap = Math.max(120, Math.min(1000, Math.trunc(Number(maxExcerptChars) || 480)));
     const temporal = parseTemporalFilter(query, nowMs);
+    if (temporal && !(temporal.afterMs < temporal.beforeMs)) return [];
+    const windowStart = temporal && new Date(temporal.afterMs).toISOString();
+    const windowEnd = temporal && new Date(temporal.beforeMs).toISOString();
     const cleanedQuery = temporal ? String(query || '').toLowerCase().replace(temporal.label, ' ') : String(query || '');
     const STOP = new Set([
       'the', 'and', 'for', 'that', 'this', 'with', 'from', 'have', 'your', 'about', 'what', 'when',
@@ -646,10 +593,11 @@ export class Store {
     ]);
     const rawTokens = cleanedQuery
       .toLowerCase()
-      .replace(/[^a-z0-9_/-]+/g, ' ')
+      .replace(/[^\p{L}\p{N}_/-]+/gu, ' ')
       .split(/\s+/)
       .filter(w => w.length >= 3 && !STOP.has(w));
     const tokens = [...new Set(rawTokens)].slice(0, 12);
+    if (!tokens.length && !temporal && cleanedQuery.trim()) return [];
     const summaries = this.listTaskSummaries();
     const eligible = new Map();
     for (const s of summaries) {
@@ -699,10 +647,11 @@ export class Store {
         const ftsExpr = ftsTerms.join(' OR ');
         try {
           const rows = this._stmt(`
-            SELECT task_id, event_seq, content, bm25(chat_turns_fts) AS rank
-            FROM chat_turns_fts WHERE chat_turns_fts MATCH ?
+            SELECT task_id, event_seq, created_at, content, bm25(chat_turns_fts) AS rank
+            FROM chat_turns_fts WHERE chat_turns_fts MATCH ? AND task_id != ?
+            ${temporal ? 'AND created_at >= ? AND created_at < ?' : ''}
             ORDER BY rank ASC LIMIT 120
-          `).all(ftsExpr);
+          `).all(ftsExpr, excludeTaskId || '', ...(temporal ? [windowStart, windowEnd] : []));
           for (const row of rows) {
             const source = eligible.get(row.task_id);
             if (!source || !isHistoryEventActive(source, row.event_seq)) continue;
@@ -710,7 +659,8 @@ export class Store {
             if (!clean) continue;
             const prev = eventHitsByTask.get(row.task_id) || { hits: 0, bm25Boost: 0, snippet: '' };
             prev.hits += 1;
-            const bm25Score = Number.isFinite(row.rank) ? Math.min(4.5, Math.max(0.5, 1.5 / (1 + Math.abs(row.rank) * 0.1))) : 1.0;
+            if (!prev.time) prev.time = row.created_at;
+            const bm25Score = Number.isFinite(row.rank) ? 1 + Math.min(3.5, Math.abs(row.rank)) : 1.0;
             prev.bm25Boost = Math.max(prev.bm25Boost, bm25Score);
             if (!prev.snippet) {
               const lower = clean.toLowerCase();
@@ -731,30 +681,24 @@ export class Store {
         for (const tok of probeTokens) {
           try {
             const rows = this._stmt(`
-              SELECT task_id, type, data FROM (
-                SELECT id, task_id, type, data FROM chat_recall_events
-                WHERE task_id != ?
+              SELECT task_id, time, text FROM (
+                SELECT task_id, json_extract(data, '$.time') AS time,
+                  CASE type WHEN 'model.response' THEN json_extract(data, '$.data.response.text')
+                    ELSE json_extract(data, '$.data.message') END AS text
+                FROM chat_recall_events WHERE task_id != ?
                 ORDER BY id DESC LIMIT 3000
               )
-              WHERE instr(lower(data), ?) > 0
+              WHERE instr(lower(text), ?) > 0
+              ${temporal ? 'AND time >= ? AND time < ?' : ''}
               LIMIT 80
-            `).all(excludeTaskId || '', tok);
+            `).all(excludeTaskId || '', tok, ...(temporal ? [windowStart, windowEnd] : []));
             for (const row of rows) {
               if (!eligible.has(row.task_id)) continue;
-              let text = '';
-              try {
-                const ev = JSON.parse(row.data);
-                if (row.type === 'model.response') {
-                  if (ev?.data?.superseded) continue;
-                  text = String(ev?.data?.response?.text || '');
-                } else {
-                  text = String(ev?.data?.message || '');
-                }
-              } catch { continue; }
-              const clean = text.replace(/\s+/g, ' ').trim();
+              const clean = String(row.text || '').replace(/\s+/g, ' ').trim();
               if (!clean) continue;
               const prev = eventHitsByTask.get(row.task_id) || { hits: 0, bm25Boost: 0, snippet: '' };
               prev.hits += 1;
+              if (!prev.time) prev.time = row.time;
               if (!prev.snippet) {
                 const idx = clean.toLowerCase().indexOf(tok);
                 const start = idx > 60 ? Math.max(0, idx - 60) : 0;
@@ -767,59 +711,53 @@ export class Store {
       }
     }
 
-    const buildScored = (applyTemporal) => {
-      const out = [];
-      for (const [id, s] of eligible) {
-        const ts = Date.parse(s.lastMessageAt || s.updatedAt || s.createdAt || '');
-        if (applyTemporal && temporal) {
-          if (!Number.isFinite(ts) || ts < temporal.afterMs || ts > temporal.beforeMs) continue;
-        }
-        const title = typeof s.title === 'string' ? s.title.trim() : '';
-        const objective = typeof s.objective === 'string' ? s.objective.replace(/\s+/g, ' ').trim() : '';
-        const digest = extractSummaryText(s).replace(/\s+/g, ' ').trim();
-        const project = s.sourcePath ? (String(s.sourcePath).split(/[\\/]+/).filter(Boolean).pop() || '') : '';
-        const followupText = Array.isArray(s.followups)
-          ? s.followups.slice(-5).map(f => String(f?.message || '')).join(' ')
-          : '';
-        const evHit = eventHitsByTask.get(id);
-        let score = 0;
-        if (tokens.length) {
-          score += scoreField(title, 3.2);
-          score += scoreField(digest, 2.5);
-          score += scoreField(objective, 2.2);
-          score += scoreField(followupText, 1.8);
-          score += scoreField(project, 1.6);
-          if (evHit) score += Math.min(4.5, (evHit.bm25Boost || 0) + evHit.hits * 0.85);
-          if (score <= 0) continue;
-        } else {
-          score = 1;
-        }
-        const ageDays = Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 86400000) : 30;
-        const recency = 1 + (0.35 / (1 + ageDays / 14));
-        out.push({
-          id,
-          title: (title || objective || 'Untitled chat').slice(0, 90),
-          age: formatAge(s.lastMessageAt || s.updatedAt || s.createdAt),
-          project,
-          score: Math.round(score * recency * 1000) / 1000,
-          objective: objective.slice(0, 200),
-          digest: digest.slice(0, 320),
-          matchedSnippet: evHit?.snippet || '',
-        });
+    // A missing dated match is a miss. Never widen the owner's time window.
+    const scored = [];
+    for (const [id, s] of eligible) {
+      const evHit = eventHitsByTask.get(id);
+      const chatTime = s.lastMessageAt || s.updatedAt || s.createdAt;
+      const chatMs = Date.parse(chatTime || '');
+      const inRange = !temporal || (chatMs >= temporal.afterMs && chatMs < temporal.beforeMs);
+      if (!inRange && !evHit) continue;
+      const matchedAt = temporal && evHit ? evHit.time : chatTime;
+      const ts = Date.parse(matchedAt || '');
+      const title = typeof s.title === 'string' ? s.title.trim() : '';
+      const objective = inRange && typeof s.objective === 'string' ? s.objective.replace(/\s+/g, ' ').trim() : '';
+      const digest = !inRange ? '' : extractSummaryText(s).replace(/\s+/g, ' ').trim();
+      const project = s.sourcePath ? (String(s.sourcePath).split(/[\\/]+/).filter(Boolean).pop() || '') : '';
+      const followupText = inRange && Array.isArray(s.followups)
+        ? s.followups.slice(-5).map(f => String(f?.message || '')).join(' ')
+        : '';
+      let score = 0;
+      if (tokens.length) {
+        score += scoreField(title, 3.2);
+        score += scoreField(digest, 2.5);
+        score += scoreField(objective, 2.2);
+        score += scoreField(followupText, 1.8);
+        score += scoreField(project, 1.6);
+        if (evHit) score += Math.min(4.5, (evHit.bm25Boost || 0) + evHit.hits * 0.85);
+        if (score <= 0) continue;
+      } else {
+        score = 1;
       }
-      return out;
-    };
-
-    let scored = buildScored(Boolean(temporal));
-    if (temporal && !scored.length && tokens.length) {
-      scored = buildScored(false);
+      const ageDays = Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 86400000) : 30;
+      const recency = 1 + (0.35 / (1 + ageDays / 14));
+      scored.push({
+        id,
+        title: (title || objective || 'Untitled chat').slice(0, 90),
+        age: formatAge(matchedAt),
+        project,
+        score: Math.round(score * recency * 1000) / 1000,
+        objective: objective.slice(0, 200),
+        digest: digest.slice(0, 320),
+        matchedSnippet: evHit?.snippet || '',
+      });
     }
-
     scored.sort((a, b) => b.score - a.score);
     const top = scored.slice(0, cap);
     return top.map(item => {
       let excerpt = item.matchedSnippet;
-      if (!excerpt) {
+      if (!excerpt && !temporal) {
         try {
           const reply = this.latestModelResponse(item.id, { forRecall: true });
           const replyText = String(reply?.text || '').replace(/\s+/g, ' ').trim();
