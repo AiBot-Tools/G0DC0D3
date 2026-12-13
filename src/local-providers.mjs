@@ -812,6 +812,57 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
       };
     },
 
+    // Explicit opt-in only. Never forward a conversation, execute a tool, or
+    // trust a URL, model, or credential supplied by the test request.
+    async check(id, allowed) {
+      const entry = entries.get(id);
+      if (!entry || !isLoopbackUrl(entry.baseUrl) || publicEntry(entry).remoteInference) {
+        throw fault('Select a saved on-device model.', 400);
+      }
+      if (!allowed(id)) throw fault('Reconnect the model or check your routing settings.', 403);
+      const signal = AbortSignal.timeout(45000);
+      const probe = async tools => {
+        if (entry !== entries.get(id) || !allowed(id)) return { error: 'Connection changed. Refresh and try again.' };
+        const body = { model: entry.model, stream: false, max_tokens: 512, temperature: 0,
+          messages: [{ role: 'user', content: tools ? 'Call the ping tool once with value OK.' : 'Reply with just OK.' }] };
+        if (tools) body.tools = [{ type: 'function', function: { name: 'ping', description: 'Return a test value.',
+          parameters: { type: 'object', properties: { value: { type: 'string', enum: ['OK'] } }, required: ['value'] } } }];
+        try {
+          const res = await fetchImpl(entry.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+            method: 'POST', redirect: 'error', signal, body: JSON.stringify(body),
+            headers: { 'content-type': 'application/json', ...(entry.apiKey ? { authorization: 'Bearer ' + entry.apiKey } : {}) },
+          });
+          if (!res.ok) {
+            await res.body?.cancel?.().catch(() => {});
+            if (res.status === 401 || res.status === 403) return { error: 'Authentication failed. Reconnect the key.' };
+            return { error: `Server returned HTTP ${res.status}. Check the model and server settings.` };
+          }
+          const json = await readCappedJson(res, 64 * 1024);
+          const choice = json?.choices?.[0];
+          if (entry !== entries.get(id) || !allowed(id)) return { error: 'Connection changed. Refresh and try again.' };
+          if (choice?.finish_reason === 'length') return { error: 'Reply reached the test token limit. Try lower reasoning.' };
+          return { message: choice?.message };
+        } catch {
+          return { error: signal.aborted ? 'Timed out. Load the model and retry.' : 'Cannot reach the server. Check its address and retry.' };
+        }
+      };
+      const chat = await probe(false);
+      if (chat.error || !/^ok[.!]?$/i.test(String(chat.message?.content || '').trim())) {
+        return { chat: false, tools: null, detail: chat.error || 'Expected a short OK reply. Check the chat template.' };
+      }
+      const tool = await probe(true);
+      const calls = tool.message?.tool_calls;
+      const fn = calls?.[0]?.function;
+      let verified = false;
+      if (Array.isArray(calls) && calls.length === 1 && fn?.name === 'ping') {
+        try {
+          const args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : fn.arguments;
+          verified = args?.value === 'OK' && Object.keys(args).length === 1;
+        } catch {}
+      }
+      return { chat: true, tools: verified, detail: verified ? '' : tool.error || 'Check tool calling and the chat template.' };
+    },
+
     register(input) { return serialize(async () => {
       const entry = normalizeLocalInput(input);
       // Only carry over existing saved apiKey when updating the EXACT SAME baseUrl (prevents cross-origin token leak!)
