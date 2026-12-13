@@ -24,6 +24,7 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
   const calls = [];
   let failDraft = false;
   let failReview = false;
+  let reviewerText;
   const makeProvider = (role) => ({
     id: `local:${role}`, label: role, kind: 'http', model: role, tier: 'frontier', available: true,
     baseUrl: 'http://127.0.0.1:11434/v1',
@@ -39,6 +40,7 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
         if (failReview) throw new Error('Specialist offline');
         if (prompt.includes('Explain the timeout')) {
           assert.match(prompt, /QUEUE_REPORT/);
+          assert.ok(prompt.lastIndexOf('Explain the timeout') > prompt.lastIndexOf('QUEUE_REPORT'));
           return { type: 'message', text: 'QUEUE_REPORT: UPDATED timeout rationale.', finish: 'done' };
         }
         assert.match(prompt, /inspect the queue timeout/);
@@ -51,6 +53,7 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
       }
       assert.match(prompt, /DRAFT_ARTIFACT/);
       assert.ok(['reviewer', 'test-planner'].includes(role));
+      if (role === 'reviewer' && reviewerText) return { type: 'message', text: reviewerText, finish: 'done' };
       if (role === 'reviewer' && failReview) throw new Error('Review model offline');
       if (role === 'test-planner') assert.match(prompt, /NOT RUN/);
       return { type: 'message', text: `${role}_FINDINGS: checks NOT RUN; proposed fixes.`, finish: 'done' };
@@ -155,6 +158,10 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
       assert.equal(task.conclaveState.blackboard.length, 3);
       assert.deepEqual(task.conclaveState.blackboard.map(e => e.round), [1, 2, 2]);
       assert.match(calls.at(-1).prompt, /reviewer_FINDINGS/);
+      for (const call of calls.slice(1)) {
+        const evidence = call.kind === 'synthesis' ? 'test-planner_FINDINGS' : 'DRAFT_ARTIFACT';
+        assert.ok(call.prompt.lastIndexOf(payload.mission) > call.prompt.lastIndexOf(evidence));
+      }
     });
     await t.test('human gate resumes at review without repeating draft or changing models', async () => {
       const seed = await app.runtime.createTask({ title: 'Resume workflow', objective: 'Seed', workspace: dir, workspaceKind: 'conversation', providers: [...providers.keys()] });
@@ -175,6 +182,28 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
       assert.equal(task.status, 'failed');
       assert.equal(task.blocker.code, 'CONCLAVE_DEPENDENCY_FAILED');
       assert.ok(calls.length > 0 && calls.every(c => c.role === 'drafter'));
+    });
+    await t.test('a printed read request alone is incomplete evidence, while a report quoting XML is valid', async () => {
+      const xml = '<read>\n<path>setup.txt</path>\n</read>';
+      reviewerText = xml;
+      calls.length = 0;
+      const incomplete = await run();
+      const report = incomplete.conclaveState.blackboard.find(e => e.role === 'reviewer');
+      assert.equal(incomplete.conclaveState.phase, 'Partial');
+      assert.equal(report.ok, false);
+      assert.match(report.content, /file request as text/);
+      assert.equal(calls.filter(c => c.role === 'reviewer').length, 1);
+      assert.ok(!calls.find(c => c.kind === 'synthesis').prompt.includes(xml));
+      reviewerText = '<output><read><repo__read><path>setup.txt</path></repo__read></read></output>';
+      const wrapped = await run();
+      assert.equal(wrapped.conclaveState.blackboard.find(e => e.role === 'reviewer').ok, false);
+      reviewerText = '<output><task_complete>true</task_complete></output>';
+      const empty = await run();
+      assert.match(empty.conclaveState.blackboard.find(e => e.role === 'reviewer').content, /without a report/);
+      reviewerText = 'Example payload in the documentation: ' + xml;
+      const valid = await run();
+      assert.equal(valid.conclaveState.blackboard.find(e => e.role === 'reviewer').ok, true);
+      reviewerText = undefined;
     });
     await t.test('failed reviewer is retained as incomplete evidence, not a successful check', async () => {
       calls.length = 0;

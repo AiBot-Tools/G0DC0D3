@@ -5,6 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { Runtime } from '../src/runtime.mjs';
 import { snapshotWorkspace } from '../src/broker.mjs';
+import { compileInstructions } from '../src/prompts.mjs';
+
+test('only the reviewer is prompted to inspect the finished candidate using read tools', () => {
+  const prompt = role => compileInstructions({ task: { workspaceKind: 'project', crewMember: { role } }, files: [], tools: [] });
+  assert.match(prompt('challenger'), /inspect the affected files before judging/);
+  assert.match(prompt('challenger'), /Do not edit files, run commands or request extra permissions/);
+  assert.doesNotMatch(prompt('solver'), /inspect the affected files before judging/);
+});
 
 for (const action of ['default', 'steer', 'solver', 'challenger']) test({
   steer: 'Live steering reaches only the builder, with separate queued and applied receipts',

@@ -161,7 +161,24 @@ read-only capabilities with deterministic providers.
 four launch flows, returning lead, repeated specialists, resizing, per-preset model selection, keyboard/pointer movement,
 capability labels, follow-up, explicit synthesis, retry after a simulated outage, Coding crew setup, candidate review, Custom team and 390px layouts. No paid provider calls are made.
 
-For opt-in live testing against an already-loaded loopback model:
+To exercise **Lead & Team** with two already-running loopback providers, run
+
+```sh
+CONCLAVE_MODEL_URL=http://127.0.0.1:1234/v1 \
+CONCLAVE_MODEL='first-loaded-model-id' \
+CONCLAVE_MODEL_URL_B=http://127.0.0.1:8080/v1 \
+CONCLAVE_MODEL_B='second-loaded-model-id' \
+npm run smoke:conclave-mixed
+```
+
+The two models swap roles on a synthetic packing slip. Each run interrupts a live
+specialist, reopens the runtime, and checks that the sibling's work survives.
+A random tracking reference must survive another restart and a delegated review.
+Only the original lead may deliver the final answer. This test disables task
+tools and uses disposable state. It requires a response time over 250 ms for
+the interrupted turn. It makes no assertion about native CLI session persistence.
+
+For a separate live test of evidence reads against one loaded loopback model, run
 
 ```sh
 CONCLAVE_MODEL_URL=http://127.0.0.1:8080/v1 \
