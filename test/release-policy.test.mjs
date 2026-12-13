@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateReleasePolicy, macSigningMode } from '../scripts/release-policy.mjs';
+import { validateReleasePolicy, macSigningMode, verifyPublishAssets } from '../scripts/release-policy.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,4 +47,15 @@ test('release gate rejects an existing tag on a different commit', async t => {
   assert.throws(() => execFileSync(process.execPath, [script], { ...options, env: { ...options.env, RAW_INPUT_TAG: 'v9.9.8' } }), /does not match package/);
   git(['commit', '--allow-empty', '-m', 'second']);
   assert.throws(() => execFileSync(process.execPath, [script], options), /different commit/);
+});
+
+test('publish gate checks the channel and both final DMG names', () => {
+  const files = tag => ['arm64', 'x64'].map(arch => `G0DM0D3-${tag}-macos-${arch}.dmg`);
+  const stable = { tag: 'v0.4.2', signing: 'developer-id', prerelease: false, files: files('0.4.2') };
+  verifyPublishAssets(stable);
+  verifyPublishAssets({ tag: 'v0.4.2-dev.1', signing: 'adhoc', prerelease: true, files: files('0.4.2-dev.1') });
+  for (const fields of [{ signing: 'adhoc' }, { signing: '' }, { files: files('0.4.1') },
+    { files: stable.files.slice(1) }, { files: [...stable.files, 'unexpected.dmg'] }]) {
+    assert.throws(() => verifyPublishAssets({ ...stable, ...fields }));
+  }
 });

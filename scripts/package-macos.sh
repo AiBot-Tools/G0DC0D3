@@ -108,14 +108,19 @@ plutil -lint native/node.entitlements
 
 sign_identity="${G0D_CODESIGN_IDENTITY:--}"
 require_signed="${G0D_REQUIRE_SIGNED_RELEASE:-0}"
+notarize=0
+if [ "$sign_identity" != "-" ]; then
+  if [ -n "${G0D_NOTARY_KEYCHAIN_PROFILE:-}" ] || { [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; }; then
+    notarize=1
+  fi
+fi
 if [ "$require_signed" = "1" ]; then
   if [ -z "$sign_identity" ] || [ "$sign_identity" = "-" ]; then
     echo "ERROR: G0D_REQUIRE_SIGNED_RELEASE=1 requires a Developer ID Application signing identity (refusing ad-hoc fallback)." >&2
     exit 1
   fi
-  has_notary_profile="${G0D_NOTARY_KEYCHAIN_PROFILE:-}"
-  if [ -z "$has_notary_profile" ] && { [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ] || [ -z "${APPLE_APP_PASSWORD:-}" ]; }; then
-    echo "ERROR: G0D_REQUIRE_SIGNED_RELEASE=1 requires Apple notarization credentials (G0D_NOTARY_KEYCHAIN_PROFILE or APPLE_ID + APPLE_TEAM_ID + APPLE_APP_PASSWORD)." >&2
+  if [ "$notarize" != 1 ]; then
+    echo "ERROR: G0D_REQUIRE_SIGNED_RELEASE=1 requires Apple notarization credentials." >&2
     exit 1
   fi
 fi
@@ -141,10 +146,27 @@ if [ "$sign_identity" != "-" ]; then
 fi
 touch "$app"
 
+# Staple the app as well as its container so the ticket survives drag-install.
+notarize_and_staple() {
+  if [ -n "${G0D_NOTARY_KEYCHAIN_PROFILE:-}" ]; then
+    xcrun notarytool submit "$1" --keychain-profile "$G0D_NOTARY_KEYCHAIN_PROFILE" --wait
+  else
+    xcrun notarytool submit "$1" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+  fi
+  xcrun stapler staple "$2"
+  xcrun stapler validate "$2"
+}
+
+if [ "$notarize" = 1 ]; then
+  ditto -c -k --keepParent "$app" "$stage_dir/notary.zip"
+  notarize_and_staple "$stage_dir/notary.zip" "$app"
+  spctl --assess --type execute --verbose=4 "$app"
+fi
+
 # Create compressed drag-to-Applications DMG
 dmg_root="$stage_dir/dmg-root"
 mkdir -p "$dmg_root"
-cp -R "$app" "$dmg_root/G0DM0D3.app"
+ditto "$app" "$dmg_root/G0DM0D3.app"
 ln -s /Applications "$dmg_root/Applications"
 rm -f "$dmg"
 hdiutil create -volname "G0DM0D3" -srcfolder "$dmg_root" -ov -format UDZO "$dmg"
@@ -154,23 +176,9 @@ if [ "$sign_identity" != "-" ]; then
   codesign --verify --verbose=2 "$dmg"
 fi
 
-# Apple notarization & stapling (mandatory when G0D_REQUIRE_SIGNED_RELEASE=1)
-if [ "$sign_identity" != "-" ]; then
-  if [ -n "${G0D_NOTARY_KEYCHAIN_PROFILE:-}" ]; then
-    echo "Submitting $dmg for Apple notarization (profile: $G0D_NOTARY_KEYCHAIN_PROFILE)..."
-    xcrun notarytool submit "$dmg" --keychain-profile "$G0D_NOTARY_KEYCHAIN_PROFILE" --wait
-    xcrun stapler staple "$dmg"
-    xcrun stapler validate "$dmg"
-    spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
-    spctl --assess --type execute --verbose=4 "$app"
-  elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
-    echo "Submitting $dmg for Apple notarization..."
-    xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
-    xcrun stapler staple "$dmg"
-    xcrun stapler validate "$dmg"
-    spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
-    spctl --assess --type execute --verbose=4 "$app"
-  fi
+if [ "$notarize" = 1 ]; then
+  notarize_and_staple "$dmg" "$dmg"
+  spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
 fi
 
 echo "Packaged $dmg"

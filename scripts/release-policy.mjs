@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 export function validateReleasePolicy({ tag, prerelease = false, allowUnsignedMac = false }) {
@@ -20,7 +20,23 @@ export function macSigningMode(policy, hasCertificate, hasNotary) {
   throw new Error('Missing Apple notarization inputs. Refusing to publish an unnotarized build.');
 }
 
+// Recheck the actual publish inputs after the matrix builds merge. Tag events
+// have no workflow_dispatch inputs, so an absent flag means stable.
+export function verifyPublishAssets({ tag, prerelease, signing, files }) {
+  if (!['developer-id', 'adhoc'].includes(signing)) throw new Error('Missing macOS signing result.');
+  validateReleasePolicy({ tag, prerelease, allowUnsignedMac: signing === 'adhoc' });
+  const images = files.filter(name => name.endsWith('.dmg'));
+  if (images.length !== 2 || !['arm64', 'x64'].every(arch => images.includes(`G0DM0D3-${tag.slice(1)}-macos-${arch}.dmg`))) {
+    throw new Error('Expected exactly one macOS disk image for each architecture at the release version.');
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === '--check-assets') {
+    verifyPublishAssets({ tag: process.env.TAG, prerelease: process.env.PRERELEASE === 'true',
+      signing: process.env.MAC_SIGNING, files: readdirSync('release-assets') });
+    process.exit(0);
+  }
   const { RAW_INPUT_TAG, RAW_REF, REF_TYPE, HAS_CERTIFICATE, HAS_NOTARY, GITHUB_OUTPUT } = process.env;
   const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
   const tag = RAW_INPUT_TAG || (REF_TYPE === 'tag' ? RAW_REF : '') || `v${version}`;
