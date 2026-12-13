@@ -1246,7 +1246,7 @@
       ctx.fillStyle = wk.isMvp ? pal.gold : pal.text;
       ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(`${wk.isMvp ? '★ ' : ''}${String(wk.role || 'worker').toUpperCase()}`, 12, y + 14);
+      ctx.fillText(`${wk.isMvp ? '★ ' : ''}${String(wk.displayName || wk.role || 'worker').toUpperCase()}`, 12, y + 14);
       ctx.fillStyle = pal.muted;
       ctx.font = '500 9.5px ui-monospace, SFMono-Regular, monospace';
       ctx.fillText(shortModel(wk.modelLabel || wk.providerId || 'Auto').slice(0, 14), 12, y + 28);

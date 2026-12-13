@@ -10,7 +10,7 @@ import { CodexProvider, ClaudeCodeProvider } from '../src/providers-cli.mjs';
 import { snapshotWorkspace } from '../src/broker.mjs';
 
 // Each executable reads only stdin, checks the planner restrictions and emits
-// the corresponding protocol. A marker parks the first reviewer until pause.
+// the corresponding protocol. Pause the reviewer, restart, then steer its next turn.
 function fixture() {
   const fs = require('node:fs');
   const input = fs.readFileSync(0, 'utf8');
@@ -30,11 +30,15 @@ function fixture() {
       }
       text = 'Updated title.txt';
     } else {
-      const marker = __dirname + '/pause-' + owner;
-      if (!fs.existsSync(marker)) {
-        fs.writeFileSync(marker, 'waiting');
+      const paused = __dirname + '/pause-' + owner;
+      const resumed = __dirname + '/resumed-' + owner;
+      if (!fs.existsSync(resumed)) {
+        fs.writeFileSync(fs.existsSync(paused) ? resumed : paused, 'waiting');
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);
+        process.exit(23);
       }
+      if (!input.includes('REVIEW_THE_TITLE')) process.exit(24);
+      fs.writeFileSync(__dirname + '/received-' + owner, provider);
       text = '{"verdict":"approve","findings":[]}';
     }
   } else if (structured && input.includes('VERIFY_FOLLOW_UP') && input.includes('REF_REPORT') && input.includes('REF_PLANNED')) {
@@ -111,9 +115,12 @@ try {
     assert.equal(setup.reason, '');
     await runtime.crew.start(id, { contract: setup.contract, assignments: { solver: lead, challenger: worker } });
     const initial = runtime.crew.jobs.get(id);
-    const marker = path.join(dir, 'pause-' + lead);
-    for (let i = 0; i < 160 && !await fs.stat(marker).catch(() => null); i++) await delay(40);
-    await fs.access(marker);
+    async function waitForMarker(prefix) {
+      const marker = path.join(dir, prefix + lead);
+      for (let i = 0; i < 160 && !await fs.stat(marker).catch(() => null); i++) await delay(40);
+      await fs.access(marker);
+    }
+    await waitForMarker('pause-');
     const before = runtime.crew.summary(id);
     assert.equal(before.phase, 'challenger');
     assert.equal(before.workers[0].status, 'completed');
@@ -124,7 +131,14 @@ try {
     runtime = createRuntime();
     assert.equal(runtime.crew.summary(id).status, 'paused');
     await runtime.crew.resume(id);
-    await runtime.crew.jobs.get(id).promise;
+    const resumed = runtime.crew.jobs.get(id).promise;
+    await waitForMarker('resumed-');
+    const reviewerId = before.workers[1].taskId;
+    const receipt = await runtime.queueWorkerSteer(id, reviewerId, 'REVIEW_THE_TITLE');
+    assert.equal(receipt.state, 'queued');
+    await resumed;
+    assert.equal(await fs.readFile(path.join(dir, 'received-' + lead), 'utf8'), worker);
+    assert.equal(runtime.getConclaveState(id).workers.find(w => w.workerId === reviewerId).steerState, 'applied');
     const after = runtime.crew.summary(id);
     assert.equal(after.status, 'ready', JSON.stringify(after.error));
     assert.equal(after.workers[0].taskId, before.workers[0].taskId);
@@ -135,7 +149,7 @@ try {
     assert.deepEqual(after.workers.map(w => w.providerId), [lead, worker, null]);
     assert.equal((await runtime.crew.candidate(id)).files[0].after, 'Welcome');
     assert.equal(await fs.readFile(path.join(project, 'title.txt'), 'utf8'), 'Hello');
-    console.log('PASS', lead, '→', worker, 'coding crew with runtime restart during review and independent checks');
+    console.log('PASS', lead, '→', worker, 'coding crew with runtime restart, targeted reviewer steering and independent checks');
   }
 } finally {
   await runtime?.close();

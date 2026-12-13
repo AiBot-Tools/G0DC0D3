@@ -264,7 +264,15 @@ try {
     permissionRules: [{ tool: 'repo.write', action: 'allow' }], policy: { maxCalls: 12, learning: false } });
   app.runtime.store.updateTask(project.id, t => { t.status = 'waiting_input'; return t; });
   let edited = false;
+  const releaseBuilder = Promise.withResolvers();
+  let firstTurn = true;
   models[1].turn = async () => {
+    if (firstTurn) {
+      firstTurn = false;
+      await releaseBuilder.promise;
+      return { type: 'message', text: 'Superseded plan.', finish: 'done' };
+    }
+    await releaseBuilder.promise;
     if (edited) return { type: 'message', text: 'Changed the title.', finish: 'done' };
     edited = true;
     return { type: 'tool', calls: [{ id: 'edit', name: 'repo.write', args: { path: 'title.txt', content: 'Welcome' } }] };
@@ -281,14 +289,33 @@ try {
   })()`);
   await capture('crew-setup');
   await pool.act(sid, { action: 'click', selector: '[data-crew-launch]', waitMs: 120 });
+  try {
+    await waitFor(`G0DConclave.getState()?.workers.some(w => w.role === 'solver' && w.canSteer)`);
+    const solver = app.runtime.crew.record(project.id).members.solver;
+    await pool.act(sid, { action: 'click', selector: `[data-ticker-select="${solver}"]`, waitMs: 100 });
+    await waitFor(`document.querySelector('#pi-steer-input')?.getClientRects().length > 0`);
+    await ev(`(() => {
+      document.querySelector('#pi-steer-input').value = 'Keep the title short.';
+      document.querySelector('#pi-steer-form').requestSubmit();
+      return true;
+    })()`);
+    // Preemption may apply the message before the first browser refresh.
+    await waitFor(`document.querySelector('#pi-cost').textContent.includes('added to worker context')`);
+    assert.equal(await ev(`document.querySelector('#pi-role').textContent`), 'Builder');
+    await waitFor(`G0DConclave.getState()?.crew?.calls === 2 && document.querySelector('#crew-details summary')?.textContent.includes('2 / 12 calls')`);
+    await capture('crew-steer');
+  } finally { releaseBuilder.resolve(); }
   await waitFor(`Boolean(document.querySelector('[data-stage-review]'))`);
+  await waitFor(`document.querySelector('#pi-cost').textContent.includes('added to worker context')`);
+  assert.ok(await ev(`document.querySelector('#pi-steer-form').classList.contains('hidden')`));
+  await pool.act(sid, { action: 'click', selector: '#pi-close', waitMs: 90 });
   assert.deepEqual(app.runtime.crew.summary(project.id).workers.map(w => w.providerId), ['local:astra', 'local:neon', null]);
   await pool.act(sid, { action: 'click', selector: '[data-stage-review]', waitMs: 100 });
   await waitFor(`document.querySelector('#crew-review-dialog').open && document.querySelector('#crew-review-files').textContent.includes('title.txt')`);
   await capture('crew-review');
   assert.equal(await fs.readFile(path.join(workspace, 'title.txt'), 'utf8'), 'Hello');
   assert.deepEqual(await ev(`workflowErrors`), []);
-  console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, follow-up, reuse, retry, coding crew review, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
+  console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, follow-up, reuse, retry, direct steering receipts, coding crew review, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
 } finally {
   await pool.closeAll();
   await app.close();

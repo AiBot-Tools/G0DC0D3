@@ -39,6 +39,8 @@ Open a project task with current checks and select **Coding crew**. This uses th
 
 Choose **Builder** and **Reviewer** from tool-capable models on the task's permitted provider list. The builder works in an isolated copy. The reviewer sees a copy of that candidate, can request a revision and has command execution disabled. A separate verifier runs the registered checks on another copy. Verification takes no model assignment.
 
+To redirect a running builder or reviewer, select that worker on Stage and choose **Steer**. The inspector distinguishes an instruction waiting for a turn from one added to the worker's context. The latter confirms delivery to the task. Check the resulting work to see whether the model followed it. The independent verifier cannot receive steering instructions.
+
 The picker caps a crew at 12 calls or the remaining task budget, whichever is lower, and ten minutes. Plan Mode, read-only workspaces and missing checks still block coding. Use **Review changes** to inspect the candidate and its checks. Applying a verified candidate requires a separate confirmation. The original project directory stays unchanged. Godmode manages these disposable task copies inside the existing crew engine.
 
 ## Review workflows
@@ -138,7 +140,7 @@ read-only capabilities with deterministic providers.
 
 `node --import ./test/helpers/isolated-home.mjs --test test/conclave-crew.test.mjs` tests pinned crew roles, isolated workspaces, verification and adoption against a temporary text file.
 
-`node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-adapters.mjs` exercises the Codex and Claude Code adapters in both directions on macOS and Linux. Stand-in executables simulate the CLI protocols without credentials or network access. The check covers a specialist follow-up and a coding crew interrupted during review, including a fresh runtime opening the same disposable database.
+`node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-adapters.mjs` exercises the Codex and Claude Code adapters in both directions on macOS and Linux. Stand-in executables simulate the CLI protocols without credentials or network access. The check covers a specialist follow-up and a coding crew interrupted during review, including a fresh runtime opening the same disposable database. The resumed reviewer must receive an instruction through the assigned adapter before the candidate can pass.
 
 `npm run smoke:conclave-workflows` runs an isolated Chromium session through all
 four launch flows, returning lead, repeated specialists, resizing, per-preset model selection, keyboard/pointer movement,

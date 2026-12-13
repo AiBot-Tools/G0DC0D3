@@ -144,6 +144,7 @@ export async function restoreCheckpointSnapshot(workspace, rawCheckpoint) {
 export class RuntimeTurnsMixin {
   async _run(id, controller) {
     let task = this.store.updateTask(id, current => { current.status = 'running'; current.epoch += 1; current.blocker = null; return current; }, 'task.status', { status: 'running' });
+    if (task.crewMember) this._emitStream(task.crewMember.parentId, { type: 'conclave.update', kind: 'crew' });
     const epoch = task.epoch;
     if (isCatalogModel(task.providerId) || task.answerRace) await this.catalog?.list();
     const unknown = await this.broker.reconcileTask(id);

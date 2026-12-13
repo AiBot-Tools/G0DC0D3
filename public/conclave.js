@@ -259,7 +259,7 @@
             <span><i class="p-dot p-dot-amber"></i>Tool</span>
             <span><i class="p-dot p-dot-gold"></i>GODMODƎ</span>
             <span><i class="p-dot p-dot-sage"></i>Completed</span>
-            <span class="conclave-legend-hint">Select a worker below to inspect or steer</span>
+            <span class="conclave-legend-hint">Select a worker to inspect or steer</span>
           </div>
         </section>
         <section class="conclave-view conclave-cards-view hidden" id="conclave-view-cards" role="tabpanel" aria-labelledby="conclave-tab-cards"></section>
@@ -869,13 +869,15 @@
         const json = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(json.error || 'Failed to steer worker.');
         if (taskId === currentTaskId && !demoMode) {
-          input.value = '';
-          if (json.conclave) { data = json.conclave; renderAll(); }
+          if (workerId === selectedWorkerId && input.value.trim() === msg) input.value = '';
+          await loadSnapshot(taskId);
         }
-        if (typeof window.toast === 'function') {
+        const showingReceipt = json.target === 'crew_worker' && workerId === selectedWorkerId && taskId === currentTaskId
+          && data?.workers.some(w => w.workerId === workerId && w.steerState);
+        if (!showingReceipt && typeof window.toast === 'function') {
           window.toast(json.target === 'note'
             ? `Recorded note for ${workerId} (worker is no longer active).`
-            : `Steer sent to ${workerId}.`);
+            : json.state === 'queued' ? 'Instruction queued for the worker’s next turn.' : 'Instruction sent.');
         }
       } catch (err) {
         if (typeof window.toast === 'function') window.toast(err.message || 'Steer failed.');
@@ -1951,9 +1953,9 @@
             ? '★ MVP'
             : st.label;
       const thought = String(wk.streamTail || wk.summary || wk.prompt || 'Waiting for an update…').replace(/\s+/g, ' ').slice(0, 88);
-      return `<button type="button" class="plt-row tone-${st.tone} ${isSel ? 'is-selected' : ''}" data-ticker-select="${esc(wk.workerId)}" aria-pressed="${isSel}" title="Click to inspect &amp; steer ${esc(wk.role)}">
+      return `<button type="button" class="plt-row tone-${st.tone} ${isSel ? 'is-selected' : ''}" data-ticker-select="${esc(wk.workerId)}" aria-pressed="${isSel}" title="Inspect ${esc(wk.displayName || wk.role)}">
         <i class="plt-dot ${st.active ? 'is-pulsing' : ''}"></i>
-        <span class="plt-role">${esc(wk.role)}</span>
+        <span class="plt-role">${esc(wk.displayName || wk.role)}</span>
         <span class="plt-phase">${esc(actionBadge)}</span>
         <span class="plt-thought">${esc(thought)}</span>
         <span class="plt-time">${fmtMs(wk.durationMs)}</span>
@@ -2513,7 +2515,7 @@
     const workers = data?.workers || [];
     const presenceHtml = workers.slice(0, 5).map(w => {
       const live = ['thinking', 'streaming', 'tool', 'recovering'].includes(w.status);
-      return `<span class="chamber-presence-pill${live ? ' is-live' : ''}"><span class="chamber-presence-dot" aria-hidden="true"></span>${esc(w.role || 'agent')}</span>`;
+      return `<span class="chamber-presence-pill${live ? ' is-live' : ''}"><span class="chamber-presence-dot" aria-hidden="true"></span>${esc(w.displayName || w.role || 'agent')}</span>`;
     }).join('');
 
     // Full-screen Ambient Council Ribbon: visual specialist nodes + live epistemic connection arcs
@@ -2734,7 +2736,7 @@
       return `<article class="conclave-card ${selected ? 'is-selected' : ''} ${w.isMvp ? 'is-winner' : ''} tone-${st.tone}">
         <header class="conclave-card-head">
           <div class="conclave-card-badges">
-            <span class="conclave-role-chip">${esc(w.role)}</span>
+            <span class="conclave-role-chip">${esc(w.displayName || w.role)}</span>
             ${w.isMvp ? '<span class="conclave-mvp-badge">★ MVP</span>' : ''}
           </div>
           <span class="conclave-status-pill tone-${st.tone}">${esc(w.tool && st.active ? w.tool : st.label)}</span>
@@ -2780,7 +2782,9 @@
     const submit = form.querySelector('[type="submit"]');
     const retry = document.getElementById('pi-retry');
     form.dataset.report = String(Boolean(report));
-    form.classList.toggle('hidden', !report && !st.active && !demoMode && cs?.workflowId === 'lead-team' && worker.conclaveRunId === cs.runId);
+    const readOnly = worker.kind === 'crew' ? !worker.canSteer
+      : !report && !st.active && !demoMode && cs?.workflowId === 'lead-team' && worker.conclaveRunId === cs.runId;
+    form.classList.toggle('hidden', readOnly);
     const disabled = Boolean(report && (!cs.remainingCalls || pendingActions.has('correct')));
     input.disabled = disabled;
     input.placeholder = report ? 'Ask this specialist a follow-up…' : 'Steer this worker…';
@@ -2789,7 +2793,9 @@
     submit.disabled = disabled || pendingActions.has('pi-steer');
     retry.classList.toggle('hidden', !report || report.ok);
     retry.disabled = disabled;
-    document.getElementById('pi-cost').classList.toggle('hidden', !report);
+    const receipt = { queued: 'Instruction queued for the next turn.', applied: 'Instruction added to worker context.', not_applied: 'Worker stopped before the instruction was applied.' }[worker.steerState];
+    document.getElementById('pi-cost').classList.toggle('hidden', !report && !receipt);
+    if (receipt) setT('pi-cost', receipt);
     if (report) setT('pi-cost', cs.remainingCalls
       ? `Only this specialist runs · up to ${Math.min(cs.remainingCalls, 8)} calls · ${cs.remainingCalls} left. Update the lead answer separately.`
       : 'No calls left. Increase the chat budget to continue.');

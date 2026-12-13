@@ -43,18 +43,18 @@ export class RuntimeSubagentsConclaveMixin {
       if (crewRole === 'verifier') {
         throw fault('INVALID_STEER', 'Independent verifier checks cannot be steered mid-run.');
       }
-      // Deliver steer directly into the active crew worker's child task when running, plus record event on parent.
-      let deliveredToChild = false;
-      try {
-        const childTask = this.store.getTask(cleanWorkerId);
-        if (childTask && active.has(childTask.status)) {
-          await this.submitMessage(cleanWorkerId, `[Conclave steer → ${crewRole}] ${text}`, undefined, 'steer');
-          deliveredToChild = true;
-        }
-      } catch {}
-      this.store.appendEvent(taskId, 'conclave.steered', { workerId: cleanWorkerId, role: crewRole, message: text, target: deliveredToChild ? 'crew_worker' : 'note' });
-      this._emitStream(taskId, { type: 'conclave.steered', workerId: cleanWorkerId, role: crewRole, message: text, target: deliveredToChild ? 'crew_worker' : 'note' });
-      return { ok: true, target: deliveredToChild ? 'crew_worker' : 'note', workerId: cleanWorkerId, queued: 1 };
+      const child = this.store.getTask(cleanWorkerId);
+      const live = child && active.has(child.status) && this.crew.workerCurrent(child);
+      const receipt = live
+        ? { target: 'crew_worker', state: 'queued', steerId: randomUUID(), queued: 1 }
+        : { target: 'note', state: 'note', queued: 0 };
+      if (live) {
+        await this.submitMessage(cleanWorkerId, `[Conclave steer → ${crewRole}] ${text}`, receipt.steerId, 'steer');
+      }
+      const event = { ...receipt, workerId: cleanWorkerId, role: crewRole, message: text };
+      this.store.appendEvent(taskId, 'conclave.steered', event);
+      this._emitStream(taskId, { type: 'conclave.steered', ...event });
+      return { ok: true, workerId: cleanWorkerId, ...receipt };
     }
     const activeConclave = this._conclaveRuns.has(taskId)
       || (!['failed', 'cancelled', 'completed'].includes(task.status)
@@ -1040,6 +1040,13 @@ export class RuntimeSubagentsConclaveMixin {
     if (crewSummary?.workers?.length) {
       for (const cw of crewSummary.workers) {
         const wTask = cw.taskId ? this.store.getTask(cw.taskId) : null;
+        const canSteer = Boolean(cw.role !== 'verifier' && wTask && active.has(wTask.status) && this.crew.workerCurrent(wTask));
+        const steerId = events.findLast(e => e.type === 'conclave.steered' && e.data?.workerId === cw.taskId && e.data.target === 'crew_worker')?.data.steerId;
+        let steerState = null;
+        if (steerId && wTask) {
+          if (wTask.followups?.some(f => f.id === steerId)) steerState = 'applied';
+          else if (wTask.pendingMessages?.some(f => f.id === steerId)) steerState = canSteer ? 'queued' : 'not_applied';
+        }
         const wEvents = cw.taskId ? this.store.getRecentEvents(cw.taskId, 40) : [];
         const filesSet = new Set();
         let lastTool = '';
@@ -1053,11 +1060,12 @@ export class RuntimeSubagentsConclaveMixin {
         const statusMap = { running: 'streaming', verifying: 'tool', recovering: 'recovering', completed: 'completed', failed: 'failed', cancelled: 'failed', paused: 'paused', queued: 'thinking' };
         const wId = cw.taskId || `crew-${cw.role}`;
         workersById.set(wId, {
-          workerId: wId, kind: 'crew', role: cw.role,
-          prompt: `${cw.role} phase (${crewSummary.phase})`,
+          workerId: wId, kind: 'crew', role: cw.role, canSteer, steerState,
+          displayName: { solver: 'Builder', challenger: 'Reviewer', verifier: 'Verifier' }[cw.role] || cw.role,
+          prompt: { solver: 'Prepare changes in an isolated copy', challenger: 'Review the changes and flag issues', verifier: 'Run the project checks independently' }[cw.role] || cw.role,
           status: statusMap[cw.status] || (cw.status === 'pending' ? 'queued' : cw.status),
           providerId: cw.providerId,
-          modelLabel: providerLabel(cw.providerId) || (cw.role === 'verifier' ? 'Independent Checks' : 'Pending'),
+          modelLabel: providerLabel(cw.providerId) || (cw.role === 'verifier' ? 'Project checks' : 'Pending'),
           tool: lastTool, target: '', files: [...filesSet].slice(0, 12), tools: lastTool ? [lastTool] : [],
           streamTail: cw.summary || '', summary: cw.summary || '',
           calls: cw.calls || 0,

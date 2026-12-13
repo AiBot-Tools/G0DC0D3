@@ -6,18 +6,29 @@ import path from 'node:path';
 import { Runtime } from '../src/runtime.mjs';
 import { snapshotWorkspace } from '../src/broker.mjs';
 
-test('Conclave assigns separate coding models, verifies independently and requires review before adoption', async t => {
+for (const steer of [false, true]) test(steer
+  ? 'Live steering reaches only the builder, with separate queued and applied receipts'
+  : 'Conclave assigns separate coding models, verifies independently and requires review before adoption', async t => {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'crew-routing-')));
   const workspace = path.join(dir, 'project');
   await fs.mkdir(workspace);
   await fs.writeFile(path.join(workspace, 'app.txt'), 'old\n');
   const calls = [];
   let edited = false;
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const sawDirection = new Set();
   const providers = new Map(['peer', 'builder', 'other'].map(id => [id, {
     id, label: id, kind: 'http', available: true, baseUrl: 'http://127.0.0.1:11434/v1',
     capabilities: { tools: true, nativeTools: true },
-    async turn() {
+    async turn(ctx) {
       calls.push(id);
+      if (steer && calls.length === 1) {
+        started.resolve();
+        await release.promise;
+        return { type: 'message', text: 'Obsolete plan.', finish: 'done' };
+      }
+      if (JSON.stringify(ctx.task).includes('builder-only-direction')) sawDirection.add(id);
       if (id === 'peer') return { type: 'message', text: '{"verdict":"approve","findings":[]}', finish: 'done' };
       if (!edited) {
         edited = true;
@@ -51,7 +62,22 @@ test('Conclave assigns separate coding models, verifies independently and requir
   providers.get('peer').available = true;
   assert.equal(rt.crew.record(id) == null, true);
   await rt.crew.start(id, options);
-  await rt.crew.jobs.get(id).promise;
+  const job = rt.crew.jobs.get(id).promise;
+  const inspect = role => rt.getConclaveState(id).workers.find(w => w.kind === 'crew' && w.role === role);
+  if (steer) {
+    await Promise.race([started.promise, job.then(() => assert.fail('Builder never started'))]);
+    try {
+      const builder = inspect('solver');
+      assert.equal(builder.canSteer, true);
+      const cap = rt.getTask(builder.workerId).policy.maxCalls;
+      const receipt = await rt.queueWorkerSteer(id, builder.workerId, 'builder-only-direction');
+      assert.equal(receipt.state, 'queued');
+      assert.equal(rt.getTask(builder.workerId).policy.maxCalls, cap);
+      assert.equal(inspect('solver').steerState, 'queued');
+      assert.equal(rt.getTask(builder.workerId).pendingMessages.at(-1).id, receipt.steerId);
+    } finally { release.resolve(); }
+  }
+  await job;
   const result = rt.crew.summary(id);
   assert.equal(result.status, 'ready', JSON.stringify(result));
   assert.equal(calls[0], 'builder');
@@ -63,6 +89,17 @@ test('Conclave assigns separate coding models, verifies independently and requir
   assert.deepEqual(reviewer.providers, ['peer']);
   assert.equal(reviewer.execution.enabled, false);
   assert.equal(verifier.calls, 0);
+  if (steer) {
+    assert.deepEqual([...sawDirection], ['builder']);
+    assert.equal(inspect('solver').steerState, 'applied');
+    assert.equal(inspect('solver').canSteer, false);
+    assert.equal(inspect('challenger').steerState, null);
+    assert.equal(inspect('verifier').canSteer, false);
+    await assert.rejects(rt.queueWorkerSteer(id, verifier.id, 'Change the verdict'), { code: 'INVALID_STEER' });
+    const note = await rt.queueWorkerSteer(id, builder.id, 'After completion');
+    assert.equal(note.target, 'note');
+    assert.equal(note.queued, 0);
+  }
   assert.equal(await fs.readFile(path.join(workspace, 'app.txt'), 'utf8'), 'old\n');
   const candidate = await rt.crew.candidate(id);
   assert.equal(candidate.files[0].after, 'new\n');
