@@ -38,10 +38,13 @@ function invocation(provider, session, tools) {
   ] };
 }
 
-function checkId(session, id) {
+function checkId(session, id, onLinked) {
   if (typeof id !== 'string' || !uuid.test(id) || (session.nativeId && session.nativeId !== id))
     throw new Error('The app returned a different or unsupported session ID.');
-  session.nativeId = id;
+  if (!session.nativeId) {
+    session.nativeId = id;
+    onLinked?.();
+  }
 }
 
 const toolNames = { commandExecution: 'Command', fileChange: 'File change', mcpToolCall: 'MCP tool',
@@ -57,7 +60,7 @@ async function codex(lines, send, context) {
   }
 }
 
-async function codexLoop(lines, send, { provider, session, cwd, prompt, event, sync }, control) {
+async function codexLoop(lines, send, { provider, session, cwd, prompt, event, sync, onLinked }, control) {
   const rpc = (id, method, params) => send({ id, method, params });
   rpc(1, 'initialize', { clientInfo: { name: 'godmode', title: 'Godmode', version: '1.0.0' } });
   let turnId, steerId = 10;
@@ -100,7 +103,7 @@ async function codexLoop(lines, send, { provider, session, cwd, prompt, event, s
     } else if (id === 2 || id === 4) {
       const thread = result?.thread;
       if (!thread?.cwd || !pathsEqual(thread.cwd, cwd)) throw new Error('This Codex chat belongs to a different project.');
-      checkId(session, thread.id);
+      checkId(session, thread.id, onLinked);
       if (id === 4) {
         // Verify scope before asking the app for any message bodies.
         rpc(2, 'thread/read', { threadId: session.nativeId, includeTurns: true });
@@ -158,7 +161,7 @@ async function readOutput(lines, context) {
       const msg = JSON.parse(line);
       const step = msg.step_update;
       const id = msg.conversation_id || step?.conversation_id || msg.result?.conversation_id;
-      if (id) checkId(session, id);
+      if (id) checkId(session, id, context.onLinked);
       if (msg.event === 'init' && msg.init?.permission_mode === 'always-proceed')
         throw new Error('Antigravity requires review mode for this connection.');
       if (step?.step_type === 'tool' && step.tool_name && !seen.has(step.step_index)) {
@@ -177,7 +180,7 @@ async function readOutput(lines, context) {
   let answered = false;
   for await (const line of lines) {
     const msg = JSON.parse(line);
-    if (msg.session_id) checkId(session, msg.session_id);
+    if (msg.session_id) checkId(session, msg.session_id, context.onLinked);
     if (msg.type === 'assistant') {
       for (const block of msg.message?.content || []) {
         if (block.type === 'tool_use') event('tool', block.name);

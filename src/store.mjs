@@ -913,6 +913,13 @@ export class Store {
     const value = safeParse(this._stmt('SELECT data FROM local_state WHERE key=?').get(String(key)));
     return value === undefined ? fallback : value;
   }
+  nativeSessionTaskIds(cwd) {
+    // Query just IDs when the owner opens folder history. No task snapshots.
+    return this._stmt(`SELECT t.id FROM local_state l JOIN tasks t
+      ON t.id=substr(l.key,length('nativeSessions:')+1) WHERE l.key GLOB 'nativeSessions:*'
+      AND json_extract(t.data,'$.workspace')=? AND l.data!='[]'
+      ORDER BY t.rowid DESC LIMIT 50`).all(cwd).map(row => row.id);
+  }
   clearNativeSessions(taskId) {
     if (taskId) this._stmt('DELETE FROM local_state WHERE key=?').run('nativeSessions:' + taskId);
     else this._stmt("DELETE FROM local_state WHERE key GLOB 'nativeSessions:*'").run();

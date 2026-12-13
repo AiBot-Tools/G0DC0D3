@@ -17,7 +17,9 @@ export async function handleConclaveRoutes({ req, res, url, readBody, send, runt
   const apps = url.pathname.match(/^\/api\/tasks\/([^/]+)\/conclave\/apps$/);
   if (apps && (req.method === 'GET' || req.method === 'POST')) {
     const id = decodeSlugParam(apps[1]);
-    if (req.method === 'GET') send(res, 200, await runtime.nativeSessions.view(id, url.searchParams.get('session')));
+    if (req.method === 'GET' && url.searchParams.has('history'))
+      send(res, 200, await runtime.nativeSessions.history(id, url.searchParams.get('session')));
+    else if (req.method === 'GET') send(res, 200, await runtime.nativeSessions.view(id, url.searchParams.get('session')));
     else send(res, 200, await runtime.nativeSessions.action(id, await readBody(req, 96 * 1024)));
     return true;
   }

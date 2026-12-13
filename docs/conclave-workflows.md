@@ -28,11 +28,16 @@ when you submit a prompt.
 3. Optionally select **Second opinion**. After a successful answer, Godmode starts
    a new chat in the selected reviewer app. Only the request and final reply
    (up to 7,800 characters each) are forwarded. The reviewer can use its own
-   project context.
+   project context. Enable **Return the review** for one final answer from
+   the original app. This sends up to 7,800 characters of reviewer feedback
+   into the original chat. The review and return use the same run slot.
+   Stop the review to cancel the return. Expand the transfer in the transcript
+   to see the exact message.
 4. Confirm the account and project. Start a chat, then choose **+ New** for
    another. Up to three chats can run concurrently per Godmode task. Active
-   chats appear first with their latest tool label. Select a row to see that
-   transcript. Switching rows keeps your drafts while Apps is open.
+   chats appear first with elapsed time, stage or latest tool. Select a chat
+   for its transcript and last activity. A lost connection pauses sending
+   while Godmode retries status reads. It never automatically resends a prompt.
 5. **Steer now** adds a message to the active Codex turn. **Queue next**
    schedules one Claude Code or Antigravity follow-up after a successful
    turn. Cancel it before it starts or use **Stop** to end just that chat's
@@ -41,11 +46,20 @@ when you submit a prompt.
 6. **Delegate** copies the latest message into an editable draft for a new
    app chat or an existing conversation in this project. Check the selected
    destination and text before confirming. Only the text you submit is sent.
-   Other messages and tool output are never attached automatically.
+   Other messages and tool output are never attached automatically. While
+   Apps is open, switching chats preserves ordinary drafts and delegation
+   edits separately. Cancel a delegation to return to its source.
+7. Open **History** to search recent Godmode app chat titles in this exact
+   project folder. Chats from up to 50 recent tasks with saved links are
+   read-only here. No native app history is scanned. Other copies and Git
+   worktrees stay separate.
 
-Each active chat has its own four-minute window, shared with any queued
-follow-ups and automatic review. Closing Apps leaves running work alone.
-Quitting Godmode stops it and discards unsent instructions. Avoid concurrent
+**Limit** defaults to four minutes. Pick 15 or 30 minutes before submitting
+a longer job. The time includes any queued follow-ups, review and final
+answer. Each new submission defaults to four minutes. Closing Apps leaves
+running work alone and clears unsent drafts. Quitting Godmode stops the
+work. After an interruption check the original app before resuming. Godmode
+saves confirmed IDs without replaying the prompt or queue. Avoid concurrent
 follow-ups from two clients. Use **Copy resume command** from the project
 folder after the turn finishes.
 

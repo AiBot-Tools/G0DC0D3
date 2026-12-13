@@ -197,46 +197,84 @@
 .cwf-alternatives { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .cwf-alternatives span { flex: 1 1 180px; color: var(--muted); font-size: 12px; }
 
-/* Native app chats reuse the current project and Conclave panel. */
+/* Project apps. The list stays compact inside both the dock and full screen. */
 .native-apps-open :is(.conclave-telemetry-bar,.conclave-replay-bar) { display: none; }
-.conclave-apps-view { padding: 16px; min-width: 0; overflow: auto; gap: 12px; overflow-wrap: anywhere; color: var(--text); }
+.conclave-apps-view { container-type: inline-size; padding: 14px 16px; min-width: 0; overflow: auto; gap: 10px; overflow-wrap: anywhere; color: var(--text); }
 .conclave-apps-view [hidden] { display: none !important; }
 .conclave-apps-view .na-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.conclave-apps-view .na-row strong { margin-right: auto; }
+.conclave-apps-view .na-row strong, #na-offline span, #na-status { margin-right: auto; }
 .conclave-apps-view :is(select,textarea) { width: 100%; min-width: 0; text-overflow: ellipsis; }
 .conclave-apps-view .button { font-size: .79rem; padding: 7px 10px; height: auto; white-space: normal; }
-.conclave-apps-view .na-note, #na-status, #na-app-label, .na-consent { font-size: .8rem; color: var(--text-muted); line-height: 1.45; margin: 0; }
-#na-form, #na-input, #na-app-label { display: flex; flex-direction: column; min-width: 0; gap: 10px; }
+.conclave-apps-view .na-note, #na-status, #na-app-label, .na-consent, #na-archive, #na-offline, #na-budget, #na-source { font-size: .79rem; line-height: 1.45; color: var(--text-muted); }
+#na-count { font-size: .94rem; }
+#na-count.is-live::before, #na-chats [data-active=true] small::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--signal); vertical-align: .14em; margin-right: 7px; }
+#na-count.is-live::before { width: 8px; height: 8px; box-shadow: 0 0 7px var(--signal-line); }
+#na-folder { margin-top: -6px; font-size: .75rem; }
+#na-form, #na-input, #na-app-label { display: flex; flex-direction: column; min-width: 0; gap: 9px; }
 #na-form { flex: 1 0 auto; }
-#na-log { flex: 1 1 auto; max-height: 39vh; overflow: auto; font-size: .9rem; line-height: 1.55; }
-#na-log div { white-space: pre-wrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
-#na-log strong { display: block; color: var(--text-muted); font-size: .76rem; margin-bottom: .2rem; }
-#na-log:empty, #na-error:empty { display: none; }
-#na-error { color: var(--red); margin: 0; }
+#na-log { display: flex; flex-direction: column; flex: 1 1 auto; gap: 12px; max-height: 38vh; overflow: auto; font-size: .9rem; line-height: 1.55; padding: 6px 2px; }
+#na-log details { flex: none; color: var(--text-muted); font-size: .8rem; white-space: pre-wrap; }
+#na-log summary { cursor: pointer; color: var(--text); }
+#na-log div { flex: none; white-space: pre-wrap; }
+#na-log strong { display: block; color: var(--text-muted); font-size: .75rem; margin-bottom: 2px; }
+#na-log [data-role=user] { align-self: flex-end; max-width: 92%; padding: 8px 13px; border-radius: 14px 14px 3px 14px; background: var(--panel-raised); border: 1px solid var(--line); }
+#na-log [data-role=tool] { color: var(--text-muted); font: .75rem/1.5 ui-monospace, monospace; border-left: 2px solid var(--control-line); padding-left: 8px; }
+#na-log [data-role=tool] strong { display: inline; margin-right: 8px; }
+#na-log:empty, #na-error:empty, #na-status:empty, .conclave-apps-view .na-row:has(> #na-status:empty), .conclave-apps-view .na-row:has(> #na-mission[hidden] + #na-import[hidden]) { display: none; }
+#na-error { color: var(--red); margin: 0; font-size: .8rem; }
 .na-consent { display: flex; gap: 8px; align-items: flex-start; color: var(--text); cursor: pointer; }
 .na-consent input { width: auto; flex: none; margin-top: 3px; }
 #na-send { align-self: flex-end; min-width: 112px; }
-#na-chats { display: grid; gap: 3px; flex: none; max-height: min(22vh, 165px); overflow-y: auto; }
-#na-chats button { display: flex; align-items: center; width: 100%; min-width: 0; gap: 8px; border-radius: 8px; text-align: left; background: transparent; padding: 9px 10px; border: 1px solid transparent; color: var(--text); font: inherit; font-size: .8rem; cursor: pointer; }
-#na-chats button::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
-#na-chats button[data-active=true]::before { background: var(--violet); box-shadow: 0 0 8px var(--violet); }
-#na-chats button:is(:hover,[aria-pressed=true]) { background: var(--panel-raised); border-color: var(--border); }
-#na-chats button[aria-pressed=true] { border-color: var(--violet); }
-#na-chats button:focus-visible { outline: 2px solid var(--violet); outline-offset: -2px; }
-#na-chats :is(b,span,small), #na-folder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-#na-chats span { flex: 1; color: var(--text-muted); }
-#na-chats small { max-width: 32%; text-transform: capitalize; color: var(--text-muted); }
-#na-chats [data-active=true] small { color: var(--text); }
-#na-chats b { max-width: 45%; }
-#na-folder { white-space: normal; flex: none; font-size: .75rem; }
-#na-source { font-size: .8rem; }
+#na-chats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; flex: none; max-height: min(28vh, 210px); overflow-y: auto; scrollbar-width: thin; }
+#na-chats button { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 3px; border-radius: 10px; padding: 8px 10px; width: 100%; min-width: 0; text-align: left; color: var(--text); background: transparent; border: 1px solid transparent; font: inherit; font-size: .81rem; cursor: pointer; }
+#na-chats i { grid-row: 1 / span 2; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+#na-chats :is(b,span,small) { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; min-width: 0; }
+#na-chats small { max-width: 120px; text-transform: capitalize; text-align: right; font-size: .72rem; color: var(--text-muted); }
+#na-chats span { color: var(--text-muted); font-size: .75rem; }
+#na-chats time { font-size: .71rem; font-variant-numeric: tabular-nums; color: var(--text-muted); text-align: right; }
+#na-chats [data-active=true] small { color: var(--signal); }
+#na-chats [data-status=failed] small { color: var(--red); }
+#na-chats button:hover, #na-results button:hover { background: var(--panel-raised); }
+#na-chats button[aria-pressed=true] { background: var(--signal-surface); border-color: var(--signal-line); }
+#na-chats button:focus-visible, #na-results button:focus-visible { outline: 2px solid var(--violet); outline-offset: -2px; }
+#na-mode { flex: 1 1 135px; margin: 0; }
+#na-budget { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+#na-minutes { width: auto; padding-block: 5px; height: auto; font-size: .78rem; }
+#na-stop { margin-left: auto; }
+#na-actions { padding-top: 5px; border-top: 1px solid var(--line); }
+#na-actions button, #na-reload { color: var(--text-muted); }
 #na-reload { align-self: center; }
-#na-status:empty, .conclave-apps-view .na-row:has(> #na-status:empty), .conclave-apps-view .na-row:has(> #na-mission[hidden] + #na-import[hidden]) { display: none; }
+#na-flow { color: var(--text-muted); font-size: .77rem; }
+#na-flow span + span::before { content: '→'; color: var(--muted); margin-right: 6px; }
+#na-flow [aria-current] { font-weight: 650; color: var(--signal); }
+#na-offline, #na-archive, #na-source { padding: 8px 10px; border: 1px solid var(--control-line); background: var(--panel-raised); border-radius: 10px; }
+#na-offline { color: var(--text); }
+#na-archive { flex: none; }
+#na-search { width: 100%; }
+#na-results, #na-preview { overflow-y: auto; max-height: 20vh; white-space: pre-wrap; }
+#na-results button { display: block; background: var(--bg); color: var(--text); border: 0; padding: 8px; text-align: left; width: 100%; font: inherit; margin-top: 4px; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+#na-preview { margin-top: 8px; }
+@container (min-width: 540px) {
+  #na-chats:has(> :nth-child(2)) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #na-chats:has(> :nth-child(3)) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  #na-chats button { grid-template-columns: auto minmax(0,1fr) auto; column-gap: 6px; padding: 10px; border-color: var(--line); }
+  #na-chats i { grid-row: 1; width: 21px; height: 21px; border: 0; background: transparent; }
+  #na-chats small { grid-column: 1 / span 2; grid-row: 3; text-align: left; max-width: 100%; }
+  #na-chats span { grid-column: 1 / -1; margin-block: 3px; }
+  #na-chats time { grid-column: 3; grid-row: 3; }
+  #na-chats { max-height: 196px; }
+}
+@container (max-width: 350px) {
+  .conclave-apps-view .na-head .button { padding-inline: 5px; font-size: .74rem; }
+  #na-count { font-size: .8rem; }
+  #na-chats button { column-gap: 7px; padding: 6px; }
+  #na-chats small { max-width: 92px; }
+}
 @media (max-height: 900px) {
-  .conclave-apps-view { gap: 8px; padding-block: 10px; }
-  #na-chats button { padding-block: 6px; }
-  #na-log { max-height: 23vh; }
-  #na-log div { padding: 6px 0; }
+  .conclave-apps-view { gap: 7px; padding-block: 10px; }
+  #na-chats { max-height: 176px; }
+  #na-chats button { padding-block: 5px; }
+  #na-log { gap: 7px; max-height: 21vh; }
   #na-input, #na-form { gap: 7px; }
   #na-input textarea { min-height: 60px; }
 }

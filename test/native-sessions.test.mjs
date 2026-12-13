@@ -216,3 +216,83 @@ test('Codex model rejection is actionable without exposing raw provider errors',
   assert.match(result.session.error, /Update the connected CLI/);
   assert.doesNotMatch(result.session.error, /Private vendor detail/);
 });
+
+test('optional final answer goes back once, into the original chat, within the chosen limit', async t => {
+  const { act, id, apps, settle } = await fixture(t);
+  await assert.rejects(act({ minutes: 0 }));
+  await assert.rejects(act({ minutes: 31 }));
+  await assert.rejects(act({ returnReview: true }), { status: 403 });
+  const options = { reviewerId: 'claude-code', shareReply: true };
+  const single = await settle(await act(options));
+  assert.equal(single.messages.filter(m => m.role === 'assistant').length, 1);
+  const row = await act({ ...options, returnReview: true, minutes: 15, prompt: 'slow' });
+  const start = (await apps.view(id)).sessions.find(s => s.id === row.id);
+  assert.ok(start.startedAt && start.stage === 'draft');
+  assert.equal(start.minutes, 15);
+  const final = await settle(row);
+  assert.equal(final.session.status, 'done', final.session.error);
+  assert.equal(final.messages.filter(m => m.role === 'assistant').length, 2);
+  assert.equal(final.messages.filter(m => m.transfer === 'final').length, 1);
+  assert.match(final.messages.filter(m => m.role === 'user')[1].text, /final answer.*\n\nReview\nClaude reply/);
+  assert.equal(final.sessions.filter(s => s.reviewOf === row.id).length, 1);
+  assert.equal(apps.running.size, 0);
+});
+
+test('the lead is reserved during review and stopping the reviewer cancels the final turn', async t => {
+  const { act, apps, id } = await fixture(t);
+  const lead = await act({ reviewerId: 'claude-code', shareReply: true, returnReview: true, prompt: 'pause-review' });
+  const deadline = Date.now() + 12000;
+  let review;
+  do {
+    review = (await apps.view(id)).sessions.find(s => s.reviewOf === lead.id && s.nativeId);
+    if (review) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  } while (Date.now() < deadline);
+  assert.equal(review.stage, 'review');
+  assert.equal(review.steering, null);
+  assert.equal((await apps.view(id)).sessions.find(s => s.id === lead.id).waitingFor, review.id);
+  await assert.rejects(act({ id: lead.id, action: 'forget' }), { status: 409 });
+  await assert.rejects(act({ id: lead.id, action: 'send' }), { status: 409 });
+  await act({ action: 'stop', id: review.id, runId: review.runId });
+  assert.equal(apps.running.size, 0);
+  const result = await apps.view(id, lead.id);
+  assert.equal(result.messages.filter(m => m.role === 'user').length, 1);
+  assert.match(result.sessions.find(s => s.id === lead.id).error, /No feedback/);
+});
+
+test('project app history is local, read-only across tasks and scoped to the same directory identity', async t => {
+  const { act, rt, id, apps, settle, dir } = await fixture(t);
+  const older = await settle(await act({ prompt: 'first folder link' }));
+  const workspace = rt.getTask(id).workspace;
+  rt.store.updateTask(id, task => ({ ...task, status: 'completed' }));
+  const create = workspace => rt.createTask({ workspace, providers: ['codex-cli'], objective: 'New task' });
+  const second = await create(workspace);
+  const list = await apps.history(second.id);
+  assert.deepEqual(list.messages, []);
+  assert.equal(list.sessions[0].here, false);
+  assert.equal(list.sessions[0].id, older.session.id);
+  assert.ok(!('nativeId' in list.sessions[0]));
+  assert.equal((await apps.history(second.id, older.session.id)).messages.length, 3);
+  assert.equal((await apps.view(second.id, older.session.id)).messages.length, 0);
+  const other = path.join(dir, 'other');
+  await fs.mkdir(other);
+  assert.deepEqual((await apps.history((await create(other)).id, older.session.id)).messages, []);
+  rt.store.updateTask(second.id, task => ({ ...task, status: 'completed' }));
+  await fs.rename(workspace, path.join(dir, 'former'));
+  await fs.mkdir(workspace);
+  assert.deepEqual((await apps.history((await create(workspace)).id)).sessions, []);
+});
+
+test('a confirmed chat ID is recoverable before a turn finishes without auto-resubmitting work', async t => {
+  const { act, rt, id, apps, ready } = await fixture(t);
+  const first = await act({ prompt: 'hold' });
+  const target = await ready(first);
+  const [checkpoint] = rt.store.getLocalState('nativeSessions:' + id);
+  assert.equal(checkpoint.status, 'running');
+  assert.equal(checkpoint.nativeId, apps.running.get(first.id).session.nativeId);
+  await act({ ...target, action: 'stop' });
+  rt.store.setLocalState('nativeSessions:' + id, [checkpoint]);
+  const recovered = await apps.view(id, first.id);
+  assert.equal(recovered.sessions[0].status, 'interrupted');
+  assert.equal(recovered.running, null);
+});

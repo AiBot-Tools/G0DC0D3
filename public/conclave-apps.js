@@ -20,10 +20,19 @@
     const route = '/api/tasks/' + encodeURIComponent(taskId) + '/conclave/apps';
     const live = () => current === view && window.G0DApp?.getSelectedId() === taskId;
     root.innerHTML = `
-      <div class="na-row"><strong id="na-count">App chats</strong>
+      <div class="na-row na-head"><strong id="na-count">App chats</strong>
+        <button type="button" class="button button-quiet" id="na-history" aria-controls="na-archive" aria-expanded="false" hidden>History</button>
         <button type="button" class="button button-quiet" id="na-connect">Connections</button>
         <button type="button" class="button button-secondary" id="na-new" hidden>+ New</button></div>
       <div id="na-folder" class="na-note"></div>
+      <div id="na-offline" class="na-row" hidden><span role="status">Updates paused. Reconnecting…</span>
+        <button type="button" class="button button-quiet" id="na-retry">Retry now</button></div>
+      <section id="na-archive" hidden aria-label="App history in this folder">
+        <input type="search" id="na-search" aria-label="Filter app history" placeholder="Find a chat in this folder…">
+        <div id="na-results"></div>
+        <div id="na-preview" hidden></div>
+      </section>
+      <p id="na-error" role="alert"></p>
       <div id="na-chats" role="group" aria-label="Project conversations" hidden></div>
       <button type="button" class="button button-secondary" id="na-attach" hidden>Attach a repository</button>
       <form id="na-form" hidden>
@@ -35,6 +44,7 @@
           <button type="button" class="button button-secondary" id="na-stop" hidden>Stop</button>
           <select id="na-target" aria-label="Delegate to another chat" hidden></select>
         </div>
+        <div class="na-row" id="na-flow" hidden></div>
         <div id="na-log" role="log" aria-label="Recent native messages"></div>
         <div class="na-row"><span id="na-status" role="status"></span>
           <button type="button" class="button button-quiet" id="na-unqueue" hidden>Cancel queued message</button></div>
@@ -44,7 +54,12 @@
           <div class="na-row"><button type="button" class="button button-quiet" id="na-mission">Use project brief</button>
             <button type="button" class="button button-quiet" id="na-import">Link Codex chat</button></div>
           <label id="na-review-label" class="na-note">Second opinion<select id="na-review"></select></label>
-          <p class="na-note" id="na-mode"></p>
+          <label class="na-consent" id="na-return-label" hidden><input id="na-return" type="checkbox"> <span></span></label>
+          <div class="na-row na-options"><p class="na-note" id="na-mode"></p>
+            <label id="na-budget">Limit<select id="na-minutes" aria-label="Total time limit">
+              <option value="4">4 min</option><option value="15">15 min</option><option value="30">30 min</option>
+            </select></label>
+          </div>
           <label class="na-consent"><input id="na-confirm" type="checkbox"> <span id="na-disclosure"></span></label>
           <button class="button button-primary" id="na-send" disabled>Start chat</button>
         </div>
@@ -55,10 +70,16 @@
         </div>
         <small class="na-note">Last 40 messages and tool labels per chat. Unlink clears this copy only.</small>
       </form>
-      <p id="na-error" role="alert"></p>
       <button type="button" class="button button-quiet" id="na-reload">Reload apps</button>`;
     const el = name => root.querySelector('#na-' + name);
-    const drafts = new Map();
+    const drafts = new Map(), handoffs = new Map();
+    let misses = 0, historySeq = 0, historyRows = [];
+    const elapsed = time => {
+      const seconds = Math.max(0, Math.floor((Date.now() - time) / 1000));
+      return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    };
+    const stage = { draft: 'Drafting', review: 'Reviewing', final: 'Finalizing' };
+    const toolLabel = name => name?.replaceAll('_', ' ').replace(/^./, ch => ch.toUpperCase());
     let selected = '', state, linking = false, pending = false, seq = 0, handoff, sourceText, lastLog;
     const busy = () => state.sessions.filter(s => s.runId).length;
     function options(node, choices) {
@@ -83,27 +104,78 @@
       const list = el('chats');
       const rows = [...state.sessions].sort((a, b) => Number(!!b.runId) - Number(!!a.runId));
       list.hidden = !rows.length;
-      el('count').textContent = busy() ? busy() + ' running' : 'App chats';
+      el('count').textContent = misses ? 'Reconnecting…' : busy() ? busy() + ' running' : 'App chats';
+      el('count').classList.toggle('is-live', !!busy() && !misses);
       el('new').hidden = !rows.length;
+      el('history').hidden = !state.project;
       const buttons = new Map(Array.from(list.children, n => [n.dataset.id, n]));
       rows.forEach((row, index) => {
         const button = buttons.get(row.id) || document.createElement('button');
         if (!buttons.has(row.id)) {
           button.type = 'button';
           button.dataset.id = row.id;
-          button.innerHTML = '<b></b><span></span><small></small>';
+          button.innerHTML = '<i aria-hidden="true"></i><b></b><small></small><span></span><time></time>';
+          button.firstChild.innerHTML = modelBrandSvg({ id: row.providerId, kind: row.kind, label: row.name }, 17);
           button.onclick = () => { if (!pending && row.id !== selected) select(row.id); };
         }
-        button.dataset.active = String(!!row.runId);
+        const active = !!row.runId;
+        button.dataset.active = String(active);
+        button.dataset.status = row.status;
         button.setAttribute('aria-pressed', String(selected === row.id));
-        button.children[0].textContent = row.name;
-        button.children[1].textContent = row.title;
-        button.children[2].textContent = row.queued ? 'Queued' : row.runId ? row.tool?.replaceAll('_', ' ') || 'Running' : row.status;
+        const [, name, status, title, clock] = button.children;
+        name.textContent = row.name;
+        title.textContent = row.title;
+        status.textContent = active && misses ? 'Last known' : row.queued ? 'Queued' : row.waitingFor ? 'Awaiting review'
+          : active ? stage[row.stage] || toolLabel(row.tool) || 'Running' : row.status;
+        clock.textContent = active ? elapsed(row.startedAt) : handoffs.has(row.id) || drafts.has(row.id) ? 'Draft' : '';
         button.title = [row.name, row.title, row.status, row.tool].filter(Boolean).join(' · ');
         if (list.children[index] !== button) list.insertBefore(button, list.children[index] || null);
         buttons.delete(row.id);
       });
       for (const button of buttons.values()) button.remove();
+    }
+    function closeHistory() {
+      ++historySeq;
+      historyRows = [];
+      el('archive').hidden = true;
+      el('history').setAttribute('aria-expanded', 'false');
+      el('search').value = '';
+      el('results').replaceChildren();
+      el('preview').replaceChildren();
+    }
+    function filterHistory() {
+      const needle = el('search').value.trim().toLowerCase();
+      const rows = historyRows.filter(s => (s.name + ' ' + s.title).toLowerCase().includes(needle));
+      el('preview').hidden = true;
+      el('results').replaceChildren(...rows.map(s => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = s.name + ' · ' + s.title + (s.here ? '' : ' · Read only');
+        button.onclick = () => {
+          if (pending) return;
+          if (s.here) select(s.id);
+          else void history(s.id);
+        };
+        return button;
+      }));
+      if (!rows.length) el('results').textContent = 'No matching app chats in this folder.';
+    }
+    async function history(id) {
+      const n = ++historySeq;
+      const preview = el('preview');
+      preview.hidden = false;
+      preview.textContent = 'Loading…';
+      try {
+        const data = await api(route + '?history=1&session=' + encodeURIComponent(id || ''), { signal: AbortSignal.timeout(9000) });
+        if (!live() || historySeq !== n) return;
+        if (!id) {
+          historyRows = data.sessions;
+          filterHistory();
+        } else {
+          preview.textContent = data.messages.map(m => (m.transfer ? 'Conclave' : m.role === 'user' ? 'You' : m.role === 'tool' ? 'Tool' : 'Reply') +
+            ' · ' + m.text).join('\n\n') || 'This chat is no longer available.';
+        }
+      } catch { if (live() && historySeq === n) preview.textContent = 'History unavailable. Reopen to retry.'; }
     }
     function destinations(session) {
       const targets = [['Choose where to send a draft…', '']];
@@ -113,7 +185,7 @@
           targets.push(['New · ' + a.name + ' · ' + a.model, 'new:' + a.id]);
         }
         for (const s of state.sessions) {
-          if (s.id !== selected && !s.imported && s.connected && s.nativeId && (!s.runId || (s.steering && !s.queued)))
+          if (s.id !== selected && !s.waitingFor && !s.imported && s.connected && s.nativeId && (!s.runId || (s.steering && !s.queued)))
             targets.push([s.name + ' · ' + s.title, s.id]);
         }
       }
@@ -123,25 +195,46 @@
     function updateForm() {
       const session = selectedChat(), p = app(), codex = p?.kind === 'codex';
       const canSend = p && state.project && (!session || (session.connected && !session.imported && (session.nativeId || session.runId)));
+      const waiting = state.sessions.find(s => s.id === session?.waitingFor);
       const running = !!session?.runId;
+      const interrupted = session?.status === 'interrupted' || session?.status === 'stopped';
+      el('budget').hidden = running || linking || !!waiting;
+      const phase = waiting || session;
+      el('flow').hidden = !phase?.stage;
+      if (!el('flow').hidden) {
+        const steps = phase.returns ? ['draft','review','final'] : ['draft','review'];
+        el('flow').replaceChildren(...steps.map((key, i) => {
+          const step = document.createElement('span');
+          step.textContent = ['Draft','Review','Final answer'][i];
+          if (key === phase.stage) step.setAttribute('aria-current','step');
+          return step;
+        }));
+      }
       const full = busy() >= state.maxActive && !running;
       const blocked = running && (!session.steering || session.queued);
       el('source').hidden = !handoff;
       el('source').firstElementChild.textContent = handoff ? 'From ' + handoff.name + ' · Edit before sending' : '';
-      el('stop').hidden = !running;
+      el('stop').hidden = !running && !waiting;
+      el('stop').textContent = waiting ? 'Stop review' : 'Stop';
       el('stop').disabled = pending;
       el('unqueue').hidden = !session?.queued;
       el('unqueue').disabled = pending;
+      const last = session?.updatedAt || session?.startedAt;
       el('status').textContent = session?.error || (session && !session.connected ? 'The original app or project is unavailable.'
+        : waiting ? 'Waiting for ' + waiting.name + ' to review. The final answer will appear here.'
         : session?.queued ? 'Follow-up queued for ' + session.name
-        : running ? session.name + ' · ' + (session.tool || 'Running')
+        : running ? (misses ? 'Live updates paused' : (Date.now() - last < 2000 ? 'Active now' : 'Last activity ' + elapsed(last) + ' ago') + ' · ' + session.minutes + ' min limit')
+        : interrupted ? (session.nativeId ? 'No automatic retry. Check the native chat before continuing.' : 'No confirmed session. Check the app before starting again.')
         : full ? 'Three chats running. Wait for a slot or stop one.'
         : session?.imported ? 'Read-only · Refresh history to see changes' : '');
       const agy = p?.kind === 'antigravity-cli';
       el('app-label').hidden = !!session;
       el('review-label').hidden = !!session || linking || el('review').options.length < 2;
       const reviewer = review();
-      el('input').hidden = !canSend;
+      el('input').hidden = !canSend || !!waiting;
+      el('return-label').hidden = !reviewer;
+      if (!reviewer) el('return').checked = false;
+      el('return-label').lastElementChild.textContent = 'Return the review to ' + (p?.name || 'the lead') + ' for a final answer';
       el('import').hidden = !!session || !!handoff || !codex;
       el('import').textContent = linking ? 'Write a message' : 'Link Codex chat';
       el('mission').hidden = linking || !!session || !!handoff;
@@ -152,22 +245,26 @@
         : !state.project?.tools ? 'Project command execution is off.'
         : codex ? 'Codex · Read-only sandbox. Command activity appears here.' : 'Claude Code · Read, Glob and Grep only.';
       el('disclosure').textContent = linking ? 'Import this thread’s recent messages into Godmode.'
-        : reviewer ? 'Run ' + p.name + ' and share this prompt and its final reply with ' + reviewer.name + ' for one review. Both CLIs run outside Godmode’s sandbox and may send project context to their providers. Usage limits and charges apply.'
+        : reviewer ? 'Share up to 7,800 characters each of my prompt and ' + p.name + '’s answer with ' + reviewer.name +
+          (el('return').checked ? ', then return up to 7,800 characters of feedback for one final turn.' : ' for one review.') +
+          ' Both CLIs run outside Godmode’s sandbox and can share project context and use paid quota.'
         : 'Use ' + (p?.name || 'app') + ' outside Godmode’s sandbox. It can share project context with its provider and use paid quota.';
       el('prompt').placeholder = linking ? 'Paste a Codex chat link or thread ID' : session ? 'Continue this chat…' : 'Give this app a project task…';
       el('send').textContent = linking ? 'Link read-only' : session?.queued ? 'Queued' : session?.steering === 'steer' ? 'Steer now'
-        : session?.steering === 'queue' ? 'Queue next' : reviewer ? 'Start with review' : handoff ? 'Send to ' + p?.name
-        : session ? 'Send follow-up' : 'Start chat';
-      el('send').disabled = !canSend || pending || full || blocked || !el('confirm').checked || !el('prompt').value.trim() || (agy && !state.project?.tools);
-      for (const name of ['new','target','handoff','cancel','import','mission','app','review','reload','prompt','confirm']) el(name).disabled = pending;
-      el('sync').disabled = pending || running || full;
-      el('forget').disabled = pending || running;
+        : session?.steering === 'queue' ? 'Queue next' : reviewer ? el('return').checked ? 'Review & finalize' : 'Start with review' : handoff ? 'Send to ' + p?.name
+        : interrupted ? 'Continue chat' : session ? 'Send follow-up' : 'Start chat';
+      el('send').disabled = !canSend || pending || !!misses || !!waiting || full || blocked || !el('confirm').checked || !el('prompt').value.trim() || (agy && !state.project?.tools);
+      for (const name of ['new','target','handoff','cancel','import','mission','app','review','reload','prompt','confirm','return','minutes','retry']) el(name).disabled = pending;
+      el('sync').disabled = pending || running || !!waiting || full || !!misses;
+      el('forget').disabled = pending || running || !!waiting || !!misses;
     }
     function paint(next) {
       if (state && (state.project?.token !== next.project?.token || state.project?.tools !== next.project?.tools))
         el('confirm').checked = false;
       if (state && state.project?.token !== next.project?.token) {
         drafts.clear();
+        handoffs.clear();
+        closeHistory();
         handoff = null;
         el('prompt').value = '';
       }
@@ -210,9 +307,17 @@
       const log = el('log');
       const follow = log.dataset.chat !== selected || log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
       log.replaceChildren(...state.messages.map(m => {
+        if (m.transfer) {
+          const detail = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent = m.transfer === 'review' ? 'Sent for review' : 'Feedback returned to the lead';
+          detail.append(summary, document.createTextNode(m.text));
+          return detail;
+        }
         const node = document.createElement('div');
         const label = document.createElement('strong');
         label.textContent = m.role === 'user' ? 'You' : m.role === 'tool' ? 'Tool' : session.name;
+        node.dataset.role = m.role;
         node.append(label, document.createTextNode(m.text));
         return node;
       }));
@@ -228,29 +333,48 @@
       clearTimeout(view.timer);
       const n = ++seq;
       try {
-        const next = await api(route + '?session=' + encodeURIComponent(selected));
+        const next = await api(route + '?session=' + encodeURIComponent(selected), { signal: AbortSignal.timeout(9000) });
         if (!live() || n !== seq) return;
-        if (selected && !next.sessions.some(s => s.id === selected)) return select('');
+        misses = 0;
+        el('offline').hidden = true;
+        const has = id => !id || next.sessions.some(s => s.id === id);
+        for (const id of drafts.keys()) if (!has(id)) drafts.delete(id);
+        for (const [id, source] of handoffs) if (!has(id) || !has(source.id)) handoffs.delete(id);
+        if (!has(selected) || (handoff && !has(handoff.id))) return select('', null, true);
         if (!state && next.running) {
           state = next;
           return select(next.running);
         }
         paint(next);
         if (next.running) view.timer = setTimeout(load, 900);
-      } catch (err) { if (live() && n === seq) el('error').textContent = err.message; }
+      } catch {
+        if (!live() || n !== seq) return;
+        ++misses;
+        el('confirm').checked = false;
+        el('offline').hidden = false;
+        if (state) { renderChats(); updateForm(); }
+        // Retry reads only. A failed POST may already have reached the app.
+        view.timer = setTimeout(load, Math.min(10000, 1000 * 2 ** Math.min(misses - 1, 4)));
+      }
     }
-    function select(id, source) {
-      if (state && !handoff && !linking) {
-        if (el('prompt').value) drafts.set(selected, el('prompt').value);
+    function select(id, source, discard = false) {
+      closeHistory();
+      if (!discard && state && !linking) {
+        if (handoff) handoffs.set(selected, { ...handoff, text: el('prompt').value, app: el('app').value });
+        else if (el('prompt').value) drafts.set(selected, el('prompt').value);
         else drafts.delete(selected);
       }
-      handoff = source;
+      if (source) handoffs.set(id, source);
+      handoff = handoffs.get(id);
       selected = id;
+      if (!id && handoff?.app) el('app').value = handoff.app;
       el('review').value = '';
+      el('return').checked = false;
+      el('minutes').value = '4';
       linking = false;
       el('target').hidden = true;
       el('handoff').setAttribute('aria-expanded', 'false');
-      el('prompt').value = source?.text ?? drafts.get(id) ?? '';
+      el('prompt').value = handoff?.text ?? drafts.get(id) ?? '';
       el('confirm').checked = false;
       el('error').textContent = '';
       el('form').hidden = true;
@@ -267,17 +391,20 @@
       el('error').textContent = '';
       updateForm();
       try {
+        const target = action === 'stop' && selectedChat()?.waitingFor
+          ? state.sessions.find(s => s.id === selectedChat().waitingFor) : selectedChat();
         const result = await api(route, { method: 'POST', body: JSON.stringify({
-          action, id: selected, runId: selectedChat()?.runId, project: state.project?.token,
-          ...(action === 'start' && review() ? { reviewerId: review().id, shareReply: true } : {}),
+          action, id: target?.id, runId: target?.runId, project: state.project?.token,
+          ...(['start','send'].includes(action) ? { minutes: Number(el('minutes').value) } : {}),
+          ...(action === 'start' && review() ? { reviewerId: review().id, shareReply: true, returnReview: el('return').checked } : {}),
           providerId: app()?.id, confirmed: action === 'refresh' || el('confirm').checked,
           ...(action === 'link' ? { link: el('prompt').value } : submitting ? { prompt: el('prompt').value } : {}),
         }) });
         if (live()) {
           if (submitting || action === 'forget') {
-            el('prompt').value = '';
-            if (action === 'forget') drafts.delete(selected);
-            select(result.id || '');
+            if (handoff || action === 'forget') handoffs.delete(selected);
+            if ((!handoff && !linking) || action === 'forget') drafts.delete(selected);
+            select(result.id || '', null, true);
           } else void load();
         }
       } catch (err) {
@@ -285,12 +412,28 @@
       } finally { pending = false; }
     }
     el('new').onclick = () => select('');
-    el('reload').onclick = () => { el('error').textContent = ''; void load(); };
+    el('history').onclick = () => {
+      if (!el('archive').hidden) return closeHistory();
+      el('history').setAttribute('aria-expanded', 'true');
+      el('archive').hidden = false;
+      el('search').focus();
+      void history();
+    };
+    el('search').oninput = filterHistory;
+    el('retry').onclick = el('reload').onclick = () => { el('error').textContent = ''; void load(); };
     el('connect').onclick = () => openSettings('models', { subtab: 'connections' });
     el('attach').onclick = () => window.openChatCode?.(window.G0DApp.getSelectedData().task);
-    el('app').onchange = () => { linking = false; reviewers(); el('confirm').checked = false; updateForm(); };
-    el('review').onchange = () => { el('confirm').checked = false; updateForm(); };
-    el('import').onclick = () => { linking = !linking; el('confirm').checked = false; el('prompt').value = ''; updateForm(); el('prompt').focus(); };
+    el('app').onchange = () => { linking = false; el('return').checked = false; reviewers(); el('confirm').checked = false; updateForm(); };
+    el('review').onchange = () => { el('return').checked = el('confirm').checked = false; updateForm(); };
+    el('return').onchange = el('minutes').onchange = () => { el('confirm').checked = false; updateForm(); };
+    el('import').onclick = () => {
+      if (!linking) drafts.set('', el('prompt').value);
+      linking = !linking;
+      el('confirm').checked = false;
+      el('prompt').value = linking ? '' : drafts.get('') || '';
+      updateForm();
+      el('prompt').focus();
+    };
     el('mission').onclick = () => {
       el('prompt').value = String(window.G0DApp.getSelectedData()?.task?.objective || '').slice(0, 16000);
       updateForm(); el('prompt').focus();
@@ -305,10 +448,18 @@
       if (!target || !sourceText) return;
       el('target').value = '';
       const fresh = target.startsWith('new:');
-      if (fresh) el('app').value = target.slice(4);
-      select(fresh ? '' : target, { name: selectedChat().name, id: selected, text: sourceText });
+      const id = fresh ? '' : target;
+      if (handoffs.has(id)) {
+        select(id);
+        el('error').textContent = 'An unfinished delegation is open here. Send or cancel it before replacing it.';
+        return;
+      }
+      select(id, { name: selectedChat().name, id: selected, text: sourceText, app: fresh ? target.slice(4) : '' });
     };
-    el('cancel').onclick = () => select(handoff.id);
+    el('cancel').onclick = () => {
+      handoffs.delete(selected);
+      select(handoff.id, null, true);
+    };
     el('prompt').oninput = el('confirm').onchange = updateForm;
     el('form').onsubmit = e => { e.preventDefault(); void act(linking ? 'link' : selected ? selectedChat()?.steering || 'send' : 'start'); };
     for (const name of ['stop','forget','sync','unqueue']) el(name).onclick = () => act(name === 'sync' ? 'refresh' : name);

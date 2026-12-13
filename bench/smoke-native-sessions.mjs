@@ -70,7 +70,7 @@ try {
   const selectedId = () => ev(active + '.dataset.id');
   const switchTo = async id => {
     await ev(`(() => {document.querySelector('#na-chats [data-id="${id}"]').click();return true;})()`);
-    await waitFor(active + '.dataset.id === ' + JSON.stringify(id) + " && !document.querySelector('#na-form').hidden");
+    await waitFor(active + '?.dataset.id === ' + JSON.stringify(id) + " && !document.querySelector('#na-form').hidden");
   };
   const delegate = async id => {
     await click('na-handoff');
@@ -88,7 +88,7 @@ try {
     await waitFor(`!document.querySelector('#na-form').hidden && !document.querySelector('#na-app-label').hidden`);
     await fill('app', provider);
     await submit(text);
-    await waitFor(`!document.querySelector('#na-form').hidden && document.querySelector('#na-log').textContent.includes('${text}')`);
+    await waitFor(`${active} && !document.querySelector('#na-form').hidden && document.querySelector('#na-log').textContent.includes('${text}')`);
     return selectedId();
   };
   const original = await selectedId();
@@ -113,10 +113,17 @@ try {
   await waitFor(`!document.querySelector('#na-form').hidden && !document.querySelector('#na-app-label').hidden`);
   await fill('app', 'codex-cli');
   await fill('review', 'claude-code');
+  assert.equal(await ev(`document.querySelector('#na-return').checked`), false);
   await fill('prompt', 'Check the new dashboard');
+  await fill('minutes', '15');
+  await click('na-confirm');
+  await click('na-return');
+  assert.equal(await ev(`document.querySelector('#na-confirm').checked`), false);
+  assert.equal(await ev(`document.querySelector('#na-send').textContent`), 'Review & finalize');
   await click('na-confirm');
   await click('na-send');
   await waitFor(`!document.querySelector('#na-pair').hidden && document.querySelector('#na-stop').hidden`);
+  await waitFor(`document.querySelector('#na-log').textContent.includes('final answer to the original request')`);
   await click('na-pair');
   await waitFor(`document.querySelector('#na-log').textContent.includes('Proposed answer')`);
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1024, deviceScaleFactor: 1, mobile: false });
@@ -131,12 +138,24 @@ try {
   await waitFor(`document.querySelector('#na-unqueue').hidden`);
   const assistant = await start('antigravity-cli', 'hold');
   await waitFor(`document.querySelector('#na-count').textContent === '3 running' && document.querySelector('#na-log').textContent.includes('view_file')`);
+  await waitFor(`document.querySelectorAll('#na-chats [data-active=true] time').length === 3`);
   await capture('apps-live');
   await switchTo(writer);
   assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'Draft for Codex');
   await switchTo(original);
   await delegate(writer);
   assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'History from selected thread');
+  await fill('prompt', 'Edited delegation');
+  await switchTo(critic);
+  await switchTo(writer);
+  assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'Edited delegation');
+  assert.equal(await ev(`document.querySelector('#na-source').hidden`), false);
+  await click('na-cancel');
+  await waitFor(`document.querySelector('#na-log').textContent.includes('History from selected thread')`);
+  await switchTo(writer);
+  assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'Draft for Codex');
+  await switchTo(original);
+  await delegate(writer);
   await submit('Scope to onboarding');
   await waitFor(`document.querySelector('#na-log').textContent.includes('Steered · Scope to onboarding') && document.querySelector('#na-count').textContent === '2 running'`);
   await switchTo(critic);
@@ -144,10 +163,37 @@ try {
   await waitFor(`document.querySelector('#na-count').textContent === '1 running'`);
   await switchTo(assistant);
   assert.equal(await ev(`document.querySelector('#na-stop').hidden`), false);
-  await click('na-stop');
-  await waitFor(`document.querySelector('#na-count').textContent === 'App chats'`);
+  // Drop exactly one status read. Finish outside this tab while it is stale.
+  await ev(`(() => {
+    const original = window.fetch;
+    window.appReads = 0;
+    window.fetch = (url, init) => {
+      if (String(url).includes('/conclave/apps?session=') && ++window.appReads === 1)
+        return Promise.reject(new Error('Transient status read'));
+      return original.call(window, url, init);
+    };
+    return true;
+  })()`);
+  await waitFor(`!document.querySelector('#na-offline').hidden`);
+  const running = (await app.runtime.nativeSessions.view(task.id)).sessions.find(s => s.id === assistant);
+  await app.runtime.nativeSessions.action(task.id, { action: 'stop', id: assistant, runId: running.runId });
+  await waitFor(`document.querySelector('#na-count').textContent === 'App chats' && document.querySelector('#na-offline').hidden`);
+  assert.equal(await ev(`window.appReads >= 2 && document.querySelector('#na-stop').hidden`), true);
+  await click('na-history');
+  await waitFor(`document.querySelectorAll('#na-results button').length === 8`);
+  await fill('search', 'dashboard');
+  assert.equal(await ev(`document.querySelectorAll('#na-results button').length`), 2);
+  await click('na-history');
+  await switchTo(original);
+  await delegate('new:claude-code');
+  await fill('prompt', 'Preserve a new handoff');
+  await switchTo(writer);
+  await click('na-new');
+  await waitFor(`!document.querySelector('#na-form').hidden && !document.querySelector('#na-source').hidden`);
+  assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'Preserve a new handoff');
+  assert.equal(await ev(`document.querySelector('#na-app').value`), 'claude-code');
   assert.deepEqual(await ev('appErrors'), []);
-  console.log('PASS · project brief, consent, Codex thread, tools, handoffs, three apps, history refresh, responsive layout, parallel turns, draft isolation, live delegation, steering, queue cancellation and independent stop.');
+  console.log('PASS · project brief, consent, Codex thread, tools, handoffs, three apps, history refresh, responsive layout, parallel turns, draft isolation, live delegation, steering, queue cancellation, independent stop, review return, draft restoration, folder history and automatic reconnect.');
 } finally {
   await pool.closeAll();
   await app.close();

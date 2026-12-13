@@ -86,7 +86,7 @@ async function cli() {
       assert.ok(!args.includes('--no-session-persistence'));
       const session_id = value('--resume') || value('--session-id');
       emit({ type: 'system', subtype: 'init', session_id });
-      if (input === 'hold') await wait(60000);
+      if (input === 'hold' || input.includes('pause-review')) await wait(60000);
       if (input === 'slow') await wait(1700);
       emit({ type: 'assistant', session_id, message: { content: [{ type: 'tool_use', name: 'Read', input: 'private arguments' },
         { type: 'text', text: 'Claude reply · ' + input }] } });
