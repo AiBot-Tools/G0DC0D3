@@ -216,3 +216,27 @@
 .na-consent { display: flex; gap: 8px; align-items: flex-start; color: var(--text); cursor: pointer; }
 .na-consent input { width: auto; flex: none; margin-top: 3px; }
 #na-send { align-self: flex-end; min-width: 112px; }
+#na-chats { display: grid; gap: 3px; flex: none; max-height: min(22vh, 165px); overflow-y: auto; }
+#na-chats button { display: flex; align-items: center; width: 100%; min-width: 0; gap: 8px; border-radius: 8px; text-align: left; background: transparent; padding: 9px 10px; border: 1px solid transparent; color: var(--text); font: inherit; font-size: .8rem; cursor: pointer; }
+#na-chats button::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+#na-chats button[data-active=true]::before { background: var(--violet); box-shadow: 0 0 8px var(--violet); }
+#na-chats button:is(:hover,[aria-pressed=true]) { background: var(--panel-raised); border-color: var(--border); }
+#na-chats button[aria-pressed=true] { border-color: var(--violet); }
+#na-chats button:focus-visible { outline: 2px solid var(--violet); outline-offset: -2px; }
+#na-chats :is(b,span,small), #na-folder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+#na-chats span { flex: 1; color: var(--text-muted); }
+#na-chats small { max-width: 32%; text-transform: capitalize; color: var(--text-muted); }
+#na-chats [data-active=true] small { color: var(--text); }
+#na-chats b { max-width: 45%; }
+#na-folder { white-space: normal; flex: none; font-size: .75rem; }
+#na-source { font-size: .8rem; }
+#na-reload { align-self: center; }
+#na-status:empty, .conclave-apps-view .na-row:has(> #na-status:empty), .conclave-apps-view .na-row:has(> #na-mission[hidden] + #na-import[hidden]) { display: none; }
+@media (max-height: 900px) {
+  .conclave-apps-view { gap: 8px; padding-block: 10px; }
+  #na-chats button { padding-block: 6px; }
+  #na-log { max-height: 23vh; }
+  #na-log div { padding: 6px 0; }
+  #na-input, #na-form { gap: 7px; }
+  #na-input textarea { min-height: 60px; }
+}

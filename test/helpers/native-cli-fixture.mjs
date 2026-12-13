@@ -25,7 +25,7 @@ async function cli() {
   if (args[0] === 'auth') return emit({ loggedIn: true, authMethod: 'claude.ai' });
   if (args[0] === 'models') return console.log('fixture-1  Example');
   if (args[0] === 'app-server') {
-    let id;
+    let id, liveTurn;
     for await (const line of createInterface({ input: process.stdin })) {
       const { id: request, method, params } = JSON.parse(line);
       const reply = result => emit({ id: request, result });
@@ -45,6 +45,15 @@ async function cli() {
         id = params.threadId || randomUUID();
         reply({ thread: { id, cwd: process.cwd() }, approvalPolicy: 'never', sandbox: { type: 'readOnly' } });
       }
+      if (method === 'turn/steer') {
+        assert.equal(params.expectedTurnId, liveTurn.id);
+        assert.equal(params.threadId, id);
+        if (params.input[0].text === 'reject') { emit({ id: request, error: { code: -32600 } }); continue; }
+        reply({ turnId: liveTurn.id });
+        emit({ method: 'item/completed', params: { threadId: id, turnId: liveTurn.id, item: {
+          type: 'agentMessage', text: 'Steered · ' + params.input[0].text } } });
+        emit({ method: 'turn/completed', params: { threadId: id, turn: { ...liveTurn, status: 'completed' } } });
+      }
       if (method === 'turn/start') {
         assert.equal(params.threadId, id);
         const turn = { id: randomUUID(), status: 'inProgress' };
@@ -53,7 +62,16 @@ async function cli() {
         emitItem('completed', { type: 'agentMessage', text: 'unrelated user content' }, randomUUID());
         emitItem('started', { type: 'commandExecution', command: 'private arguments' });
         const prompt = params.input[0].text;
-        if (prompt === 'hold') await wait(60000);
+        if (prompt === 'unsupported model') {
+          emit({ method: 'turn/completed', params: { threadId: id, turn: {
+            ...turn, status: 'failed', error: { message: 'Invalid model. Private vendor detail is not supported.' },
+          } } });
+          continue;
+        }
+        if (prompt === 'hold' || prompt === 'steer me') {
+          liveTurn = turn;
+          continue;
+        }
         if (prompt === 'slow') await wait(1600);
         emitItem('completed', { type: 'agentMessage', text: 'Codex reply · ' + prompt });
         emit({ method: 'turn/completed', params: { threadId: id, turn: { ...turn, status: 'completed' } } });
@@ -67,6 +85,9 @@ async function cli() {
       assert.equal(value('--permission-mode'), 'dontAsk');
       assert.ok(!args.includes('--no-session-persistence'));
       const session_id = value('--resume') || value('--session-id');
+      emit({ type: 'system', subtype: 'init', session_id });
+      if (input === 'hold') await wait(60000);
+      if (input === 'slow') await wait(1700);
       emit({ type: 'assistant', session_id, message: { content: [{ type: 'tool_use', name: 'Read', input: 'private arguments' },
         { type: 'text', text: 'Claude reply · ' + input }] } });
       emit({ type: 'result', subtype: 'success', session_id });
@@ -79,6 +100,8 @@ async function cli() {
       const step_update = { conversation_id, step_type: 'tool', tool_name: 'view_file', step_index: 1, tool_info: { output: 'private arguments' } };
       emit({ event: 'step_update', step_update });
       emit({ event: 'step_update', step_update });
+      if (text === 'hold') await wait(60000);
+      if (text === 'slow') await wait(1700);
       emit({ event: 'result', result: { status: 'SUCCESS', response: 'Antigravity reply · ' + text, conversation_id } });
     }
   }

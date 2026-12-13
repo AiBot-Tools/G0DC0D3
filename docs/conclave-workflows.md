@@ -28,12 +28,26 @@ when you submit a prompt.
 3. Optionally select **Second opinion**. After a successful answer, Godmode starts
    a new chat in the selected reviewer app. Only the request and final reply
    (up to 7,800 characters each) are forwarded. The reviewer can use its own
-   project context. **Hand off reply** instead prepares an editable draft.
-4. Confirm the account and project. Use **Start chat**, watch for tool labels,
-   send follow-ups or **Stop turn**. Closing the panel leaves the turn running.
-   Each Godmode task runs one native turn at a time with a four-minute deadline
-   shared by the optional review. Avoid sending concurrent follow-ups from two
-   clients. Use **Copy resume command** from the project folder after the turn.
+   project context.
+4. Confirm the account and project. Start a chat, then choose **+ New** for
+   another. Up to three chats can run concurrently per Godmode task. Active
+   chats appear first with their latest tool label. Select a row to see that
+   transcript. Switching rows keeps your drafts while Apps is open.
+5. **Steer now** adds a message to the active Codex turn. **Queue next**
+   schedules one Claude Code or Antigravity follow-up after a successful
+   turn. Cancel it before it starts or use **Stop** to end just that chat's
+   current turn and discard its queue. A pending automatic review waits for
+   the original answer, so the original turn has Stop only.
+6. **Delegate** copies the latest message into an editable draft for a new
+   app chat or an existing conversation in this project. Check the selected
+   destination and text before confirming. Only the text you submit is sent.
+   Other messages and tool output are never attached automatically.
+
+Each active chat has its own four-minute window, shared with any queued
+follow-ups and automatic review. Closing Apps leaves running work alone.
+Quitting Godmode stops it and discards unsent instructions. Avoid concurrent
+follow-ups from two clients. Use **Copy resume command** from the project
+folder after the turn finishes.
 
 | Connected CLI | Integration | History and handoff |
 | --- | --- | --- |

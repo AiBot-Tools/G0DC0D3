@@ -19,11 +19,20 @@ async function fixture(t) {
   const { project } = await apps.view(id);
   const act = (overrides = {}) => apps.action(id, { project: project.token, confirmed: true, action: 'start', providerId: 'codex-cli', prompt: 'fixture prompt', ...overrides });
   const settle = async row => {
-    await apps.running.get(id)?.promise;
+    await apps.running.get(row.id)?.promise;
     const view = await apps.view(id, row.id);
     return { ...view, session: view.sessions.find(s => s.id === row.id) };
   };
-  return { rt, id, apps, act, settle, dataDir, dir };
+  const ready = async row => {
+    const deadline = Date.now() + 12000;
+    do {
+      const s = (await apps.view(id, row.id)).sessions.find(s => s.id === row.id);
+      if (s?.steering && (s.kind !== 'antigravity-cli' || s.tool)) return { id: s.id, runId: s.runId };
+      await new Promise(resolve => setTimeout(resolve, 25));
+    } while (Date.now() < deadline);
+    assert.fail('No live controls for ' + row.id);
+  };
+  return { rt, id, apps, act, settle, dataDir, dir, ready };
 }
 
 test('native apps pin the project and resume the identical CLI session without sharing transcripts', async t => {
@@ -77,9 +86,9 @@ test('consent, active-run locks, owner stop, policy changes, purge and burn prev
   await assert.rejects(act({ project: 'other' }), { status: 409 });
   await assert.rejects(act({ providerId: '/bin/sh' }), { status: 403 });
   const first = await act({ prompt: 'hold' });
-  await assert.rejects(act(), { status: 409 });
+  await assert.rejects(act({ action: 'forget', id: first.id }), { status: 409 });
   await assert.rejects(act({ action: 'stop', id: 'other' }), { status: 409 });
-  await act({ action: 'stop', id: first.id });
+  await act({ action: 'stop', id: first.id, runId: apps.running.get(first.id).id });
   assert.equal((await settle(first)).session.status, 'stopped');
   const second = await act({ prompt: 'hold' });
   rt.updatePrivacy({ localOnly: true });
@@ -110,7 +119,7 @@ test('an optional review is one authorized app-to-app hop with a separate conver
   assert.match(review.messages[0].text, /Proposed answer.*Codex reply/s);
   assert.doesNotMatch(review.messages[0].text, /Command|unrelated|private arguments|Private original/);
   const stopped = await act({ prompt: 'hold', reviewerId: 'claude-code', shareReply: true });
-  await act({ action: 'stop', id: stopped.id });
+  await act({ action: 'stop', id: stopped.id, runId: apps.running.get(stopped.id).id });
   assert.equal(apps.read(id).length, 3);
 });
 
@@ -118,9 +127,9 @@ test('quitting during a native turn preserves its confirmed ID and never replays
   const { act, rt, apps, id, dataDir, dir } = await fixture(t);
   const row = await act({ prompt: 'hold' });
   const deadline = Date.now() + 15000;
-  while (!apps.running.get(id)?.session.nativeId && Date.now() < deadline)
+  while (!apps.running.get(row.id)?.session.nativeId && Date.now() < deadline)
     await new Promise(resolve => setTimeout(resolve, 50));
-  const nativeId = apps.running.get(id)?.session.nativeId;
+  const nativeId = apps.running.get(row.id)?.session.nativeId;
   assert.ok(nativeId);
   await rt.close();
   const reopened = new Runtime({ dataDir, providers: await fakeApps(dir), startScheduler: false });
@@ -130,4 +139,80 @@ test('quitting during a native turn preserves its confirmed ID and never replays
     assert.equal(state.sessions[0].nativeId, nativeId);
     assert.equal(state.sessions[0].status, 'stopped');
   } finally { await reopened.close(); }
+});
+
+test('live controls target one turn, reject late clicks and preserve concurrent sibling updates', async t => {
+  const { act, apps, id, ready, settle } = await fixture(t);
+  const [one, two, three] = await Promise.all([
+    act({ prompt: 'steer me' }), act({ prompt: 'hold' }), act({ prompt: 'hold', providerId: 'antigravity-cli' }),
+  ]);
+  const [first, second, third] = await Promise.all([one, two, three].map(ready));
+  await assert.rejects(act(), { status: 409 });
+  const live = await apps.view(id);
+  assert.equal(live.sessions.filter(s => s.runId).length, 3);
+  assert.ok(live.sessions.some(s => s.tool === 'view_file'));
+  assert.deepEqual(live.messages, []);
+  await assert.rejects(act({ ...second, runId: first.runId, action: 'stop' }), { status: 409 });
+  await assert.rejects(act({ ...first, action: 'steer', prompt: 'reject' }), { status: 409 });
+  await act({ ...first, action: 'steer', prompt: 'do this fixture-private-token' });
+  const steered = await settle(one);
+  assert.deepEqual(steered.messages.filter(m => m.role === 'user').map(m => m.text), ['steer me','do this [redacted secret]']);
+  assert.match(steered.messages.at(-1).text, /Steered/);
+  await act({ ...second, action: 'stop' });
+  await act({ id: two.id, action: 'forget' });
+  const again = await act({ id: one.id, action: 'send', prompt: 'hold' });
+  const current = await ready(again);
+  await assert.rejects(act({ ...first, action: 'steer' }), { status: 409 });
+  await assert.rejects(act({ ...first, action: 'stop' }), { status: 409 });
+  assert.equal(apps.running.get(three.id).id, third.runId);
+  await Promise.all([current,third].map(target => act({ ...target, action: 'stop' })));
+  assert.equal(apps.running.size, 0);
+  assert.deepEqual(apps.read(id).map(s => s.status), ['stopped', 'stopped']);
+  assert.equal((await settle(one)).messages.at(-2).role, 'user');
+});
+
+test('queue one explicit next turn, withdraw before send, and clear all chats on privacy changes', async t => {
+  const { rt, act, apps, id, ready, settle } = await fixture(t);
+  const first = await act({ providerId: 'claude-code', prompt: 'slow' });
+  const target = await ready(first);
+  await act({ ...target, action: 'queue', prompt: 'withdraw this' });
+  await assert.rejects(act({ ...target, action: 'queue' }), { status: 409 });
+  await act({ ...target, action: 'unqueue' });
+  await act({ ...target, action: 'queue', prompt: 'queued question' });
+  const second = await act({ providerId: 'antigravity-cli', prompt: 'hold' });
+  await act({ ...await ready(second), action: 'queue', prompt: 'do not run' });
+  const done = await settle(first);
+  assert.equal(done.session.status, 'done');
+  assert.match(done.messages.at(-1).text, /queued question/);
+  assert.doesNotMatch(JSON.stringify(done), /withdraw this|do not run/);
+  assert.equal(done.messages.filter(m => m.role === 'user').length, 2);
+  await act({ prompt: 'hold' });
+  rt.updatePrivacy({ localOnly: true });
+  await Promise.all(apps.activeFor(id).map(j => j.promise));
+  assert.equal(apps.read(id).filter(s => s.status === 'stopped').length, 2);
+  assert.doesNotMatch(JSON.stringify(apps.read(id)), /do not run/);
+});
+
+test('a review shares a slot, reserves its link and cannot restore anything after Clear Session', async t => {
+  const { rt, id, act, apps, settle } = await fixture(t);
+  await settle(await act());
+  rt.store.setLocalState('nativeSessions:' + id, Array.from({ length: 9 }, (_, i) => ({ ...apps.read(id)[0], id: 'prior-' + i })));
+  const first = await act({ prompt: 'slow', reviewerId: 'claude-code', shareReply: true });
+  await act({ prompt: 'hold' });
+  await assert.rejects(act(), /Unlink/);
+  const done = await settle(first);
+  assert.equal(done.sessions.length, 12);
+  assert.equal(done.sessions.find(s => s.reviewOf === first.id).status, 'done');
+  await act({ action: 'send', id: first.id, prompt: 'hold' });
+  await rt.burnSession();
+  assert.equal(apps.running.size, 0);
+  assert.deepEqual(apps.read(id), []);
+});
+
+test('Codex model rejection is actionable without exposing raw provider errors', async t => {
+  const { act, settle } = await fixture(t);
+  const result = await settle(await act({ prompt: 'unsupported model' }));
+  assert.equal(result.session.status, 'failed');
+  assert.match(result.session.error, /Update the connected CLI/);
+  assert.doesNotMatch(result.session.error, /Private vendor detail/);
 });

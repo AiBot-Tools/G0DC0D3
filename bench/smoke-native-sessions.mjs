@@ -66,18 +66,37 @@ try {
   assert.match(await ev(`document.querySelector('#na-open').href`), /^codex:\/\/threads\/[0-9a-f-]{36}$/);
   await waitFor(`document.querySelector('#na-log').textContent.includes('Codex reply')`);
   await capture('apps-desktop');
-  await click('na-handoff');
-  await waitFor(`!document.querySelector('#na-form').hidden && !document.querySelector('#na-app-label').hidden`);
-  assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'Codex reply · slow');
-  for (const [provider, label] of [['claude-code','Claude'], ['antigravity-cli','Antigravity']]) {
-    await fill('app', provider);
+  const active = `document.querySelector('#na-chats [aria-pressed=true]')`;
+  const selectedId = () => ev(active + '.dataset.id');
+  const switchTo = async id => {
+    await ev(`(() => {document.querySelector('#na-chats [data-id="${id}"]').click();return true;})()`);
+    await waitFor(active + '.dataset.id === ' + JSON.stringify(id) + " && !document.querySelector('#na-form').hidden");
+  };
+  const delegate = async id => {
+    await click('na-handoff');
+    await fill('target', id);
+    await waitFor(`!document.querySelector('#na-form').hidden && !document.querySelector('#na-source').hidden`);
+    assert.equal(await ev(`document.querySelector('#na-confirm').checked`), false);
+  };
+  const submit = async text => {
+    if (text) await fill('prompt', text);
     await click('na-confirm');
     await click('na-send');
-    await waitFor(`document.querySelector('#na-log').textContent.includes('${label} reply')`);
-    if (label === 'Claude') {
-      await click('na-handoff');
-      await waitFor(`!document.querySelector('#na-form').hidden && !document.querySelector('#na-app-label').hidden`);
-    }
+  };
+  const start = async (provider, text) => {
+    await click('na-new');
+    await waitFor(`!document.querySelector('#na-form').hidden && !document.querySelector('#na-app-label').hidden`);
+    await fill('app', provider);
+    await submit(text);
+    await waitFor(`!document.querySelector('#na-form').hidden && document.querySelector('#na-log').textContent.includes('${text}')`);
+    return selectedId();
+  };
+  const original = await selectedId();
+  for (const [provider, label] of [['claude-code','Claude'], ['antigravity-cli','Antigravity']]) {
+    await delegate('new:' + provider);
+    if (label === 'Claude') assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'Codex reply · slow');
+    await submit();
+    await waitFor(`document.querySelector('#na-log').textContent.includes('${label} reply') && document.querySelector('#na-stop').hidden`);
   }
   for (const width of [320, 390, 768]) {
     await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
@@ -87,11 +106,10 @@ try {
     })`), true, 'Apps fits at ' + width);
     if (width === 390) await capture('apps-phone');
   }
-  await fill('session', await ev(`document.querySelector('#na-session').options[3].value`));
-  await waitFor(`document.querySelector('#na-log').textContent.includes('Codex reply') && !document.querySelector('#na-open').hidden`);
+  await switchTo(original);
   await click('na-sync');
   await waitFor(`document.querySelector('#na-log').textContent.includes('History from selected thread')`);
-  await fill('session', '');
+  await click('na-new');
   await waitFor(`!document.querySelector('#na-form').hidden && !document.querySelector('#na-app-label').hidden`);
   await fill('app', 'codex-cli');
   await fill('review', 'claude-code');
@@ -101,8 +119,35 @@ try {
   await waitFor(`!document.querySelector('#na-pair').hidden && document.querySelector('#na-stop').hidden`);
   await click('na-pair');
   await waitFor(`document.querySelector('#na-log').textContent.includes('Proposed answer')`);
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1024, deviceScaleFactor: 1, mobile: false });
+  const writer = await start('codex-cli', 'steer me');
+  await waitFor(`document.querySelector('#na-send').textContent === 'Steer now'`);
+  await fill('prompt', 'Draft for Codex');
+  const critic = await start('claude-code', 'hold');
+  await waitFor(`document.querySelector('#na-send').textContent === 'Queue next'`);
+  await submit('Check this later');
+  await waitFor(`!document.querySelector('#na-unqueue').hidden`);
+  await click('na-unqueue');
+  await waitFor(`document.querySelector('#na-unqueue').hidden`);
+  const assistant = await start('antigravity-cli', 'hold');
+  await waitFor(`document.querySelector('#na-count').textContent === '3 running' && document.querySelector('#na-log').textContent.includes('view_file')`);
+  await capture('apps-live');
+  await switchTo(writer);
+  assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'Draft for Codex');
+  await switchTo(original);
+  await delegate(writer);
+  assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'History from selected thread');
+  await submit('Scope to onboarding');
+  await waitFor(`document.querySelector('#na-log').textContent.includes('Steered · Scope to onboarding') && document.querySelector('#na-count').textContent === '2 running'`);
+  await switchTo(critic);
+  await click('na-stop');
+  await waitFor(`document.querySelector('#na-count').textContent === '1 running'`);
+  await switchTo(assistant);
+  assert.equal(await ev(`document.querySelector('#na-stop').hidden`), false);
+  await click('na-stop');
+  await waitFor(`document.querySelector('#na-count').textContent === 'App chats'`);
   assert.deepEqual(await ev('appErrors'), []);
-  console.log('PASS · project brief, consent, Codex thread, tools, handoffs, three apps, history refresh, responsive layout.');
+  console.log('PASS · project brief, consent, Codex thread, tools, handoffs, three apps, history refresh, responsive layout, parallel turns, draft isolation, live delegation, steering, queue cancellation and independent stop.');
 } finally {
   await pool.closeAll();
   await app.close();

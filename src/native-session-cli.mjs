@@ -47,16 +47,45 @@ function checkId(session, id) {
 const toolNames = { commandExecution: 'Command', fileChange: 'File change', mcpToolCall: 'MCP tool',
   webSearch: 'Web search', dynamicToolCall: 'Tool', collabAgentToolCall: 'Delegate' };
 
-async function codex(lines, send, { provider, session, cwd, prompt, event, sync }) {
+async function codex(lines, send, context) {
+  const { control = {} } = context;
+  try {
+    await codexLoop(lines, send, context, control);
+  } finally {
+    control.steer = null;
+    control.finish?.(false);
+  }
+}
+
+async function codexLoop(lines, send, { provider, session, cwd, prompt, event, sync }, control) {
   const rpc = (id, method, params) => send({ id, method, params });
   rpc(1, 'initialize', { clientInfo: { name: 'godmode', title: 'Godmode', version: '1.0.0' } });
-  let turnId;
+  let turnId, steerId = 10;
+  // Only acknowledge instructions accepted for this exact native turn. A late
+  // response must never become a follow-up in a different turn.
+  function steer(text) {
+    if (!turnId || control.finish) throw new Error('Wait for the current steering request.');
+    return new Promise(resolve => {
+      const timer = setTimeout(() => control.finish?.(false), 8000);
+      control.finish = accepted => {
+        clearTimeout(timer);
+        control.finish = null;
+        if (accepted) event('user', text, turnId);
+        resolve(accepted);
+      };
+      rpc(++steerId, 'turn/steer', { threadId: session.nativeId, expectedTurnId: turnId, input: [{ type: 'text', text }] });
+    });
+  }
   for await (const line of lines) {
     const msg = JSON.parse(line);
     const { method, params: p, id, result } = msg;
     if (method && id != null) {
       // No interactive approval or tool calls are granted by this bridge.
       send({ id, error: { code: -32601, message: 'Interactive requests unavailable' } });
+      continue;
+    }
+    if (typeof id === 'number' && id > 10) {
+      if (id === steerId) control.finish?.(!msg.error && result?.turnId === turnId);
       continue;
     }
     if (msg.error) throw new Error('Codex rejected this request. Check the selected project, model and CLI sign-in.');
@@ -103,12 +132,16 @@ async function codex(lines, send, { provider, session, cwd, prompt, event, sync 
         approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false } });
     } else if (id === 3) {
       turnId = result?.turn?.id;
+      if (turnId) control.steer = steer;
     } else if (session.nativeId && p?.threadId === session.nativeId) {
       if (method === 'turn/started') turnId ||= p.turn?.id;
       if (!turnId || (p.turnId || p.turn?.id) !== turnId) continue;
       if (method === 'item/started' && Object.hasOwn(toolNames, p.item?.type)) event('tool', toolNames[p.item.type], turnId);
       if (method === 'item/completed' && p.item?.type === 'agentMessage') event('assistant', p.item.text);
       if (method === 'turn/completed') {
+        if (p.turn?.status !== 'completed' && /model/i.test(p.turn?.error?.message || '') &&
+            /unsupported|not supported|invalid model|model not found/i.test(p.turn.error.message))
+          throw new Error('Codex rejected the model. Update the connected CLI or choose a supported model in Settings.');
         if (p.turn?.status !== 'completed') throw new Error('Codex did not complete the turn. Check the thread in Codex.');
         return;
       }
