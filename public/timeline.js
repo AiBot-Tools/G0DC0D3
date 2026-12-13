@@ -1,6 +1,11 @@
 /* G0DC0D3 Timeline, Unified Calm Spine, Diff & Inspector Controller (split from app.js) */
 'use strict';
 
+function workerErrorText(error) {
+  if (typeof error === 'string') return error;
+  return [error?.message, error?.code].find(value => typeof value === 'string' && value.trim()) || '';
+}
+
 const eventJsonByDisclosure = new WeakMap();
 const eventJsonByPanel = new WeakMap();
 
@@ -691,8 +696,8 @@ function renderTimeline(events, total, task) {
       const statusDot = ok ? '<span class="inline-worker-dot is-ok" aria-hidden="true">✓</span>' : '<span class="inline-worker-dot is-err" aria-hidden="true">!</span>';
       const bodyMarkup = sa.summary
         ? formatMessageBody(sa.summary, true)
-        : `<p class="field-help">${escapeHTML(sa.error || (ok ? 'Subagent completed with no summary.' : 'Subagent exited early.'))}</p>`;
-      messages.push(`<details class="subagent-card ${ok ? 'is-ok' : 'is-err'}" data-disclosure="${escapeHTML(key)}" ${openDetails.has(key) ? 'open' : ''}><summary class="subagent-card-summary">${statusDot}<span class="subagent-badge">${escapeHTML(sa.role || 'explore')}</span><span class="subagent-provider">${modelBrandSvg(sa.providerId, 12)}<span>${escapeHTML(providerById(sa.providerId)?.label || sa.providerId || 'model')}</span></span><span class="subagent-meta">${escapeHTML(`${sa.calls || 1} call${sa.calls === 1 ? '' : 's'} · ${duration(sa.durationMs || 0)}`)}</span></summary><div class="subagent-card-body">${bodyMarkup}<div class="subagent-card-foot"><button type="button" class="button button-quiet inline-worker-conclave-btn" data-open-conclave="1">Inspect in Conclave ↗</button></div></div></details>`);
+        : `<p class="field-help">${escapeHTML(workerErrorText(sa.error) || (ok ? 'Subagent completed with no summary.' : 'Subagent exited early.'))}</p>`;
+      messages.push(`<details class="subagent-card ${ok ? 'is-ok' : 'is-err'}" data-disclosure="${escapeHTML(key)}" ${openDetails.has(key) ? 'open' : ''}><summary class="subagent-card-summary">${statusDot}<span class="subagent-badge">${escapeHTML(sa.role || 'explore')}</span><span class="subagent-provider">${modelBrandSvg(sa.providerId, 12)}<span>${escapeHTML(providerById(sa.providerId)?.label || sa.providerId || 'model')}</span></span><span class="subagent-meta">${escapeHTML(`${sa.calls || 1} call${sa.calls === 1 ? '' : 's'} · ${duration(sa.durationMs || 0)}`)}</span></summary><div class="subagent-card-body">${sa.question ? `<p><strong>You</strong> · ${escapeHTML(sa.question)}</p>` : ''}${bodyMarkup}<div class="subagent-card-foot"><button type="button" class="button button-quiet inline-worker-conclave-btn" data-open-conclave="1" data-inspect-worker="${escapeHTML(sa.workerId || '')}">Inspect in Conclave ↗</button></div></div></details>`);
     } else if (event.type === 'advisor.interjection' && event.data?.title) {
       if (inActiveTurn(evIdx)) { work.push(event); continue; }
       flush();
@@ -855,10 +860,10 @@ function renderTimeline(events, total, task) {
         w.providerId = ev.data.providerId || w.providerId;
         w.calls = ev.data.calls || w.calls;
         w.durationMs = ev.data.durationMs || 0;
-        w.summary = String(ev.data.summary || ev.data.error || '').trim();
+        w.summary = String(ev.data.summary || workerErrorText(ev.data.error)).trim();
         w.progress = w.status === 'ok'
           ? `${w.calls || 1} call${w.calls === 1 ? '' : 's'} · ${duration(w.durationMs)}`
-          : (ev.data.error || 'Exited');
+          : (workerErrorText(ev.data.error) || 'Exited');
         workerMap.set(wid, w);
       }
     }

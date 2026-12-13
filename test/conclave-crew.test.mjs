@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Runtime } from '../src/runtime.mjs';
+import { snapshotWorkspace } from '../src/broker.mjs';
+
+test('Conclave assigns separate coding models, verifies independently and requires review before adoption', async t => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'crew-routing-')));
+  const workspace = path.join(dir, 'project');
+  await fs.mkdir(workspace);
+  await fs.writeFile(path.join(workspace, 'app.txt'), 'old\n');
+  const calls = [];
+  let edited = false;
+  const providers = new Map(['peer', 'builder', 'other'].map(id => [id, {
+    id, label: id, kind: 'http', available: true, baseUrl: 'http://127.0.0.1:11434/v1',
+    capabilities: { tools: true, nativeTools: true },
+    async turn() {
+      calls.push(id);
+      if (id === 'peer') return { type: 'message', text: '{"verdict":"approve","findings":[]}', finish: 'done' };
+      if (!edited) {
+        edited = true;
+        return { type: 'tool', calls: [{ id: 'edit', name: 'repo.write', args: { path: 'app.txt', content: 'new\n' } }] };
+      }
+      return { type: 'message', text: 'Updated app.txt.', finish: 'done' };
+    }, close() {},
+  }]));
+  const rt = new Runtime({ dataDir: path.join(dir, 'state'), providers, startScheduler: false,
+    async evaluator(task) {
+      const current = await snapshotWorkspace(task.workspace, { expectedRoot: task.workspace });
+      const status = (await fs.readFile(path.join(task.workspace, 'app.txt'), 'utf8')) === 'new\n' ? 'pass' : 'fail';
+      return { status, snapshotHash: current.snapshotHash, checks: [{ name: 'app text', status }] };
+    },
+  });
+  t.after(async () => { await rt.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const { id } = await rt.createTask({ workspace, objective: 'Replace old with new in app.txt',
+    providers: ['peer', 'builder'], acceptance: { checkType: 'fixture' },
+    permissionRules: [{ tool: 'repo.write', action: 'allow' }], policy: { maxCalls: 14, learning: false } });
+  rt.store.updateTask(id, task => { task.status = 'waiting_input'; return task; });
+  const setup = rt.crew.options(id);
+  assert.equal(setup.reason, '');
+  assert.deepEqual(setup.models.map(m => m.id), ['peer', 'builder']);
+  const assignments = { solver: 'builder', challenger: 'peer' };
+  const options = { contract: setup.contract, assignments };
+  await assert.rejects(rt.crew.start(id, { ...options, contract: 'old' }), { code: 'CREW_STALE_PARENT' });
+  await assert.rejects(rt.crew.start(id, { ...options, assignments: { ...assignments, solver: 'other' } }), { code: 'INVALID_CREW' });
+  await assert.rejects(rt.crew.start(id, { ...options, assignments: { ...assignments, verifier: 'peer' } }), { code: 'INVALID_CREW' });
+  providers.get('peer').available = false;
+  await assert.rejects(rt.crew.start(id, options), { code: 'INVALID_CREW' });
+  providers.get('peer').available = true;
+  assert.equal(rt.crew.record(id) == null, true);
+  await rt.crew.start(id, options);
+  await rt.crew.jobs.get(id).promise;
+  const result = rt.crew.summary(id);
+  assert.equal(result.status, 'ready', JSON.stringify(result));
+  assert.equal(calls[0], 'builder');
+  assert.equal(calls.at(-1), 'peer');
+  assert.deepEqual(result.workers.map(w => w.providerId), ['builder', 'peer', null]);
+  const [builder, reviewer, verifier] = result.workers.map(w => rt.getTask(w.taskId));
+  assert.equal(new Set([workspace, builder.workspace, reviewer.workspace, verifier.workspace]).size, 4);
+  assert.deepEqual(builder.providers, ['builder']);
+  assert.deepEqual(reviewer.providers, ['peer']);
+  assert.equal(reviewer.execution.enabled, false);
+  assert.equal(verifier.calls, 0);
+  assert.equal(await fs.readFile(path.join(workspace, 'app.txt'), 'utf8'), 'old\n');
+  const candidate = await rt.crew.candidate(id);
+  assert.equal(candidate.files[0].after, 'new\n');
+  assert.equal(candidate.verification.status, 'pass');
+  await assert.rejects(rt.crew.apply(id, { crewId: candidate.crewId, snapshotHash: 'stale' }), { code: 'CREW_STALE_CANDIDATE' });
+  await rt.crew.apply(id, { crewId: candidate.crewId, snapshotHash: candidate.snapshotHash });
+  assert.equal(await fs.readFile(path.join(rt.getTask(id).workspace, 'app.txt'), 'utf8'), 'new\n');
+  assert.equal(await fs.readFile(path.join(workspace, 'app.txt'), 'utf8'), 'old\n');
+});

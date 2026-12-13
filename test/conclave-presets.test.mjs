@@ -213,6 +213,21 @@ for (const workflow of CONCLAVE_WORKFLOWS) {
         assert.equal(task.conclaveState.blackboard.find(e => e.role === fail).ok, false);
         assert.equal(calls.filter(c => c.kind === 'final').length, 1);
         fail = null;
+        if (workflow.id === 'lead-team') {
+          const cs = task.conclaveState;
+          const before = cs.blackboard.slice(0, -1);
+          calls.length = 0;
+          const correction = { runId: cs.runId, workerId: cs.blackboard.at(-1).workerId, action: 'retry', revision: 0 };
+          const started = rt.resumeConclaveRun(task.id, correction);
+          assert.throws(() => rt.resumeConclaveRun(task.id, correction));
+          await started.promise;
+          assert.deepEqual(calls.map(c => c.role), ['specialist-3', 'specialist-3']);
+          const after = rt.getTask(task.id).conclaveState;
+          assert.deepEqual(after.blackboard.slice(0, -1), before);
+          assert.equal(after.blackboard.at(-1).ok, true);
+          assert.equal(after.needsSynthesis, true);
+          assert.throws(() => rt.resumeConclaveRun(task.id, correction), /changed/);
+        }
       });
       await t.test('no evidence means failure, not a fabricated final report', async () => {
         calls.length = 0; fail = '*';

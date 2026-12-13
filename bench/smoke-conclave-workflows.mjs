@@ -5,6 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
+import { snapshotWorkspace } from '../src/broker.mjs';
 
 const dir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-workflow-ui-'));
 const turns = [];
@@ -15,7 +16,12 @@ const models = [['neon', 'Neon'], ['astra', 'Astra'], ['fable', 'Fable']].map(([
   async draft() { turns.push(id); return { type: 'message', text: 'Fixture final brief. Checks NOT RUN.', finish: 'done' }; },
   close() {},
 }));
-const app = await createApp({ dataDir: dir, auth: false, providers: new Map(models.map(p => [p.id, p])), cliDiscovery: { probes: [] }, startScheduler: false });
+const evaluator = async task => {
+  const { snapshotHash } = await snapshotWorkspace(task.workspace, { expectedRoot: task.workspace });
+  const status = (await fs.readFile(path.join(task.workspace, 'title.txt'), 'utf8')) === 'Welcome' ? 'pass' : 'fail';
+  return { status, snapshotHash, checks: [{ name: 'Title', status }] };
+};
+const app = await createApp({ dataDir: dir, auth: false, evaluator, providers: new Map(models.map(p => [p.id, p])), cliDiscovery: { probes: [] }, startScheduler: false });
 const pool = new BrowserPool();
 const sid = 'workflow-smoke';
 const ev = async expression => JSON.parse((await pool.evaluate(sid, { expression: `(async () => JSON.stringify(await (${expression})))()` })).result);
@@ -40,6 +46,10 @@ try {
   await pool.act(sid, { action: 'click', selector: '#conclave-sidebar-btn', waitMs: 120 });
   await waitFor(`document.querySelector('[data-team-size="2"]')?.getAttribute('aria-pressed') === 'true'`);
   assert.equal(await ev(`document.querySelector('#conclave-sidebar-btn').getAttribute('aria-expanded')`), 'true');
+  await ev(`(() => { document.querySelector('[data-workflow-mode="crew"]').click(); return true; })()`);
+  await waitFor(`document.querySelector('#conclave-workflow-picker')?.textContent.includes('Open a project task')`);
+  assert.equal(await ev(`document.querySelector('#conclave-launch-btn').getClientRects().length`), 0);
+  await ev(`(() => { document.querySelector('[data-workflow-mode="guided"]').click(); return true; })()`);
   const setupTeam = async () => ev(`(() => {
     const set = (slot, model) => { const s = document.querySelector('[data-workflow-model="' + slot + '"]'); s.value = 'local:' + model; s.dispatchEvent(new Event('change', { bubbles: true })); };
     document.querySelector('[data-workflow-preset="lead-team"]').click();
@@ -198,10 +208,87 @@ try {
     document.querySelector('#conclave-launch-btn').click();
     return true;
   })()`);
-  await waitFor(`document.querySelector('#conclave-round-banner')?.textContent.includes('1/1 reports')`);
+  await waitFor(`document.querySelector('#conclave-round-banner')?.textContent.includes('1/1 report')`);
   assert.deepEqual(turns, ['neon', 'fable', 'neon']);
+  await waitFor(`G0DConclave.getState()?.conclaveSession?.canCorrect === true`);
+  await pool.act(sid, { action: 'click', selector: '.crb-team button:last-child', waitMs: 80 });
+  await waitFor(`document.querySelector('#pi-steer-form')?.dataset.report === 'true'`);
+  await waitFor(`G0DApp.getSelectedData()?.task?.status === 'completed' && !G0DApp.getSelectedData()?.task?.draining`);
+  await capture('team-followup');
+  turns.length = 0;
+  await ev(`(() => {
+    document.querySelector('#pi-steer-input').value = 'Explain your strongest finding.';
+    document.querySelector('#pi-steer-form').requestSubmit();
+    return true;
+  })()`);
+  await waitFor(`document.querySelector('[data-team-synthesize]')?.disabled === false`);
+  assert.deepEqual(turns, ['fable']);
+  assert.equal(await ev(`document.querySelectorAll('#conclave-live-ticker .plt-row').length`), 2);
+  await pool.act(sid, { action: 'click', selector: '[data-team-synthesize]', waitMs: 100 });
+  await waitFor(`G0DConclave.getState()?.conclaveSession?.revision === 2 && !G0DConclave.getState().conclaveSession.needsSynthesis`);
+  assert.deepEqual(turns, ['fable', 'neon']);
+  assert.match(await ev(`document.querySelector('#pi-output').textContent`), /Explain your strongest finding/);
+  await pool.act(sid, { action: 'click', selector: '[data-team-reuse]', waitMs: 150 });
+  await waitFor(`document.querySelector('.cwf-route')?.textContent.includes('Neon → Fable → Neon')`);
+  assert.equal(await ev(`document.querySelector('#conclave-mission-input').value`), '');
+  await waitFor(`!G0DApp.getSelectedData()?.task?.draining && G0DApp.getSelectedData()?.task?.status === 'completed'`);
+  const normalTurn = models[2].turn;
+  models[2].turn = async () => { throw new Error('Fixture worker offline'); };
+  await ev(`(() => {
+    document.querySelector('#conclave-mission-input').value = 'Check the proposal again for missing requirements.';
+    document.querySelector('#conclave-launch-btn').click();
+    return true;
+  })()`);
+  await waitFor(`G0DConclave.getState()?.conclaveSession?.status === 'failed' && G0DConclave.getState()?.conclaveSession?.canCorrect`);
+  await pool.act(sid, { action: 'click', selector: '.crb-team button:last-child', waitMs: 100 });
+  models[2].turn = normalTurn;
+  turns.length = 0;
+  await pool.act(sid, { action: 'click', selector: '#pi-retry', waitMs: 120 });
+  await waitFor(`G0DConclave.getState()?.conclaveSession?.needsSynthesis === true`);
+  assert.deepEqual(turns, ['fable'], 'A recovered specialist must not replay the plan or auto-run the lead');
+  await waitFor(`G0DApp.getSelectedData()?.task?.status === 'completed' && !G0DApp.getSelectedData()?.task?.draining`);
+  assert.equal(await ev(`document.body.innerText.includes('[object Object]')`), false);
+  await capture('team-retry');
+  await ev(`(() => {
+    const id = G0DConclave.getState().conclaveSession.blackboard[1].workerId;
+    document.querySelector('[data-inspect-worker="' + id + '"]').click();
+    return true;
+  })()`);
+  await waitFor(`document.activeElement.id === 'pi-close'`);
+  // Start an isolated crew on a different, disposable project from the same dock.
+  const workspace = path.join(dir, 'crew-smoke-project');
+  await fs.mkdir(workspace);
+  await fs.writeFile(path.join(workspace, 'title.txt'), 'Hello');
+  const project = await app.runtime.createTask({ workspace, title: 'Revise the welcome screen', objective: 'Change title.txt to Welcome.',
+    providers: ['local:neon', 'local:astra'], acceptance: { checkType: 'fixture' },
+    permissionRules: [{ tool: 'repo.write', action: 'allow' }], policy: { maxCalls: 12, learning: false } });
+  app.runtime.store.updateTask(project.id, t => { t.status = 'waiting_input'; return t; });
+  let edited = false;
+  models[1].turn = async () => {
+    if (edited) return { type: 'message', text: 'Changed the title.', finish: 'done' };
+    edited = true;
+    return { type: 'tool', calls: [{ id: 'edit', name: 'repo.write', args: { path: 'title.txt', content: 'Welcome' } }] };
+  };
+  models[0].turn = async () => ({ type: 'message', text: '{"verdict":"approve","findings":[]}', finish: 'done' });
+  await ev(`(async () => { await G0DApp.refresh(); await selectTask('${project.id}'); G0DConclave.open({ lens:'stage' }); return true; })()`);
+  await waitFor(`G0DConclave.getState()?.taskId === '${project.id}' && document.querySelector('[data-workflow-mode="crew"]')`);
+  await pool.act(sid, { action: 'click', selector: '[data-workflow-mode="crew"]', waitMs: 90 });
+  await waitFor(`Boolean(document.querySelector('[data-crew-launch]'))`);
+  await ev(`(() => {
+    document.querySelector('[data-crew-model="solver"]').value = 'local:astra';
+    document.querySelector('[data-crew-model="challenger"]').value = 'local:neon';
+    return true;
+  })()`);
+  await capture('crew-setup');
+  await pool.act(sid, { action: 'click', selector: '[data-crew-launch]', waitMs: 120 });
+  await waitFor(`Boolean(document.querySelector('[data-stage-review]'))`);
+  assert.deepEqual(app.runtime.crew.summary(project.id).workers.map(w => w.providerId), ['local:astra', 'local:neon', null]);
+  await pool.act(sid, { action: 'click', selector: '[data-stage-review]', waitMs: 100 });
+  await waitFor(`document.querySelector('#crew-review-dialog').open && document.querySelector('#crew-review-files').textContent.includes('title.txt')`);
+  await capture('crew-review');
+  assert.equal(await fs.readFile(path.join(workspace, 'title.txt'), 'utf8'), 'Hello');
   assert.deepEqual(await ev(`workflowErrors`), []);
-  console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
+  console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, follow-up, reuse, retry, coding crew review, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
 } finally {
   await pool.closeAll();
   await app.close();

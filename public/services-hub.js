@@ -2575,7 +2575,7 @@ async function refreshCrewTask(taskId) {
   await refresh();
 }
 
-async function crewAction(action) {
+async function crewAction(action, options = {}) {
   const taskId = selectedId;
   if (!taskId || crewRequests.has(taskId)) return;
   if (action === 'start' && (isCrewBusy() || ACTIVE.has(selectedData?.task?.status))) return;
@@ -2583,8 +2583,9 @@ async function crewAction(action) {
   renderCrewLocks();
   try {
     const endpoint = action === 'start' ? 'crew' : `crew/${action}`;
-    await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpoint}`, { method: 'POST', body: '{}' });
+    await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpoint}`, { method: 'POST', body: JSON.stringify(options) });
     await refreshCrewTask(taskId);
+    return true;
   } catch (error) { toast(error.message); }
   finally { crewRequests.delete(taskId); if (selectedId === taskId) renderCrewLocks(); }
 }

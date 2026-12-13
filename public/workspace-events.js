@@ -532,8 +532,9 @@ document.addEventListener('click', (event) => {
     });
     return;
   }
-  if (event.target.closest('[data-open-conclave]')) {
-    window.G0DConclave?.open?.();
+  const inspectWorker = event.target.closest('[data-open-conclave]');
+  if (inspectWorker) {
+    window.G0DConclave?.open?.({ lens: 'stage', workerId: inspectWorker.dataset.inspectWorker });
     return;
   }
   if (event.target.closest('[data-open-privacy-settings]')) {

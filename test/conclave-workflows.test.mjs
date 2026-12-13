@@ -36,6 +36,11 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
         return { type: 'message', text: 'Specialist 1: inspect the queue timeout.', finish: 'done' };
       }
       if (prompt.includes('You are Specialist 1.')) {
+        if (failReview) throw new Error('Specialist offline');
+        if (prompt.includes('Explain the timeout')) {
+          assert.match(prompt, /QUEUE_REPORT/);
+          return { type: 'message', text: 'QUEUE_REPORT: UPDATED timeout rationale.', finish: 'done' };
+        }
         assert.match(prompt, /inspect the queue timeout/);
         return { type: 'message', text: 'QUEUE_REPORT: recommend a 30s timeout.', finish: 'done' };
       }
@@ -101,6 +106,45 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
       assert.deepEqual(calls.map(c => c.role), ['drafter', 'reviewer', 'drafter']);
       assert.equal(task.conclaveState.synthesisProviderId, 'local:drafter');
       assert.equal(task.conclaveState.specialists.length, 2);
+    });
+    await t.test('one follow-up, no automatic synthesis, stale click rejected and original evidence retained on error', async () => {
+      const task = await run({ workflowId: 'lead-team', specialistCount: 1, workflowAssignments: { lead: 'local:drafter', 'specialist-1': 'local:reviewer' } });
+      const url = `/api/tasks/${task.id}/conclave/correct`;
+      const get = () => app.runtime.getConclaveState(task.id).conclaveSession;
+      const current = () => ({ runId: get().runId, revision: get().revision, workerId: get().blackboard[1].workerId });
+      const first = { ...current(), action: 'followup', message: 'Explain the timeout' };
+      calls.length = 0;
+      assert.ok(get().canCorrect);
+      assert.notEqual((await request(url, { ...first, runId: 'stale' })).status, 202);
+      assert.notEqual((await request(url, { ...first, workerId: get().blackboard[0].workerId })).status, 202);
+      assert.notEqual((await request(url, { ...first, action: 'retry', message: '' })).status, 202);
+      assert.notEqual((await request(url, { ...first, action: 'synthesize' })).status, 202);
+      const correct = async body => {
+        const res = await request(url, body);
+        assert.equal(res.status, 202, JSON.stringify(res.json));
+        await app.runtime.runs.get(task.id)?.promise;
+      };
+      await correct(first);
+      assert.notEqual((await request(url, first)).status, 202);
+      assert.deepEqual(calls.map(c => c.role), ['reviewer']);
+      assert.equal(get().needsSynthesis, true);
+      assert.match(get().blackboard[1].excerpt, /UPDATED/);
+      const kept = current().workerId;
+      assert.notEqual(kept, first.workerId);
+      failReview = true;
+      await correct({ ...first, ...current() });
+      failReview = false;
+      assert.equal(current().workerId, kept);
+      assert.match(get().phase, /previous report kept/);
+      assert.equal(get().needsSynthesis, true);
+      await correct({ ...current(), action: 'synthesize' });
+      assert.deepEqual(calls.map(c => c.role), ['reviewer', 'reviewer', 'drafter']);
+      assert.match(calls.at(-1).prompt, /UPDATED/);
+      assert.equal(get().needsSynthesis, false);
+      assert.notEqual((await request(url, { ...current(), action: 'synthesize' })).status, 202);
+      app.runtime.store.updateTask(task.id, t => { t.calls = t.policy.maxCalls; return t; });
+      assert.notEqual((await request(url, { ...first, ...current() })).status, 202);
+      assert.equal(calls.length, 3);
     });
     await t.test('one draft precedes both independent checks; finalizer receives their evidence', async () => {
       calls.length = 0;

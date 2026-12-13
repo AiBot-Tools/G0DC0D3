@@ -228,14 +228,50 @@ export class RuntimeSubagentsConclaveMixin {
       }
     } catch {}
   }
-  resumeConclaveRun(taskId) {
+  // A correction carries only a run/version pair and a worker ID. The original
+  // mission, report, permissions and route always come from the checkpoint.
+  _conclaveCorrection(task, request) {
+    const cs = task.conclaveState;
+    if (!cs || cs.workflowId !== 'lead-team' || cs.nextPhase !== 'done' ||
+        !['completed', 'failed'].includes(cs.status) || task.status !== cs.status ||
+        task.epoch !== cs.taskEpoch || task.pendingMessages?.length || task.deferredMessages?.length ||
+        request.runId !== cs.runId || request.revision !== (cs.revision || 0)) {
+      throw fault('CONCLAVE_STALE', 'The team or chat changed. Refresh the stage before continuing.');
+    }
+    if (task.calls >= task.policy.maxCalls) throw fault('CALL_BUDGET', 'Increase the chat call budget before continuing.');
+    const plan = cs.blackboard.find(e => e.kind === 'plan' && e.ok);
+    if (!plan) throw fault('CONCLAVE_NO_PLAN', 'Start a new team to replace the missing plan.');
+    const update = request.action === 'synthesize';
+    const report = cs.blackboard.find(e => e.kind === 'report' && e.workerId === request.workerId);
+    const message = typeof request.message === 'string' ? request.message.trim() : '';
+    if (update) {
+      if (!cs.needsSynthesis || !cs.blackboard.some(e => e.kind === 'report' && e.ok)) {
+        throw fault('CONCLAVE_NO_UPDATE', 'No report updates are waiting for the lead.');
+      }
+    } else if (!report || !['retry', 'followup'].includes(request.action) ||
+        (request.action === 'followup' && (!message || message.length > 1000)) ||
+        (request.action === 'retry' && (report.ok || message))) {
+      throw fault('INVALID_CONCLAVE_ACTION', 'Choose a failed specialist to retry or send a question of up to 1,000 characters.');
+    }
+    const role = update ? 'lead' : report.role;
+    const spec = cs.specialists.find(s => s.slug === role);
+    const providerId = (update ? plan : report).providerId || spec?.modelHint;
+    const provider = this._privacyFilteredProviders().get(providerId);
+    if (!spec || !provider || provider.available === false || provider.closed || provider.kind === 'scripted') {
+      throw fault('PROVIDER_UNAVAILABLE', 'The original model is unavailable. Reconnect it or start a new team.');
+    }
+    return { ...cs, status: 'running', revision: (cs.revision || 0) + 1, nextPhase: update ? 'synthesis' : 'correction',
+      correction: update ? null : { role, providerId, message, workerId: report.workerId },
+      synthesisProviderId: plan.providerId || cs.synthesisProviderId };
+  }
+  resumeConclaveRun(taskId, correction = null) {
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     const task = this.getTask(taskId);
     if (task.crewMember) throw fault('CREW_MEMBER', 'Control crew workers through their parent conversation.');
     this.crew.assertIdle(taskId);
     if (this.sourceChanges.busy(taskId)) throw fault('SOURCE_BUSY', 'Source changes are still settling.');
     if (this.broker.locks.has(taskId)) throw fault('RUN_DRAINING', 'Workspace work is still settling.');
-    const cs = task.conclaveState;
+    const cs = correction ? this._conclaveCorrection(task, correction) : task.conclaveState;
     if (!cs || cs.nextPhase === 'done' || !['waiting_human', 'paused', 'paused_budget', 'running'].includes(cs.status)) {
       throw fault('NO_CONCLAVE_TO_RESUME', 'No paused or gated Conclave run to resume.');
     }
@@ -255,6 +291,7 @@ export class RuntimeSubagentsConclaveMixin {
       formationName: cs.formationName || null,
       recordUserMessage: false,
       resume: true,
+      correctionState: correction ? cs : null,
       signal: controller.signal,
     }).catch(err => {
       if (err?.code !== 'cancelled') process.stderr.write(`Conclave resume ${taskId}: ${err?.message || err}\n`);
@@ -971,6 +1008,7 @@ export class RuntimeSubagentsConclaveMixin {
           files: Array.isArray(d.files) ? d.files : (prev.files || []),
           tools: Array.isArray(d.tools) ? d.tools : (prev.tools || []),
           calls: d.calls || prev.calls || 1,
+          ...(d.question ? { question: d.question } : {}),
           summary: d.summary || d.error?.message || '',
           streamTail: String(d.summary || d.error?.message || '').slice(-360),
           startedAt: d.startedAt || prev.startedAt,
@@ -1161,7 +1199,9 @@ export class RuntimeSubagentsConclaveMixin {
 
     const mode = (arena && (arena.status === 'drafting' || arena.status === 'grading' || (workers.length === 0 && arena.status === 'completed')))
       ? 'arena'
-      : crewSummary && ['preparing', 'running', 'verifying', 'ready', 'paused', 'applied'].includes(crewSummary.status)
+      : crewSummary && (['preparing', 'running', 'verifying', 'ready', 'paused', 'applying'].includes(crewSummary.status)
+          || (crewSummary.status === 'applied' && !this._conclaveRuns.has(taskId) &&
+              !(Date.parse(task.conclaveState?.startedAt) > Date.parse(this.crew.record(taskId)?.appliedAt))))
         ? 'crew'
         : workers.length > 0
           ? 'swarm'
@@ -1227,6 +1267,13 @@ export class RuntimeSubagentsConclaveMixin {
       conclaveSession = {
         runId: durableCs.runId,
         workflowId: durableCs.workflowId || null,
+        revision: durableCs.revision || 0,
+        needsSynthesis: Boolean(durableCs.needsSynthesis),
+        remainingCalls: Math.max(0, task.policy.maxCalls - task.calls),
+        canCorrect: durableCs.workflowId === 'lead-team' && durableCs.taskEpoch === task.epoch &&
+          ['completed', 'failed'].includes(task.status) && task.status === durableCs.status &&
+          durableCs.nextPhase === 'done' && !task.pendingMessages?.length && !task.deferredMessages?.length &&
+          durableCs.blackboard?.some(e => e.kind === 'plan' && e.ok),
         mode: durableCs.mode || 'parallel',
         modeLabel: durableCs.modeLabel || 'Conclave',
         formationName: durableCs.formationName || null,
@@ -1238,7 +1285,7 @@ export class RuntimeSubagentsConclaveMixin {
         pendingGate: durableCs.pendingGate || null,
         specialists: Array.isArray(durableCs.specialists) ? durableCs.specialists : [],
         blackboard: (Array.isArray(durableCs.blackboard) ? durableCs.blackboard : []).map(e => ({
-          id: e.id, round: e.round, roundLabel: e.roundLabel, role: e.role,
+          id: e.id, workerId: e.workerId, round: e.round, roundLabel: e.roundLabel, role: e.role,
           agentName: e.agentName, sigil: e.sigil, modelLabel: e.modelLabel,
           kind: e.kind, ok: e.ok, excerpt: String(e.excerpt || e.content || '').slice(0, 1200), durationMs: e.durationMs,
         })),

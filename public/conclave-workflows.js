@@ -8,7 +8,9 @@
   let providers = [];
   let assignments = {};
   let positions = {};
-  let guided = true;
+  let mode = 'guided';
+  let crewSetup = null;
+  let crewGeneration = 0;
   let specialistCount = 2;
   let initialPreset;
   let loadError = '';
@@ -26,9 +28,46 @@
   }
 
   function setMode(value) {
-    guided = value;
-    host?.closest('.conclave-standby-bar')?.classList.toggle('clp-guided', guided);
+    mode = value;
+    const pad = host.closest('.conclave-standby-bar');
+    pad.classList.toggle('clp-guided', mode !== 'custom');
+    pad.classList.toggle('clp-crew', mode === 'crew');
+    crewSetup = null;
+    crewGeneration++;
     render();
+    if (mode === 'crew') void loadCrew();
+  }
+
+  async function loadCrew() {
+    const taskId = window.G0DApp?.getSelectedId?.();
+    const seq = ++crewGeneration;
+    let setup;
+    try {
+      setup = taskId ? await api('/api/tasks/' + encodeURIComponent(taskId) + '/crew/options')
+        : { reason: 'Open a project task with checks to build and review changes.' };
+    } catch (err) { setup = { reason: err.message }; }
+    if (seq !== crewGeneration || mode !== 'crew' || taskId !== window.G0DApp?.getSelectedId?.()) return;
+    crewSetup = { ...setup, taskId };
+    render();
+  }
+
+  function crewPanel() {
+    if (!crewSetup) return '<p class="cwf-status" role="status">Checking project…</p>';
+    const { reason, models, title, maxCalls } = crewSetup;
+    const refresh = '<button type="button" class="button button-quiet" data-crew-refresh>Refresh</button>';
+    if (reason) return `<div class="cwf-boundary" role="status">${esc(reason)} ${refresh}</div>`;
+    const select = (role, name, index) => `<label class="cwf-role"><strong>${name}</strong>
+      <select data-crew-model="${role}" aria-label="Model for ${name}">${models.map((p, i) =>
+        `<option value="${esc(p.id)}" ${i === index ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>`;
+    return `<div class="cwf-team cwf-crew">
+      <strong>${esc(title)}</strong>
+      <p class="cwf-status">Uses the current task instructions, checks and permissions. Each role works in a separate copy.</p>
+      ${select('solver', 'Builder', 0)}
+      ${select('challenger', 'Reviewer', Math.min(1, models.length - 1))}
+      <div class="cwf-role"><strong>Verifier</strong><span>Independent task checks</span></div>
+      <p class="cwf-boundary">Up to ${maxCalls} calls and 10 minutes. Models stay pinned. Review the verified changes before applying them.</p>
+      <div class="cwf-footer"><button type="button" class="button button-primary" data-crew-launch>Start coding crew</button>${refresh}</div>
+    </div>`;
   }
 
   function drawEdges() {
@@ -114,8 +153,11 @@
 
   function render() {
     if (!host) return;
-    host.innerHTML = `<div class="cwf-tabs" role="group" aria-label="Conclave setup"><button type="button" data-workflow-mode="guided" aria-pressed="${guided}">Guided workflow</button><button type="button" data-workflow-mode="custom" aria-pressed="${!guided}">Custom team</button></div>`;
-    if (!guided) return;
+    const tabs = { guided: 'Guided', crew: 'Coding crew', custom: 'Custom team' };
+    host.innerHTML = `<div class="cwf-tabs" role="group" aria-label="Conclave setup">${Object.entries(tabs).map(([id, name]) =>
+      `<button type="button" data-workflow-mode="${id}" aria-pressed="${mode === id}">${name}</button>`).join('')}</div>`;
+    if (mode === 'crew') { host.innerHTML += crewPanel(); return; }
+    if (mode === 'custom') return;
     if (!preset || loadError) {
       host.innerHTML += `<p class="cwf-status" role="status">${esc(loadError || 'Loading workflow…')}</p>${loadError ? '<button type="button" class="button button-quiet" data-workflow-refresh>Retry</button>' : ''}`;
       return;
@@ -174,7 +216,8 @@
     resizeObserver.observe(host);
     host.addEventListener('click', e => {
       const mode = e.target.closest('[data-workflow-mode]');
-      if (mode) setMode(mode.dataset.workflowMode === 'guided');
+      if (mode) { setMode(mode.dataset.workflowMode); host.querySelector('[data-workflow-mode][aria-pressed="true"]')?.focus(); }
+      if (e.target.closest('[data-crew-refresh]')) setMode('crew');
       const choice = e.target.closest('[data-workflow-preset]');
       if (choice) { selectPreset(choice.dataset.workflowPreset); render(); host.querySelector(`[data-workflow-preset="${preset.id}"]`)?.focus(); }
       const size = e.target.closest('[data-team-size]');
@@ -228,14 +271,30 @@
       handle.addEventListener('pointerup', finish);
       handle.addEventListener('pointercancel', finish);
     });
-    setMode(true);
+    setMode('guided');
     void refresh();
   }
 
   window.G0DConclaveWorkflows = {
     mount,
+    reuseTeam(specialists) {
+      if (!host || !presets.some(p => p.id === 'lead-team')) return false;
+      selectPreset('lead-team');
+      specialistCount = specialists.length - 1;
+      assignments = Object.fromEntries(specialists.map(s => [s.slug, s.modelHint || '']));
+      setMode('guided');
+      void refresh();
+      return true;
+    },
+    getCrew(taskId) {
+      if (mode !== 'crew') return null;
+      if (!taskId || crewSetup?.taskId !== taskId || !crewSetup.contract || crewSetup.reason) throw new Error('Refresh the coding crew for this project.');
+      const assignments = Object.fromEntries([...host.querySelectorAll('[data-crew-model]')].map(s => [s.dataset.crewModel, s.value]));
+      return { assignments, contract: crewSetup.contract, maxCalls: crewSetup.maxCalls };
+    },
     getInput() {
-      if (!guided) return null;
+      if (mode === 'crew') throw new Error('Use Start coding crew to run the project checks.');
+      if (mode === 'custom') return null;
       if (loading || !preset || loadError) throw new Error(loadError || 'Wait for the workflow to load.');
       if (!providers.length) throw new Error('Connect a model in Settings → Models first.');
       const workflowAssignments = Object.fromEntries(activeSlots().filter(s => assignments[s.id]).map(s => [s.id, assignments[s.id]]));
@@ -251,7 +310,7 @@
       presets = [];
       providers = [];
       preset = null;
-      if (host) { setMode(true); void refresh(); }
+      if (host) { setMode('guided'); void refresh(); }
     },
   };
 })();

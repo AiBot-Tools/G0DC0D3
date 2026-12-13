@@ -976,12 +976,18 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         if (cleaned || req.destroyed || res.destroyed || res.writableEnded) cleanup();
         return;
       }
-      const conclaveMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/conclave(?:\/(steer|run|margin-note|decide|autonomy|endorse))?$/);
+      const conclaveMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/conclave(?:\/(steer|run|correct|margin-note|decide|autonomy|endorse))?$/);
       if (conclaveMatch) {
         const id = decodeURIComponent(conclaveMatch[1]);
         const subAction = conclaveMatch[2] || '';
         if (req.method === 'GET' && !subAction) {
           return send(res, 200, runtime.getConclaveState(id));
+        }
+        if (req.method === 'POST' && subAction === 'correct') {
+          const body = await readBody(req, 8192);
+          if (!body?.action) throw Object.assign(new Error('Choose a team action.'), { status: 400 });
+          const started = runtime.resumeConclaveRun(id, body);
+          return send(res, 202, { ok: true, runId: started.runId });
         }
         if (req.method === 'POST' && subAction === 'steer') {
           if (runtime.getTask(id).crewMember) throw Object.assign(new Error('Control crew workers through their parent conversation.'), { code: 'CREW_MEMBER', status: 400 });
@@ -1020,11 +1026,12 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res, 202, { ok: true, task: publicTask(started.task, runtime), mode: started.mode, agents: started.agents, conclave: runtime.getConclaveState(id) });
         }
       }
-      const crewMatch=url.pathname.match(/^\/api\/tasks\/([^/]+)\/crew(?:\/(pause|cancel|resume|inspect|candidate|apply))?$/);
+      const crewMatch=url.pathname.match(/^\/api\/tasks\/([^/]+)\/crew(?:\/(pause|cancel|resume|inspect|candidate|apply|options))?$/);
       if(crewMatch) {
         const [,rawId,action]=crewMatch,id=decodeURIComponent(rawId),task=runtime.getTask(id);
         if(task.crewMember)throw Object.assign(new Error('Control crew workers through their parent conversation.'),{code:'CREW_MEMBER'});
         if(req.method==='GET'&&!action)return send(res,200,runtime.crew.summary(id));
+        if(req.method==='GET'&&action==='options')return send(res,200,runtime.crew.options(id));
         if(req.method==='GET'&&action==='candidate')return send(res,200,await runtime.crew.candidate(id));
         if(req.method==='POST') {
           const body=await readBody(req);

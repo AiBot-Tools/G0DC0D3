@@ -68,7 +68,7 @@ export class CrewController {
     const crew = this.record(parentId); if (!crew) return null;
     const workers = ['solver','challenger','verifier'].map(role => {
       const task = crew.members[role] && this.store.getTask(crew.members[role]);
-      return { role, taskId: task?.id || null, status: task?.status || 'pending', providerId: role === 'verifier' ? null : task?.providerId || null, calls: task?.calls || 0,
+      return { role, taskId: task?.id || null, status: task?.status || 'pending', providerId: role === 'verifier' ? null : task?.providerId || crew.assignments?.[role] || null, calls: task?.calls || 0,
         summary: role === 'challenger' && task?.crewReview ? (task.crewReview.verdict === 'approve' ? 'No findings' : `${task.crewReview.findings.length} findings${crew.revisionDone ? ' · repair checked separately' : ''}`) : role === 'verifier' && task?.verification ? `${task.verification.checks?.filter(check => check.status === 'pass').length || 0} checks passed` : task?.blocker?.message || null };
     });
     const { id, status, phase, calls, maxCalls, recoveries, maxRecoveries, deadlineAt, error } = crew;
@@ -113,15 +113,41 @@ export class CrewController {
     if (!ownerChecks && !registered) throw fault('CREW_CHECKS_REQUIRED', 'Add checks for the current task before using a crew.');
     if (ownerChecks && !parent.execution?.enabled) throw fault('EXECUTION_DISABLED', 'Enable the task command grant to run its configured checks.');
   }
+  options(parentId) {
+    const parent = this.runtime.getTask(parentId);
+    const allowed = this.runtime._privacyFilteredProviders();
+    const models = parent.providers.map(id => allowed.get(id))
+      .filter(p => p && p.available !== false && !p.closed && p.kind !== 'scripted' &&
+        p.capabilities?.tools !== false && p.supportsFunctionCalling !== false)
+      .map(p => ({ id: p.id, label: p.label || p.model || p.id }));
+    const maxCalls = Math.min(12, Math.max(0, parent.policy.maxCalls - parent.calls));
+    let reason = '';
+    try { this._canStart(parent); } catch (err) { reason = err.message; }
+    if (!reason && maxCalls < 3) reason = 'At least 3 chat calls must remain.';
+    if (!reason && !models.length) reason = 'Choose a tool-capable model for this task first.';
+    return { models, maxCalls, reason, contract: contractHash(parent), title: parent.title };
+  }
   async start(parentId, options = {}) {
-    if (Object.keys(options).some(key => !['maxCalls','timeoutMs'].includes(key))) throw fault('INVALID_CREW', 'Crew accepts maxCalls and timeoutMs only.');
+    if (!options || typeof options !== 'object' || Array.isArray(options) ||
+        Object.keys(options).some(key => !['maxCalls','timeoutMs','assignments','contract'].includes(key))) throw fault('INVALID_CREW', 'Unexpected crew options.');
     const parent = this.runtime.getTask(parentId); this._canStart(parent);
+    let assignments = null;
+    if (options.assignments !== undefined || options.contract !== undefined) {
+      const setup = this.options(parentId);
+      if (options.contract !== setup.contract) throw fault('CREW_STALE_PARENT', 'Task changed. Refresh the crew setup.');
+      const selected = options.assignments;
+      if (!selected || typeof selected !== 'object' || Array.isArray(selected) || Object.keys(selected).length !== 2 ||
+          !['solver', 'challenger'].every(role => setup.models.some(p => p.id === selected[role]))) {
+        throw fault('INVALID_CREW', 'Select an available task model for both builder and reviewer. Verification uses the task checks.');
+      }
+      assignments = { solver: selected.solver, challenger: selected.challenger };
+    }
     const requested = options.maxCalls ?? 12, timeoutMs = options.timeoutMs ?? 600000;
     if (!Number.isInteger(requested) || requested < 3 || requested > 30 || !Number.isInteger(timeoutMs) || timeoutMs < 20 || timeoutMs > 600000) throw fault('INVALID_CREW', 'Crew limits are 3–30 calls and 20–600000 ms.');
     const maxCalls = Math.min(requested, parent.policy.maxCalls - parent.calls);
     if (maxCalls < 3) throw fault('CREW_BUDGET', 'A crew needs at least three remaining task calls.');
     const crew = { id: randomUUID(), parentId, parentEpoch: parent.epoch, contractVersion: parent.contractVersion, parentContractHash: contractHash(parent), originalWorkspace: parent.workspace,
-      status: 'preparing', phase: 'solver', members: {}, calls: 0, recoveries: 0, maxCalls, maxRecoveries: Math.max(0, parent.policy.maxAttempts - parent.recoveries),
+      status: 'preparing', phase: 'solver', assignments, members: {}, calls: 0, recoveries: 0, maxCalls, maxRecoveries: Math.max(0, parent.policy.maxAttempts - parent.recoveries),
       deadlineAt: Date.now() + timeoutMs, createdAt: new Date().toISOString(), baseSnapshot: null, candidate: null, error: null };
     this.store.putCrew(crew, 'crew.started');
     this._launch(crew);
@@ -256,7 +282,12 @@ export class CrewController {
     try {
       crew = this._live(crewId, signal);
       const parent = this._assertParent(crew), remaining = crew.maxCalls - crew.calls;
-      const providers = role === 'challenger' && parent.providers.length > 1 ? [...parent.providers.slice(1), parent.providers[0]] : parent.providers;
+      const pin = crew.assignments?.[role];
+      if (pin) {
+        const provider = this.runtime._privacyFilteredProviders().get(pin);
+        if (!provider || provider.available === false || provider.closed) throw fault('PROVIDER_UNAVAILABLE', 'Assigned crew model is unavailable.');
+      }
+      const providers = pin ? [pin] : role === 'challenger' && parent.providers.length > 1 ? [...parent.providers.slice(1), parent.providers[0]] : parent.providers;
       const maxCalls = role === 'solver' ? Math.max(2, crew.maxCalls - 3) : role === 'challenger' ? Math.max(1, Math.min(3, remaining)) : 1;
       const effectivePermissionRules = this.runtime._effectivePermissionRules(parent);
       return await this.runtime.createTask({ title: `${role[0].toUpperCase() + role.slice(1)} · ${parent.title}`, objective: parent.objective, constraints: parent.constraints, workspace, workspaceKind: parent.workspaceKind, providers,
@@ -265,7 +296,7 @@ export class CrewController {
         ...(parent.effort !== undefined ? { effort: parent.effort } : {}),
         ...(parent.generation !== undefined ? { generation: parent.generation } : {}),
         execution: role === 'challenger' ? { enabled: false, network: false, timeoutMs: parent.execution.timeoutMs } : parent.execution,
-        policy: { ...parent.policy, maxCalls, requestTimeoutMs: Math.max(10, Math.min(parent.policy.requestTimeoutMs, crew.deadlineAt - Date.now())) },
+        policy: { ...parent.policy, ...(pin ? { autoSwitch: false } : {}), maxCalls, requestTimeoutMs: Math.max(10, Math.min(parent.policy.requestTimeoutMs, crew.deadlineAt - Date.now())) },
         crewMember: { runId: crew.id, parentId: parent.id, role },
         crewContract: { followups: parent.followups || [], contractVersion: parent.contractVersion, checksContractVersion: parent.checksContractVersion, originalAcceptance: parent.originalAcceptance } });
     } catch (err) {

@@ -25,6 +25,22 @@ For example, use Neon with one Fable specialist, or Astra with three Neon specia
 
 The lead writes one labeled assignment per specialist. Each specialist receives the original mission and the plan, works independently and sends evidence back to the lead. The plan is text. It cannot launch extra agents or change permissions. A failed plan stops dispatch. If some specialist reports are missing, the run is partial. If all are missing, the run fails.
 
+## Follow up without rerunning the whole team
+
+Select the specialist on Stage or use **Inspect in Conclave** from a worker card in chat. The inspector shows the original model, how many calls are left and the maximum cost in calls of another specialist pass. During an active worker turn, **Steer** queues input for the worker. After the run, **Ask** sends a question to just that specialist. **Retry** is available for failed reports.
+
+Each follow-up uses the original mission, the plan and the specialist's previous successful report when available. A successful reply replaces that report on Stage. The previous attempts remain in the chat timeline. A failed follow-up preserves the last good report. The lead's answer stays as written until you choose **Update lead answer**, which costs one more logical call. **Reuse team** restores the number of specialists, explicit model choices and Auto slots for a new mission without copying the conversation.
+
+These actions apply to the current Lead & Team run. Starting new work, changing chats or losing access to the assigned provider can make an action unavailable. An old browser tab cannot replay an action on a newer report. For a missing lead plan, start a new mission.
+
+## Build and review a project change
+
+Open a project task with current checks and select **Coding crew**. This uses the existing project task, including its instructions, permissions, verification checks and remaining call budget. Check the task title before starting. A draft in the guided mission box stays separate.
+
+Choose **Builder** and **Reviewer** from tool-capable models on the task's permitted provider list. The builder works in an isolated copy. The reviewer sees a copy of that candidate, can request a revision and has command execution disabled. A separate verifier runs the registered checks on another copy. Verification takes no model assignment.
+
+The picker caps a crew at 12 calls or the remaining task budget, whichever is lower, and ten minutes. Plan Mode, read-only workspaces and missing checks still block coding. Use **Review changes** to inspect the candidate and its checks. Applying a verified candidate requires a separate confirmation. The original project directory stays unchanged. Godmode manages these disposable task copies inside the existing crew engine.
+
 ## Review workflows
 
 ```mermaid
@@ -58,6 +74,15 @@ and layout separately within that session. They are not saved team templates.
   `drafter` / `reviewer`; Independent Audit uses `correctness` / `security` /
   `requirements` / `finalizer`; Draft & Review uses `drafter` / `reviewer` /
   `test-planner` / `finalizer`. Lead & Team accepts a numeric `specialistCount` of 1 to 3 and assignments for `lead` and the first N of `specialist-1`, `specialist-2`, `specialist-3`. The picker starts at two and sends its chosen count. Direct API calls without a count use all three slots.
+- `POST /api/tasks/:id/conclave/correct` accepts the latest `runId`, numeric
+  `revision` and an action of `followup`, `retry` or `synthesize`. Follow-ups
+  require the current report's `workerId` and a question of 1–1,000 characters.
+  Retry takes a failed report's `workerId`. Synthesis requires an update waiting
+  for the lead. The server checks the task epoch and resolves the route from the run.
+- `GET /api/tasks/:id/crew/options` returns the eligible project models, remaining
+  crew limit, setup blocker and contract digest. An explicit crew launch sends
+  this digest with `assignments.solver` and `assignments.challenger` to the
+  existing crew endpoint. Legacy automatic crew routing remains available.
 - Client modes, personas and coordinates cannot rewrite a preset's topology.
   Both run endpoints validate the workflow before dispatch.
 - The existing Conclave round engine handles checkpoints, budgets, human gates,
@@ -106,14 +131,18 @@ prior model-fit scores as measured workflow quality.
 
 ## Verification
 
-`node --test test/conclave-workflows.test.mjs test/conclave-presets.test.mjs`
-tests topology validation, routing, independent context, real Broker reads,
+`node --import ./test/helpers/isolated-home.mjs --test test/conclave-workflows.test.mjs test/conclave-presets.test.mjs`
+tests topology validation, routing, targeted follow-ups, independent context, real Broker reads,
 local/cloud concurrency bounds, human and budget pause/resume, failures and
 read-only capabilities with deterministic providers.
 
+`node --import ./test/helpers/isolated-home.mjs --test test/conclave-crew.test.mjs` tests pinned crew roles, isolated workspaces, verification and adoption against a temporary text file.
+
+`node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-adapters.mjs` exercises the Codex and Claude Code adapters in both directions on macOS and Linux. Stand-in executables simulate the CLI protocols without credentials or network access. The check covers a specialist follow-up and a coding crew interrupted during review, including a fresh runtime opening the same disposable database.
+
 `npm run smoke:conclave-workflows` runs an isolated Chromium session through all
 four launch flows, returning lead, repeated specialists, resizing, per-preset model selection, keyboard/pointer movement,
-capability labels, Custom team and 390px layouts. No paid provider calls are made.
+capability labels, follow-up, explicit synthesis, retry after a simulated outage, Coding crew setup, candidate review, Custom team and 390px layouts. No paid provider calls are made.
 
 For opt-in live testing against an already-loaded loopback model:
 

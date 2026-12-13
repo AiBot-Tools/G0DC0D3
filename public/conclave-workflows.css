@@ -96,7 +96,17 @@
 .cwf-branches .cwf-role:not(:last-child)::after { inset-block: 0; }
 .cwf-route { display: block; border-top: 1px solid var(--border); padding-top: 10px; margin-top: 9px; overflow-wrap: anywhere; line-height: 1.5; font-weight: 600; }
 .crb-team { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 5px; }
-.crb-team span { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 11px; overflow-wrap: anywhere; }
+.clp-crew #conclave-mission-input, .clp-crew .clp-actions { display: none !important; }
+.cwf-crew { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.cwf-crew > strong { font-size: 14px; }
+.cwf-crew .cwf-status, .cwf-crew .cwf-boundary { margin: 0; }
+.crb-team button { color: var(--text); cursor: pointer; font: inherit; text-align: left; }
+.crb-team button:hover, .crb-team button:focus-visible { border-color: var(--violet); background: var(--panel-raised); }
+#pi-cost { margin: 0; }
+@container (max-width: 460px) {
+  .cwf-tabs button { padding: 8px 3px; font-size: 12px; }
+}
+.crb-team span, .crb-team button { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 11px; overflow-wrap: anywhere; }
 @container (max-width: 600px) {
   .cwf-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; gap: 5px; }
   .cwf-presets button { padding: 7px 9px; }

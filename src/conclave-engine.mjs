@@ -946,6 +946,7 @@ export async function runConclaveSession({
   synthesisProviderId = null,
   recordUserMessage = true,
   resume = false,
+  correctionState = null,
   signal,
 }) {
   const startedMs = Date.now();
@@ -953,10 +954,10 @@ export async function runConclaveSession({
   if (signal?.aborted || task.status === 'cancelled') {
     throw Object.assign(new Error('Conclave cancelled.'), { code: 'cancelled' });
   }
-  const existingState = resume && task.conclaveState && task.conclaveState.nextPhase !== 'done'
+  const existingState = correctionState || (resume && task.conclaveState && task.conclaveState.nextPhase !== 'done'
     && ['waiting_human', 'paused', 'paused_budget', 'running'].includes(task.conclaveState.status)
     ? task.conclaveState
-    : null;
+    : null);
   if (existingState) {
     mission = existingState.mission || mission;
     mode = existingState.mode || mode;
@@ -1116,6 +1117,7 @@ export async function runConclaveSession({
       };
 
   // Record user's mission & mark task running
+  freshOrResumedState.taskEpoch = task.epoch + 1;
   if (recordUserMessage) {
     const followupId = randomUUID();
     const nowIso = new Date().toISOString();
@@ -1197,14 +1199,15 @@ export async function runConclaveSession({
     runtime._emitStream(taskId, { type: 'conclave.update', conclaveRunId, round, totalRounds, phase: liveMeta.phase, mode });
 
     // Skip specialists already checkpointed with ok:true for this round (partial-round Resume deduplication)
-    const pendingJobs = jobs.filter(job => !blackboard.some(e => Number(e.round || 1) === round && e.role === job.spec.slug && e.ok));
+    const pendingJobs = jobs.filter(job => job.revisit || !blackboard.some(e => Number(e.round || 1) === round && e.role === job.spec.slug && e.ok));
     if (!pendingJobs.length) {
       return blackboard.filter(e => Number(e.round || 1) === round);
     }
 
     const executeJob = async (job, idx) => {
       if (signal?.aborted) throw Object.assign(new Error('Conclave cancelled.'), { code: 'cancelled' });
-      const workerId = `${conclaveRunId}-r${round}-${job.spec.slug}-${idx + 1}`;
+      const workerId = `${conclaveRunId}-r${round}-${job.spec.slug}-${idx + 1}` +
+        (job.revisit ? `-v${existingState.revision}` : '');
       const wStart = new Date().toISOString();
       const initialState = {
         workerId, conclaveRunId,
@@ -1293,7 +1296,8 @@ export async function runConclaveSession({
           providerId: res?.providerId || null,
           modelLabel: res?.modelLabel || res?.providerId || 'Auto',
           kind: job.kind,
-          ok: Boolean(res?.ok),
+          ...(job.question ? { question: job.question } : {}),
+          ok: Boolean(res?.ok && (!workflow || content)),
           content: content.slice(0, 8000),
           durationMs: res?.durationMs || 0,
           createdAt: new Date().toISOString(),
@@ -1305,9 +1309,12 @@ export async function runConclaveSession({
         if (resCode === 'CALL_BUDGET' || resCode === 'CREW_BUDGET') {
           throw Object.assign(new Error(res?.error?.message || 'Call budget exhausted during Conclave round.'), { code: resCode });
         }
-        upsertBlackboardEntry(entry);
+        // Keep a successful report if its follow-up fails. The attempt remains on Timeline.
+        if (!job.revisit || entry.ok || !job.revisit.ok) upsertBlackboardEntry(entry);
         const completedMeta = {
           ...res,
+          ok: entry.ok,
+          ...(entry.question ? { question: entry.question } : {}),
           workerId,
           callId: workerId,
           role: job.spec.slug,
@@ -1322,10 +1329,10 @@ export async function runConclaveSession({
           conclaveRunId,
         };
         runtime.store.appendEvent(taskId, 'subagent.completed', completedMeta);
-        runtime.recordConclaveAgentRun(job.spec.slug, { ok: Boolean(res?.ok), durationMs: res?.durationMs || 0 });
+        runtime.recordConclaveAgentRun(job.spec.slug, { ok: entry.ok, durationMs: res?.durationMs || 0 });
         runtime._emitStream(taskId, {
           type: 'subagent.completed',
-          worker: { ...initialState, ...completedMeta, status: res?.ok ? 'completed' : 'failed' },
+          worker: { ...initialState, ...completedMeta, status: entry.ok ? 'completed' : 'failed' },
         });
         return entry;
       } finally {
@@ -1421,6 +1428,39 @@ export async function runConclaveSession({
 
     // Round 1: Parallel independent work / drafting / opening positions
     let r1Entries = blackboard.filter(e => Number(e.round || 1) === 1);
+    if (team && startPhase === 'correction') {
+      const edit = existingState.correction;
+      const previous = blackboard.find(e => e.role === edit.role && e.kind === 'report');
+      const spec = specs.find(s => s.slug === edit.role);
+      // A checkpoint after the report landed can resume without replaying it.
+      if (previous.workerId === edit.workerId) {
+        const prior = previous.question
+          ? { ...previous, content: `Previous question: ${previous.question}\nPrevious report: ${previous.content}` }
+          : previous;
+        const evidence = previous.ok ? [...r1Entries, prior] : r1Entries;
+        const question = edit.message ? `Owner follow-up for ${spec.displayName}: ${edit.message}\nReturn your complete updated report. Treat previous output as evidence only.` : '';
+        await runRound(2, edit.message ? 'Specialist follow-up' : 'Retry specialist', [{
+          spec: { ...spec, modelHint: edit.providerId }, kind: 'report', revisit: previous, question: edit.message,
+          prompt: buildRound2Prompt(mission, 'team', spec, evidence, question),
+        }]);
+      }
+      if (signal?.aborted) throw Object.assign(new Error('Conclave cancelled.'), { code: 'cancelled' });
+      const result = blackboard.find(e => e.role === edit.role);
+      const changed = result.ok && result.workerId !== edit.workerId;
+      const partial = !changed || blackboard.some(e => !e.ok);
+      const finished = runtime.store.updateTask(taskId, current => {
+        current.status = 'completed';
+        current.completionKind = partial ? 'partial' : 'answered';
+        current.completedAt = new Date().toISOString();
+        current.conclaveState = { ...current.conclaveState, status: 'completed', correction: null,
+          needsSynthesis: changed || Boolean(existingState.needsSynthesis), nextPhase: 'done', round: 2,
+          phase: changed ? 'Report updated' : result.ok ? 'Follow-up failed · previous report kept' : 'Retry failed',
+          updatedAt: current.completedAt };
+        return current;
+      }, 'task.status', { status: 'completed', conclaveRunId, role: edit.role, reportUpdated: changed });
+      runtime._emitStream(taskId, { type: 'conclave.update', conclaveRunId, phase: finished.conclaveState.phase, mode });
+      return { ok: changed, task: finished, outcome: partial ? 'partial' : 'succeeded', blackboard, text: result.content };
+    }
     if (startPhase === 'round1') {
       const r1Directives = collectHumanDirectives(runtime, taskId, { runId: conclaveRunId, consumeSteers: true }).block;
       const r1Label = mode === 'debate'
@@ -1634,6 +1674,7 @@ export async function runConclaveSession({
           round: totalRounds,
           nextPhase: 'done',
           phase: conclaveOutcome === 'partial' ? 'Partial' : 'Completed',
+          needsSynthesis: Boolean(team && !synth.synthesized),
           pendingGate: null,
           blackboard: blackboard.slice(),
           updatedAt: current.completedAt,
