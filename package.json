@@ -35,6 +35,7 @@
     "smoke:features": "node --import ./test/helpers/isolated-home.mjs bench/smoke-features.mjs",
     "smoke:deep": "node --import ./test/helpers/isolated-home.mjs bench/smoke-deep.mjs",
     "smoke:conclave-workflows": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-workflows.mjs",
+    "smoke:conclave-mixed": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-mixed.mjs",
     "smoke:conclave-tasks": "node --import ./test/helpers/isolated-home.mjs bench/smoke-conclave-tasks.mjs",
     "eval:long-form": "node bench/long-form-eval.mjs",
     "bench:generate-suite": "node bench/generate-suite.mjs",

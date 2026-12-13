@@ -1981,3 +1981,8 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   .thinking-dots > span { animation: none; opacity: .6; }
   .thinking-block.thinking-live.is-streaming > .thinking-summary > .thinking-label { animation: none; color: var(--text-secondary); background: none; }
 }
+
+#crew-review-dialog .modal-footer { background: var(--panel); box-shadow: 0 16px var(--panel); }
+#crew-review-dialog .crew-review-evidence, #crew-review-dialog .crew-review-findings { border-color: var(--border); color: var(--text); }
+#crew-review-dialog .crew-review-evidence summary { cursor: pointer; }
+.local-saved-row:has([data-check-local-model]) { flex-wrap: wrap; }

@@ -2575,7 +2575,7 @@ async function refreshCrewTask(taskId) {
   await refresh();
 }
 
-async function crewAction(action) {
+async function crewAction(action, options = {}) {
   const taskId = selectedId;
   if (!taskId || crewRequests.has(taskId)) return;
   if (action === 'start' && (isCrewBusy() || ACTIVE.has(selectedData?.task?.status))) return;
@@ -2583,8 +2583,9 @@ async function crewAction(action) {
   renderCrewLocks();
   try {
     const endpoint = action === 'start' ? 'crew' : `crew/${action}`;
-    await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpoint}`, { method: 'POST', body: '{}' });
+    await api(`/api/tasks/${encodeURIComponent(taskId)}/${endpoint}`, { method: 'POST', body: JSON.stringify(options) });
     await refreshCrewTask(taskId);
+    return true;
   } catch (error) { toast(error.message); }
   finally { crewRequests.delete(taskId); if (selectedId === taskId) renderCrewLocks(); }
 }
@@ -2604,15 +2605,22 @@ async function openCrewReview() {
   try {
     const candidate = await api(`/api/tasks/${encodeURIComponent(taskId)}/crew/candidate`);
     if (crewReview !== review || !$('#crew-review-dialog').open) return;
+    if (selectedId !== taskId) throw new Error('The active task changed. Open review from the original task.');
     review.candidate = candidate;
     const files = Array.isArray(candidate.files) ? candidate.files : [];
     const checks = Array.isArray(candidate.verification?.checks) ? candidate.verification.checks : [];
-    const passed = candidate.verification?.status === 'pass';
+    const passed = candidate.verification?.status === 'pass' && candidate.verification.snapshotHash === candidate.snapshotHash &&
+      checks.length > 0 && checks.every(check => check.status === 'pass');
     const findings = Array.isArray(candidate.review?.findings) ? candidate.review.findings : [];
     const earlierReview = candidate.review && candidate.review.snapshotHash !== candidate.snapshotHash;
     const advisory = candidate.review ? `<section class="crew-review-findings" aria-label="Challenger findings"><h3>Challenger <span>Advisory</span></h3>${earlierReview ? '<p class="crew-review-age">Findings from before the repair.</p>' : ''}${findings.length ? `<p>Changes requested${earlierReview ? ' before repair' : ''}.</p>${findings.map(finding => `<article><code>${escapeHTML(finding.path)}</code><p>${escapeHTML(finding.detail)}</p></article>`).join('')}` : '<p>No issues reported.</p>'}</section>` : '';
-    setText('#crew-review-note', `${files.length} changed ${files.length === 1 ? 'file' : 'files'}. Use this candidate in the task’s working copy.`);
-    $('#crew-review-checks').innerHTML = `<details class="crew-review-evidence"><summary>${passed ? '✓ Checks passed' : 'Checks incomplete'} · ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}</summary>${checks.map(check => `<p><strong>${escapeHTML(check.name)}</strong> · ${escapeHTML(humanize(check.status))}${check.detail ? `<br>${escapeHTML(pretty(check.detail))}` : ''}</p>`).join('')}<code>${escapeHTML(candidate.snapshotHash)}</code></details>${advisory}`;
+    const snapshot = String(candidate.snapshotHash || '').slice(0, 10);
+    const counts = ['added', 'modified', 'deleted'].map(kind => {
+      const n = files.filter(file => file.status === kind).length;
+      return n ? `${n} ${kind}` : '';
+    }).filter(Boolean).join(' · ');
+    setText('#crew-review-note', `${counts || 'No file changes'} · ${passed ? 'Verified' : 'Unverified'} copy ${snapshot}. Original project files stay unchanged.`);
+    $('#crew-review-checks').innerHTML = `<details class="crew-review-evidence"><summary>${passed ? '✓ Checks passed' : 'Checks incomplete'} · ${checks.filter(check => check.status === 'pass').length}/${checks.length}</summary>${checks.map(check => `<p><strong>${escapeHTML(check.name)}</strong> · ${escapeHTML(humanize(check.status))}${check.detail ? `<br>${escapeHTML(pretty(check.detail))}` : ''}</p>`).join('')}<code>${escapeHTML(candidate.snapshotHash)}</code></details>${advisory}`;
     $('#crew-review-files').innerHTML = files.map(file => `<section class="code-file"><h3 class="code-file-header">${escapeHTML(file.path)}<span class="file-size">${escapeHTML(humanize(file.status))}</span></h3><div class="diff-grid"><div class="diff-side before"><div class="diff-label">CURRENT COPY</div><pre tabindex="0" aria-label="Current content of ${escapeHTML(file.path)}">${escapeHTML(file.before ?? 'File does not exist')}</pre></div><div class="diff-side after"><div class="diff-label">CANDIDATE</div><pre tabindex="0" aria-label="Candidate content of ${escapeHTML(file.path)}">${escapeHTML(file.after ?? 'File will be removed')}</pre></div></div></section>`).join('');
     $('#crew-review-confirm').disabled = !passed || !candidate.crewId || !candidate.snapshotHash;
   } catch (error) {
@@ -2626,6 +2634,11 @@ async function openCrewReview() {
 async function confirmCrewReview() {
   const review = crewReview;
   if (!review?.candidate || crewRequests.has(review.taskId) || $('#crew-review-confirm').disabled) return;
+  if (selectedId !== review.taskId) {
+    $('#crew-review-confirm').disabled = true;
+    errorIn('#crew-review-error', new Error('The active task changed. Reopen the review.'));
+    return;
+  }
   crewRequests.add(review.taskId);
   $('#crew-review-confirm').disabled = true;
   setText('#crew-review-note', 'Using reviewed candidate…');

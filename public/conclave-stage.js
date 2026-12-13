@@ -431,7 +431,10 @@
     const columns = Math.max(2, Math.min(4, Math.floor((canvas?.getBoundingClientRect().width || 360) / 180)));
     const crowded = (stageData?.workers?.length || 0) > 6;
     const raceHeight = stageData?.mode === 'arena' ? Math.max(2, Math.min(4, stageData.arena?.contenders?.length || 0)) * 108 + 120 : 410;
-    const prep = prepCanvas(canvas, crowded ? Math.ceil(stageData.workers.length / columns) * 124 + 140 : raceHeight);
+    const compact = stageData?.conclaveSession?.specialists?.length === 3 && canvas?.closest?.('.ct-focus');
+    const threadHeight = compact ? Math.max(180, Math.min(390, canvas.parentElement.clientHeight -
+      (document.getElementById('conclave-round-banner')?.offsetHeight || 0) - 24)) : 0;
+    const prep = prepCanvas(canvas, threadHeight || (crowded ? Math.ceil(stageData.workers.length / columns) * 124 + 140 : raceHeight));
     if (!prep) return;
     const { ctx, w, h } = prep;
     const pal = themePalette();
@@ -447,7 +450,7 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    const viewData = getEffectiveData();
+    const viewData = stageData;
     if (viewData?.mode === 'arena' && viewData?.arena) {
       drawArenaRace(ctx, w, h, pal, viewData.arena);
       return;
@@ -520,7 +523,14 @@
     ctx.stroke();
     ctx.restore();
 
-    const workers = (viewData?.workers || []).length
+    // The lead owns the hub. Only an explicit handoff shares another worker's report.
+    const team = viewData?.scopedRun && viewData.conclaveSession.workflowId === 'lead-team';
+    const lead = team && viewData.workers.find(w => w.role === 'lead');
+    const workers = team
+      ? viewData.conclaveSession.specialists.filter(s => s.slug !== 'lead').map(s =>
+          viewData.workers.find(w => w.role === s.slug) ||
+          { workerId: s.slug, role: s.slug, displayName: s.displayName, status: 'queued', ghost: true })
+      : (viewData?.workers || []).length
       ? viewData.workers
       : [
           { workerId: '_ghost_1', role: 'explore', modelLabel: 'Standby', status: 'queued', ghost: true },
@@ -532,7 +542,8 @@
     const count = workers.length;
     const standbyDrift = workers[0]?.ghost ? Math.sin(animPhase * 0.35) * 0.08 : 0;
     workers.forEach((wk, i) => {
-      const angle = -Math.PI / 2 + standbyDrift + (i * Math.PI * 2) / Math.max(1, count);
+      const angle = team && count === 2 ? (i === 0 ? Math.PI : 0)
+        : -Math.PI / 2 + standbyDrift + (i * Math.PI * 2) / Math.max(1, count);
       const x = crowded ? (i % columns + 0.5) * w / columns : cx + Math.cos(angle) * rx;
       const y = crowded ? 150 + Math.floor(i / columns) * 124 : cy + Math.sin(angle) * ry;
       coords.set(wk.workerId, { x, y, angle });
@@ -648,7 +659,7 @@
 
     // Draw Peer Clash Arcs during Round 2+ Critique / Debate sessions
     const cs = viewData?.conclaveSession;
-    if (cs && (cs.mode === 'critique' || cs.mode === 'debate') && (Number(cs.round || 1) >= 2 || (cs.blackboard || []).some(b => Number(b.round || 1) >= 2)) && workers.length >= 2) {
+    if (cs && !cs.workflowId && (cs.mode === 'critique' || cs.mode === 'debate') && (Number(cs.round || 1) >= 2 || (cs.blackboard || []).some(b => Number(b.round || 1) >= 2)) && workers.length >= 2) {
       ctx.save();
       for (let i = 0; i < workers.length; i++) {
         const a = coords.get(workers[i].workerId);
@@ -742,6 +753,7 @@
 
     // Draw Central Orchestrator Nucleus
     const coreR = 40;
+    if (lead) stageHitTargets.push({ workerId: lead.workerId, x: cx, y: cy, r: coreR });
     const pulse = 1 + Math.sin(animPhase * 2.4) * 0.08;
     ctx.save();
     const coreHalo = ctx.createRadialGradient(cx, cy, 8, cx, cy, coreR * 1.9 * pulse);
@@ -753,8 +765,8 @@
     ctx.fill();
 
     ctx.fillStyle = pal.panel;
-    ctx.strokeStyle = pal.violet;
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = lead?.status === 'failed' ? pal.coral : pal.violet;
+    ctx.lineWidth = lead && [selectedWorkerId, hoveredWorkerId].includes(lead.workerId) ? 4 : 2.2;
     ctx.beginPath();
     ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
     ctx.fill();
@@ -764,10 +776,11 @@
     ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('GODMODƎ', cx, cy - 6);
+    ctx.fillText(team ? 'LEAD' : 'GODMODƎ', cx, cy - 6);
     ctx.fillStyle = pal.muted;
     ctx.font = '500 9px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillText(shortModel(data?.orchestrator?.modelLabel || 'Orchestrator').slice(0, 13), cx, cy + 10);
+    const hub = team ? lead?.modelLabel || 'Planning' : data?.orchestrator?.modelLabel || 'Orchestrator';
+    ctx.fillText(fitCanvasText(ctx, shortModel(hub), 66), cx, cy + 10);
     ctx.restore();
 
     // Draw Orbiting Worker Nodes
@@ -824,17 +837,19 @@
 
       ctx.fillStyle = pal.text;
       ctx.font = '600 8.5px ui-monospace, SFMono-Regular, monospace';
-      const roleTxt = fitCanvasText(ctx, String(wk.displayName || wk.role || 'agent').toUpperCase(), r * 1.85);
+      const name = String(wk.displayName || wk.role || 'agent');
+      const roleTxt = fitCanvasText(ctx, (team ? name.replace(/^Specialist /, 'Spec ') : name).toUpperCase(), r * 1.85);
       ctx.fillText(roleTxt, pos.x, pos.y + 10);
 
       // Caption pill beneath node
       const caption = wk.ghost
-        ? 'ready'
+        ? (team ? (viewData.conclaveSession.active ? 'pending' : 'no report') : 'ready')
         : wk.tool && st.active
           ? wk.tool
           : `${shortModel(wk.modelLabel || wk.providerId || 'Auto').slice(0, 16)}`;
       ctx.font = '500 10px -apple-system, BlinkMacSystemFont, sans-serif';
-      const tw = Math.min(136, ctx.measureText(caption).width + 16);
+      const fitted = fitCanvasText(ctx, caption, Math.max(35, Math.min(120, 2 * Math.min(pos.x, w - pos.x) - 18)));
+      const tw = ctx.measureText(fitted).width + 16;
       const pillX = pos.x - tw / 2;
       const pillY = pos.y + r + 8;
       ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.9)' : 'rgba(18,19,22,0.88)';
@@ -844,7 +859,7 @@
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = pal.text;
-      ctx.fillText(caption, pos.x, pillY + 10.5);
+      ctx.fillText(fitted, pos.x, pillY + 10.5);
 
       // Rotating velocity arc + orbiting tool sparks for active workers
       if (st.active && !wk.ghost) {
@@ -1236,7 +1251,7 @@
       ctx.fillStyle = wk.isMvp ? pal.gold : pal.text;
       ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(`${wk.isMvp ? '★ ' : ''}${String(wk.role || 'worker').toUpperCase()}`, 12, y + 14);
+      ctx.fillText(`${wk.isMvp ? '★ ' : ''}${String(wk.displayName || wk.role || 'worker').toUpperCase()}`, 12, y + 14);
       ctx.fillStyle = pal.muted;
       ctx.font = '500 9.5px ui-monospace, SFMono-Regular, monospace';
       ctx.fillText(shortModel(wk.modelLabel || wk.providerId || 'Auto').slice(0, 14), 12, y + 28);

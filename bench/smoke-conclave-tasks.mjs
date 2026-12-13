@@ -10,6 +10,9 @@ import { CONCLAVE_WORKFLOWS } from '../src/conclave-workflows.mjs';
 
 const baseUrl = process.env.CONCLAVE_MODEL_URL;
 const model = process.env.CONCLAVE_MODEL;
+const compare = process.argv.includes('--compare');
+const repeats = compare ? Number(process.env.CONCLAVE_REPEATS || 1) : 1;
+if (![1, 2, 3].includes(repeats)) throw new Error('Choose 1–3 repeats.');
 const selectedCase = process.env.CONCLAVE_CASE || null;
 if (!baseUrl || !isLoopbackUrl(baseUrl) || !model) throw new Error('Set CONCLAVE_MODEL_URL to a loopback OpenAI-compatible /v1 URL and CONCLAVE_MODEL to the already-loaded model.');
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-conclave-tasks-'));
@@ -47,46 +50,68 @@ for (const method of ['turn', 'draft']) {
 }
 const runtime = new Runtime({ dataDir: path.join(dir, 'state'), providers: new Map([[provider.id, provider]]), startScheduler: false, outboundSecrets: () => [] });
 runtime.updatePrivacy({ localOnly: true });
-const report = { model, baseUrl, effort: 'fast', temperature: 0, requestTimeoutMs: 120000, caseDeadlineMs: 240000, scope: 'Three presets × three tasks; real Runtime, read tools, local HttpProvider and synthesis. Read-only, local-only, sovereign Conclave gates; no shell or paid calls.',
+// Rotate order so one mode does not always pay the cold-start cost.
+const modes = compare ? [{ id: 'solo' }, ...CONCLAVE_WORKFLOWS.filter(w => ['pair-review', 'lead-team'].includes(w.id))] : CONCLAVE_WORKFLOWS;
+const schedule = Array.from({ length: repeats }, (_, round) => scenarios.flatMap((scenario, index) =>
+  modes.map((_, i) => ({ scenario, round, workflow: modes[compare ? (i + index + round) % modes.length : i] })))).flat();
+const report = { model, repeats, maxCalls: 25, baseUrl, effort: 'fast', temperature: 0, requestTimeoutMs: 120000, caseDeadlineMs: 240000, scope: `${modes.length} modes × ${scenarios.length} tasks. Real Runtime, read tools, local HttpProvider and synthesis. Read-only, local-only, sovereign Conclave gates. No shell or paid calls.`,
   grading: 'Structural assertions plus narrow expected-content checks; not a comparative quality benchmark.', cases: [] };
-const save = () => fs.writeFile(reportPath, JSON.stringify(report, null, 2));
+const save = () => {
+  report.summary = modes.map(({ id }) => {
+    const runs = report.cases.filter(c => c.preset === id);
+    const passed = runs.filter(c => c.pass);
+    return { preset: id, runs: runs.length, passed: passed.length,
+      firstPass: passed.filter(c => c.attempt === 1).length,
+      tasksPassedAtLeastOnce: new Set(passed.map(c => c.task)).size,
+      ms: runs.reduce((n, c) => n + c.ms, 0), calls: runs.reduce((n, c) => n + c.physicalCalls.length, 0) };
+  });
+  return fs.writeFile(reportPath, JSON.stringify(report, null, 2));
+};
 try {
-  for (const workflow of CONCLAVE_WORKFLOWS) for (const scenario of scenarios) {
+  for (const { workflow, scenario, round } of schedule) {
     if (selectedCase && selectedCase !== `${workflow.id}:${scenario.id}`) continue;
-    const workspace = path.join(dir, workflow.id, scenario.id);
+    const solo = workflow.id === 'solo';
+    const mission = compare
+      ? `${scenario.mission} Read the supplied file before answering. Give a brief evidence-backed response, at most 250 words. No web, edits, shell, or further delegation. Label unexecuted checks NOT RUN. Do not claim tests passed.`
+      : `${scenario.mission} Each specialist should read the supplied file, then give a brief evidence-backed response (at most 150 words). Final output at most 250 words. No web, edits, shell, or delegation. Label unexecuted checks NOT RUN. Do not claim tests passed.`;
+    const workspace = path.join(dir, String(round), workflow.id, scenario.id);
     await fs.mkdir(workspace, { recursive: true });
     await fs.writeFile(path.join(workspace, scenario.file), scenario.contents);
     physicalCalls = []; peakCalls = 0;
-    const task = await runtime.createTask({ workspace, workspaceKind: 'conversation', providers: [provider.id], objective: 'Conclave smoke', effort: 'fast', generation: { temperature: 0 },
+    const task = await runtime.createTask({ workspace, workspaceKind: 'conversation', providers: [provider.id], objective: solo ? mission : 'Conclave smoke', effort: 'fast', generation: { temperature: 0 },
       policy: { mode: 'ask', maxCalls: 25, maxAttempts: 0, learning: false, autoContinue: false }, execution: { enabled: false },
       permissionRules: [{ tool: '*', action: 'deny' }, ...['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'git.diff', 'git.log', 'memory.search'].map(tool => ({ tool, action: 'allow' }))] });
-    runtime.store.updateTask(task.id, current => { current.status = 'waiting_input'; current.conclaveState = { autonomy: 'sovereign' }; return current; });
+    if (!solo) runtime.store.updateTask(task.id, current => { current.status = 'waiting_input'; current.conclaveState = { autonomy: 'sovereign' }; return current; });
     const start = performance.now();
     const deadline = setTimeout(() => runtime.runs.get(task.id)?.controller.abort(), 240000);
     let result;
     try {
-      result = await runtime.startConclaveRun(task.id, {
-        mission: `${scenario.mission} Each specialist should read the supplied file, then give a brief evidence-backed response (at most 150 words). Final output at most 250 words. No web, edits, shell, or delegation. Label unexecuted checks NOT RUN. Do not claim tests passed.`,
-        workflowId: workflow.id, workflowAssignments: Object.fromEntries(workflow.slots.map(s => [s.id, provider.id])),
+      if (solo) await runtime.run(task.id);
+      else result = await runtime.startConclaveRun(task.id, {
+        mission,
+        ...(compare && workflow.id === 'lead-team' ? { specialistCount: 2 } : {}),
+        workflowId: workflow.id, workflowAssignments: Object.fromEntries(workflow.slots.filter(s => !compare || s.id !== 'specialist-3').map(s => [s.id, provider.id])),
       }).promise;
     } finally { clearTimeout(deadline); }
     const final = runtime.getTask(task.id);
     const entries = final.conclaveState?.blackboard || [];
-    const text = result?.text || '';
-    const expectedRoles = workflow.rounds.flatMap(r => r.roles);
     const events = runtime.store.getEvents(task.id);
-    const workers = events.filter(e => e.type === 'subagent.completed').map(e => ({ role: e.data.role, ok: e.data.ok, tools: e.data.tools, files: e.data.files }));
+    const text = solo ? events.findLast(e => e.type === 'model.response')?.data.response?.text || '' : result?.text || '';
+    const expectedRoles = solo ? [] : workflow.rounds.flatMap(r => r.roles).filter(id => !compare || id !== 'specialist-3');
+    const workers = events.filter(e => e.type === 'subagent.completed').map(e => ({ role: e.data.role, ok: e.data.ok, tools: e.data.tools, files: e.data.files, readPaths: e.data.readPaths }));
     const assertions = {
-      completed: final.status === 'completed' && result?.outcome === 'succeeded',
+      completed: final.status === 'completed' && (solo ? final.completionKind === 'answered' : result?.outcome === 'succeeded'),
       roles: expectedRoles.every(role => entries.filter(e => e.role === role && e.ok).length === 1) && entries.length === expectedRoles.length,
-      everyRoleReadEvidence: expectedRoles.every(role => workers.some(w => w.role === role && w.tools?.includes('repo.read') && w.files?.includes(scenario.file))),
+      withinBudget: final.calls <= 25 && physicalCalls.length <= 25,
+      everyRoleReadEvidence: solo ? runtime.getOperations(task.id).some(op => op.name === 'repo.read' && op.status === 'succeeded' && op.args?.path === scenario.file) : expectedRoles.every(role => workers.some(w => w.role === role && w.readPaths?.includes(scenario.file))),
       oneGenerationAtATime: peakCalls === 1,
       noMutation: (await fs.readFile(path.join(workspace, scenario.file), 'utf8')) === scenario.contents && (await fs.readdir(workspace)).length === 1,
-      oneFinalPass: physicalCalls.filter(c => c.method === 'draft').length === 1,
+      oneFinalPass: solo ? workers.length === 0 : physicalCalls.filter(c => c.method === 'draft').length === 1,
       checksNotRun: /NOT RUN/i.test(text),
+      ...(compare ? { withinWordLimit: text.trim().split(/\s+/).length <= 250 } : {}),
       expectedContent: scenario.expected.every(check => check.pattern.test(text)),
     };
-    const item = { preset: workflow.id, task: scenario.id, taskId: task.id, ms: Math.round(performance.now() - start),
+    const item = { attempt: round + 1, preset: workflow.id, task: scenario.id, taskId: task.id, ms: Math.round(performance.now() - start),
       status: final.status, outcome: result?.outcome, blocker: final.blocker, assertions, pass: Object.values(assertions).every(Boolean),
       contentChecks: scenario.expected.map(check => ({ label: check.label, pass: check.pattern.test(text) })),
       calls: final.calls, peakCalls, physicalCalls, workers, entries, final: text };
@@ -97,4 +122,4 @@ try {
   await runtime.close(); await save();
   console.log(`Report: ${reportPath}`);
 }
-if (report.cases.length !== (selectedCase ? 1 : 9) || report.cases.some(c => !c.pass)) process.exitCode = 1;
+if (report.cases.length !== (selectedCase ? repeats : schedule.length) || report.cases.some(c => !c.pass)) process.exitCode = 1;

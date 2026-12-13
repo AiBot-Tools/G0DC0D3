@@ -257,6 +257,12 @@ export async function handleProviderRoutes({
     send(res, 200, { ...result, localProviders: localProviders.list(), providers: [...providers.values()].map(({ id: pid, label: plabel, kind, available = true, accounting, tier: ptier = 'standard' }) => ({ id: pid, label: plabel, kind, available, accounting, tier: ptier })) });
     return true;
   }
+  if (req.method === 'POST' && url.pathname === '/api/providers/local/check') {
+    const { id } = await readBody(req);
+    const result = await localProviders.check(id, key => runtime._privacyFilteredProviders().has(key));
+    send(res, 200, result);
+    return true;
+  }
   if (req.method === 'POST' && url.pathname === '/api/providers/local/discover') {
     const body = await readBody(req);
     const result = await localProviders.discover({

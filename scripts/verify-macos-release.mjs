@@ -20,6 +20,12 @@ try {
   attached = true;
   const app = path.join(mount, 'G0DM0D3.app');
   await exec('codesign', ['--verify', '--deep', '--strict', app]);
+  await exec('xcrun', ['stapler', 'validate', app]);
+  const arch = dmg.endsWith('-arm64.dmg') ? 'arm64' : dmg.endsWith('-x64.dmg') ? 'x86_64' : null;
+  if (!arch) throw new Error('Unrecognized macOS package architecture.');
+  for (const binary of ['MacOS/G0DM0D3', 'Resources/node']) {
+    await exec('lipo', [path.join(app, 'Contents', binary), '-verify_arch', arch]);
+  }
   const details = await exec('codesign', ['-dvv', app]);
   const identity = verifyMacAppSignature(details.stdout + '\n' + details.stderr, { expectedTeamId: process.env.APPLE_TEAM_ID });
   await exec('spctl', ['--assess', '--type', 'execute', app]);

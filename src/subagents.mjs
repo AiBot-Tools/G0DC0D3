@@ -1414,6 +1414,12 @@ export async function runSpecialistSubagent({
   const session = await createSubagentSession({ runtime, parentTask, role, prompt, modelHint, mode, workerId, strictRoute, builtinOnly, attachments });
   try {
     const result = await driveSubagentSession(session, { runtime, parentTask, maxTurns, signal, onProgress });
+    if (builtinOnly) {
+      // toolsUsed and filesTouched also include failed attempts and directory listings.
+      result.readPaths = [...new Set(session.history
+        .filter(e => e.type === 'tool.completed' && e.data.name === 'repo.read' && e.data.status === 'succeeded')
+        .map(e => e.data.args?.path).filter(Boolean))].slice(0, 24);
+    }
     return retainSession ? { result, session } : result;
   } finally {
     if (!retainSession) await cleanupSubagentWorktree(session);

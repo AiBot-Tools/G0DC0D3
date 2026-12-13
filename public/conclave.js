@@ -24,6 +24,7 @@
   const chamberNoteDraftKey = (sectionId, scope = chamberDraftScope()) => `${scope}::${sectionId}`;
   let activeTemplateId = null;
   let forceShowLaunchpad = false;
+  let openedFromSidebar = false;
 
 
   let isOpenState = false;
@@ -190,7 +191,7 @@
         <span class="conclave-mode-pill" id="conclave-mode-pill">Standby</span>
         <div class="conclave-stat"><span class="conclave-stat-label">Active</span><strong id="conclave-stat-active">0</strong></div>
         <div class="conclave-stat"><span class="conclave-stat-label">Done</span><strong id="conclave-stat-done">0</strong></div>
-        <div class="conclave-stat"><span class="conclave-stat-label">Calls</span><strong id="conclave-stat-calls">0</strong></div>
+        <div class="conclave-stat"><span class="conclave-stat-label" id="conclave-calls-label">Calls</span><strong id="conclave-stat-calls">0</strong></div>
         <div class="conclave-stat"><span class="conclave-stat-label">Overlaps</span><strong id="conclave-stat-conflicts">0</strong></div>
         <div class="conclave-stat hidden" id="conclave-stat-cost-wrap"><span class="conclave-stat-label">Cost</span><strong id="conclave-stat-cost">$0.000</strong></div>
       </div>
@@ -258,7 +259,7 @@
             <span><i class="p-dot p-dot-amber"></i>Tool</span>
             <span><i class="p-dot p-dot-gold"></i>GODMODƎ</span>
             <span><i class="p-dot p-dot-sage"></i>Completed</span>
-            <span class="conclave-legend-hint">Select a worker below to inspect or steer</span>
+            <span class="conclave-legend-hint">Select a worker to inspect or steer</span>
           </div>
         </section>
         <section class="conclave-view conclave-cards-view hidden" id="conclave-view-cards" role="tabpanel" aria-labelledby="conclave-tab-cards"></section>
@@ -277,18 +278,37 @@
             <strong id="pi-model">Model</strong>
             <span class="conclave-status-pill" id="pi-status">Streaming</span>
           </div>
-          <button type="button" class="icon-button" id="pi-close" aria-label="Close worker inspector">${CLOSE_SVG}</button>
+          <div class="ct-actions">
+            <button type="button" class="button button-secondary hidden" id="pi-control"></button>
+            <button type="button" class="button button-secondary hidden" id="pi-delegate" aria-expanded="false" aria-controls="pi-handoff">Delegate</button>
+            <button type="button" class="icon-button" id="pi-close" aria-label="Close worker inspector">${CLOSE_SVG}</button>
+          </div>
         </header>
         <div class="conclave-inspector-meta" id="pi-meta"></div>
         <div class="conclave-inspector-files hidden" id="pi-files"></div>
-        <pre class="conclave-inspector-output" id="pi-output"></pre>
+        <div class="conclave-inspector-output" id="pi-output" tabindex="0" role="region" aria-label="Worker conversation"></div>
+        <div class="ct-handoff hidden" id="pi-handoff">
+          <label for="pi-recipient">Delegate to</label>
+          <select id="pi-recipient"></select>
+          <span id="pi-sharing"></span>
+          <button type="button" id="pi-transfer" class="button button-primary hidden">Delegate &amp; resume</button>
+        </div>
+        <div id="pi-cost" class="cwf-status hidden"></div>
         <form class="conclave-steer-form" id="pi-steer-form" autocomplete="off">
           <input type="text" id="pi-steer-input" placeholder="Steer this worker or redirect its focus…" aria-label="Steer worker" maxlength="1000">
           <button type="submit" class="button button-primary">Steer</button>
+          <button type="button" class="button button-secondary hidden" id="pi-retry">Retry</button>
         </form>
       </section>
     `;
 
+    window.G0DWorkerThread.bind(dock, correctReport, async (worker, action, providerId) => {
+      const taskId = currentTaskId;
+      if (taskId !== window.G0DApp?.getSelectedId() || selectedWorkerId !== worker.workerId || demoMode) return;
+      const { crewId, workerId, epoch } = worker;
+      await crewAction(action, { crewId, workerId, epoch, providerId });
+      if (currentTaskId === taskId) await loadSnapshot(taskId);
+    });
     // Wire left-edge drag-to-resize handle for Conclave dock
     (() => {
       const handle = dock.querySelector('#conclave-resize-handle');
@@ -432,6 +452,25 @@
       if (e.target.closest('#conclave-close')) { close(); return; }
       if (e.target.closest('#conclave-expand')) { toggleExpand(); return; }
       if (e.target.closest('#pi-close')) { selectWorker(null); return; }
+      const report = e.target.closest('[data-team-worker]');
+      if (report) { selectWorker(report.dataset.teamWorker); return; }
+      if (e.target.closest('[data-team-reuse]')) {
+        const cs = data?.conclaveSession;
+        if (cs?.workflowId === 'lead-team' && window.G0DConclaveWorkflows?.reuseTeam(cs.specialists)) {
+          selectWorker(null);
+          forceShowLaunchpad = true;
+          renderAll();
+          dock.querySelector('#conclave-mission-input')?.focus();
+        }
+        return;
+      }
+      if (e.target.closest('#pi-retry')) { void correctReport('retry'); return; }
+      if (e.target.closest('[data-team-synthesize]')) { void correctReport('synthesize'); return; }
+      const crewLaunch = e.target.closest('[data-crew-launch]');
+      if (crewLaunch) { void startCodingCrew(crewLaunch); return; }
+      if (e.target.closest('[data-stage-review]')) { if (currentTaskId === window.G0DApp?.getSelectedId()) void openCrewReview(); return; }
+      const control = e.target.closest('[data-stage-crew]');
+      if (control && currentTaskId === window.G0DApp?.getSelectedId()) { void crewAction(control.dataset.stageCrew); return; }
       if (e.target.closest('#conclave-demo-btn')) { forceShowLaunchpad = false; toggleDemo(); return; }
       if (e.target.closest('#chamber-preview-btn')) {
         forceShowLaunchpad = false;
@@ -610,8 +649,8 @@
       if (formLaunch) { deployFormation(formLaunch.dataset.formationLaunch); return; }
       const formDel = e.target.closest('[data-formation-delete]');
       if (formDel) { e.stopPropagation(); deleteFormation(formDel.dataset.formationDelete); return; }
-      const adoptBtn = e.target.closest('[data-diff-adopt]');
-      if (adoptBtn) { adoptDiffCandidate(adoptBtn.dataset.diffWt, adoptBtn.dataset.diffAdopt); return; }
+      const review = e.target.closest('[data-diff-review]');
+      if (review) { reviewPatch(review.dataset.diffWt, review.dataset.diffReview); return; }
       const cardBtn = e.target.closest('[data-conclave-select]');
       if (cardBtn) { selectWorker(cardBtn.dataset.conclaveSelect); return; }
       const tickerRow = e.target.closest('[data-ticker-select]');
@@ -819,6 +858,11 @@
       const input = dock.querySelector('#pi-steer-input');
       const msg = (input?.value || '').trim();
       if (!msg || !selectedWorkerId) return;
+      if (e.target.dataset.report === 'true') {
+        const to = window.G0DWorkerThread.recipient();
+        await correctReport(to ? 'delegate' : 'followup', msg, to);
+        return;
+      }
       if (demoMode) {
         const w = (data?.workers || []).find(x => x.workerId === selectedWorkerId);
         if (w) {
@@ -846,13 +890,15 @@
         const json = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(json.error || 'Failed to steer worker.');
         if (taskId === currentTaskId && !demoMode) {
-          input.value = '';
-          if (json.conclave) { data = json.conclave; renderAll(); }
+          if (workerId === selectedWorkerId && input.value.trim() === msg) input.value = '';
+          await loadSnapshot(taskId);
         }
-        if (typeof window.toast === 'function') {
+        const showingReceipt = json.target === 'crew_worker' && workerId === selectedWorkerId && taskId === currentTaskId
+          && data?.workers.some(w => w.workerId === workerId && w.steerState);
+        if (!showingReceipt && typeof window.toast === 'function') {
           window.toast(json.target === 'note'
             ? `Recorded note for ${workerId} (worker is no longer active).`
-            : `Steer sent to ${workerId}.`);
+            : json.state === 'queued' ? 'Instruction queued for the worker’s next turn.' : 'Instruction sent.');
         }
       } catch (err) {
         if (typeof window.toast === 'function') window.toast(err.message || 'Steer failed.');
@@ -1072,14 +1118,9 @@
     dock.querySelector('#conclave-view-timeline')?.classList.toggle('hidden', activeLens !== 'timeline');
     dock.querySelector('#conclave-view-roster')?.classList.toggle('hidden', activeLens !== 'roster');
     dock.querySelector('#conclave-view-ranks')?.classList.toggle('hidden', activeLens !== 'ranks');
-    if (activeLens === 'chamber') renderChamber();
-    if (activeLens === 'stage') { drawStage(); startLoop(); }
-    if (activeLens === 'cards') renderCards();
-    if (activeLens === 'timeline') drawTimeline();
-    renderLiveTicker();
     if (activeLens === 'roster') loadRoster();
     if (activeLens === 'ranks') loadLeaderboard();
-    updateReplayBar();
+    renderAll();
   }
 
   function selectWorker(workerId) {
@@ -1087,18 +1128,41 @@
     const inspector = document.getElementById('conclave-inspector');
     const wasInInspector = Boolean(inspector && inspector.contains(document.activeElement));
     selectedWorkerId = workerId || null;
+    const field = document.getElementById('pi-steer-input');
+    if (field && prevWorkerId !== selectedWorkerId) field.value = '';
     renderInspector();
     renderLiveTicker();
     if (activeLens === 'stage') drawStage();
     if (activeLens === 'cards') renderCards();
     if (!selectedWorkerId && wasInInspector && prevWorkerId) {
       const dock = dockEl();
-      const target = dock?.querySelector(`[data-conclave-select="${CSS.escape(prevWorkerId)}"], [data-ticker-select="${CSS.escape(prevWorkerId)}"]`);
+      const target = dock?.querySelector(`[data-team-worker="${CSS.escape(prevWorkerId)}"], [data-conclave-select="${CSS.escape(prevWorkerId)}"], [data-ticker-select="${CSS.escape(prevWorkerId)}"]`);
       target?.focus();
     }
   }
 
-  function canReplay(src = data) {
+  // Stage follows the latest guided run. Cards and Timeline keep the whole chat.
+  function stageSnapshot() {
+    const cs = data?.conclaveSession;
+    if (activeLens === 'stage' && data?.mode === 'crew' && !demoMode) {
+      return { ...data, workers: data.workers.filter(w => w.kind === 'crew'), scopedCrew: true };
+    }
+    if (activeLens !== 'stage' || data?.mode !== 'swarm' || !cs?.workflowId || !cs.runId || demoMode) return data;
+    const all = data.workers || [];
+    if (!cs.active && all.findLast(w => w.kind !== 'crew')?.conclaveRunId !== cs.runId) return data;
+    if (all.some(w => w.conclaveRunId !== cs.runId && statusInfo(w.status).active)) return data;
+    const current = all.filter(w => w.conclaveRunId === cs.runId);
+    if (cs.workflowId !== 'lead-team') return { ...data, workers: current, scopedRun: true };
+    // Earlier attempts remain on Timeline. A failed follow-up keeps the good report on Stage.
+    const workers = cs.specialists.map(s => {
+      const report = cs.blackboard.find(e => e.role === s.slug);
+      return current.findLast(w => w.role === s.slug && w.canPause && statusInfo(w.status).active)
+        || current.find(w => w.workerId === report?.workerId) || current.findLast(w => w.role === s.slug);
+    }).filter(Boolean);
+    return { ...data, workers, scopedRun: true };
+  }
+
+  function canReplay(src = stageSnapshot()) {
     if (!src) return false;
     if (src.mode === 'arena' && src.arena?.status === 'completed') return true;
     if ((src.workers || []).length > 0 && (src.stats?.activeWorkers || 0) === 0) return true;
@@ -1137,7 +1201,7 @@
       if (replayProgress >= 100 && !replayPlaying) {
         timeEl.textContent = 'DONE · 4×';
       } else {
-        const span = computeReplaySpanMs(data);
+        const span = computeReplaySpanMs(stageSnapshot());
         timeEl.textContent = `${fmtMs((replayProgress / 100) * span)} / ${fmtMs(span)} · 4×`;
       }
     }
@@ -1172,7 +1236,7 @@
     return Math.max(1200, maxT - minT);
   }
 
-  function getEffectiveData() {
+  function getEffectiveData(data = stageSnapshot()) {
     if (!data || !canReplay(data) || (replayProgress >= 100 && !replayPlaying)) return data;
     const frac = Math.max(0, Math.min(1, replayProgress / 100));
     if (data.mode === 'arena' && data.arena) {
@@ -1236,7 +1300,7 @@
       const dt = Math.min(0.05, Math.max(0, (now - lastFrameMs) / 1000));
       lastFrameMs = now;
       if (replayPlaying) {
-        const spanSec = Math.max(1.2, computeReplaySpanMs(data) / 1000);
+        const spanSec = Math.max(1.2, computeReplaySpanMs(stageSnapshot()) / 1000);
         const speedPctPerSec = Math.max(18, Math.min(55, (400 / spanSec)));
         replayProgress = Math.min(100, replayProgress + dt * speedPctPerSec);
         if (replayProgress >= 100) replayPlaying = false;
@@ -1258,6 +1322,7 @@
   }
 
   function open(options = {}) {
+    if (!isOpenState) openedFromSidebar = Boolean(options.fromSidebar);
     const dock = ensureShell();
     if (!dock) return;
     // Hide all other right-hand docks cleanly so split-screen never collides
@@ -1273,10 +1338,25 @@
     document.body.classList.add('conclave-open');
     if (options.lens) setLens(options.lens);
     if (options.demo) startDemo(options.demoTick ?? 1);
-    else if (currentTaskId && !demoMode) loadSnapshot(currentTaskId);
-    else renderAll();
+    else if (currentTaskId && !demoMode) {
+      const taskId = currentTaskId;
+      void loadSnapshot(taskId).then(() => {
+        if (!options.workerId || taskId !== currentTaskId || !isOpenState || demoMode) return;
+        if (!data?.workers?.some(w => w.workerId === options.workerId)) {
+          window.toast?.('This worker is outside the recent activity window.');
+          return;
+        }
+        if (!stageSnapshot().workers.some(w => w.workerId === options.workerId)) setLens('timeline');
+        selectWorker(options.workerId);
+        document.getElementById('pi-close')?.focus({ preventScroll: true });
+      });
+    } else renderAll();
     updateHeaderBadge();
     startLoop();
+    if (options.focus) {
+      const input = document.getElementById('conclave-mission-input');
+      (input?.getClientRects().length ? input : document.getElementById('conclave-close'))?.focus({ preventScroll: true });
+    }
   }
 
   function close() {
@@ -1301,7 +1381,10 @@
     }
     document.body.classList.remove('conclave-open');
     updateHeaderBadge();
-    if (wasInDock) document.getElementById('conclave-toggle-btn')?.focus();
+    if (wasInDock) {
+      const sidebar = openedFromSidebar && document.getElementById('conclave-sidebar-btn');
+      (sidebar && sidebar.getClientRects().length && !sidebar.closest('[inert]') ? sidebar : document.getElementById('conclave-toggle-btn'))?.focus();
+    }
   }
 
   function toggle(options = {}) {
@@ -1317,7 +1400,15 @@
     const badge = btn.querySelector('.conclave-btn-count');
     if (!badge) return;
     const active = data?.stats?.activeWorkers || 0;
-    const total = data?.stats?.totalWorkers || (data?.arena?.contenders?.length || 0);
+    const nav = document.getElementById('conclave-sidebar-btn');
+    nav?.setAttribute('aria-expanded', String(isOpenState));
+    const count = document.getElementById('conclave-nav-count');
+    if (count) {
+      count.textContent = active ? String(active) : '';
+      count.classList.toggle('hidden', !active);
+    }
+    const view = stageSnapshot();
+    const total = view?.scopedRun || view?.scopedCrew ? view.workers.length : data?.stats?.totalWorkers || (data?.arena?.contenders?.length || 0);
     btn.classList.toggle('is-active-swarm', active > 0);
     if (active > 0) {
       badge.textContent = String(active);
@@ -1467,6 +1558,47 @@
       castAbortController = null;
     }
     castBusy = false;
+  }
+
+  async function startCodingCrew(button) {
+    const taskId = currentTaskId;
+    if (demoMode || !taskId || taskId !== window.G0DApp?.getSelectedId() || button.disabled) return;
+    button.disabled = true;
+    try {
+      const setup = window.G0DConclaveWorkflows.getCrew(taskId);
+      if (!setup || !await crewAction('start', setup) || currentTaskId !== taskId) return;
+      forceShowLaunchpad = false;
+      if (isExpanded) toggleExpand();
+      await loadSnapshot(taskId);
+    } catch (err) { window.toast?.(err.message); }
+    finally { button.disabled = false; }
+  }
+
+  async function correctReport(action, message = '', targetWorkerId) {
+    const taskId = currentTaskId;
+    const cs = data?.conclaveSession;
+    const liveControl = cs?.active && ['pause', 'resume'].includes(action);
+    if (!taskId || !(cs?.canCorrect || liveControl) || demoMode || pendingActions.has('correct')) return;
+    const workerId = action === 'synthesize' ? undefined : selectedWorkerId;
+    pendingActions.add('correct');
+    renderAll();
+    try {
+      await api(`/api/tasks/${encodeURIComponent(taskId)}/conclave/correct`, {
+        method: 'POST', body: JSON.stringify({ action, message, workerId, targetWorkerId, runId: cs.runId, revision: cs.revision }),
+      });
+      if (taskId !== currentTaskId || demoMode) return;
+      if (workerId && selectedWorkerId === workerId) {
+        const input = document.getElementById('pi-steer-input');
+        if (input.value.trim() === message) input.value = '';
+        if (targetWorkerId && data?.conclaveSession?.runId === cs.runId) selectWorker(targetWorkerId);
+      }
+      replayProgress = 100;
+      replayPlaying = false;
+    } catch (err) { window.toast?.(err.message); }
+    finally {
+      pendingActions.delete('correct');
+      if (taskId === currentTaskId && !demoMode) await loadSnapshot(taskId);
+    }
   }
 
   async function launchConclaveFromPad({ autoSend = true, useWorkflow = true } = {}) {
@@ -1845,9 +1977,9 @@
             ? '★ MVP'
             : st.label;
       const thought = String(wk.streamTail || wk.summary || wk.prompt || 'Waiting for an update…').replace(/\s+/g, ' ').slice(0, 88);
-      return `<button type="button" class="plt-row tone-${st.tone} ${isSel ? 'is-selected' : ''}" data-ticker-select="${esc(wk.workerId)}" aria-pressed="${isSel}" title="Click to inspect &amp; steer ${esc(wk.role)}">
+      return `<button type="button" class="plt-row tone-${st.tone} ${isSel ? 'is-selected' : ''}" data-ticker-select="${esc(wk.workerId)}" aria-pressed="${isSel}" title="Inspect ${esc(wk.displayName || wk.role)}">
         <i class="plt-dot ${st.active ? 'is-pulsing' : ''}"></i>
-        <span class="plt-role">${esc(wk.role)}</span>
+        <span class="plt-role">${esc(wk.displayName || wk.role)}</span>
         <span class="plt-phase">${esc(actionBadge)}</span>
         <span class="plt-thought">${esc(thought)}</span>
         <span class="plt-time">${fmtMs(wk.durationMs)}</span>
@@ -1858,6 +1990,12 @@
     el.dataset.lastHtml = html;
     el.innerHTML = html;
     if (focusedId) [...el.querySelectorAll('[data-ticker-select]')].find(button => button.dataset.tickerSelect === focusedId)?.focus({ preventScroll: true });
+  }
+
+  function reviewPatch(worktreeId, candidateId) {
+    const task = window.G0DApp?.getSelectedData?.()?.task;
+    if (demoMode || !task || task.id !== currentTaskId || data?.worktreeRace?.worktreeId !== worktreeId) return;
+    void window.reviewChatPatch?.(task, worktreeId, candidateId);
   }
 
   function renderDiffActionsBar() {
@@ -1871,41 +2009,29 @@
       return;
     }
     const applied = race.appliedCandidateId;
-    const html = `<div class="pda-head"><strong>Code Diff Race</strong><span>${esc(race.repository)} · ${esc(race.branch)}</span>${race.lastCheck ? `<span class="conclave-status-pill tone-${race.lastCheck.ok ? 'sage' : 'coral'}">${race.lastCheck.ok ? 'Checks ✓' : 'Checks ✗'}</span>` : ''}</div><div class="pda-btns">${race.candidates.map(c => {
+    const html = `<div class="pda-head"><strong>Code Diff Race</strong><span>${esc(race.repository)} · ${esc(race.branch)}</span>${applied && race.lastCheck ? `<span class="conclave-status-pill tone-${race.lastCheck.ok ? 'sage' : 'coral'}">${race.lastCheck.ok ? 'Checks ✓' : 'Checks ✗'}</span>` : ''}</div><div class="pda-btns">${race.candidates.map(c => {
       const isApplied = applied === c.id;
-      const canAdopt = c.status === 'ready' && !applied;
-      return `<button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'} pda-btn" data-diff-wt="${esc(race.worktreeId)}" data-diff-adopt="${esc(c.id)}" ${canAdopt ? '' : 'disabled'}>${isApplied ? '✓ Adopted' : c.status === 'failed' ? '✗ Failed' : `✓ Adopt ${esc(c.slot)} (+${c.additions}/-${c.deletions})`}</button>`;
+      const canReview = c.status === 'ready' || isApplied;
+      return `<button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'} pda-btn" data-diff-wt="${esc(race.worktreeId)}" data-diff-review="${esc(c.id)}" ${canReview ? '' : 'disabled'}>${isApplied ? 'Applied' : c.status === 'failed' ? 'Unavailable' : `${canReview ? 'Review' : 'Waiting for'} ${esc(c.slot)} (+${c.additions}/-${c.deletions})`}</button>`;
     }).join('')}</div>`;
     if (bar.dataset.lastHtml === html) return;
     bar.dataset.lastHtml = html;
     bar.innerHTML = html;
   }
 
-  async function adoptDiffCandidate(worktreeId, candidateId) {
-    if (!worktreeId || !candidateId) return;
-    try {
-      const res = await fetch(`/api/worktrees/${encodeURIComponent(worktreeId)}/apply`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },
-        body: JSON.stringify({ candidateId }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Could not apply patch.');
-      if (typeof window.toast === 'function') window.toast('✓ Winner patch adopted cleanly into worktree!');
-      if (currentTaskId) await loadSnapshot(currentTaskId);
-      if (typeof window.refresh === 'function') window.refresh();
-    } catch (err) {
-      if (typeof window.toast === 'function') window.toast(err.message || 'Patch apply failed.');
-    }
-  }
-
   function renderAll() {
     if (!dockEl()?.dataset.conclaveInit) return;
     const mode = data?.mode || 'standby';
     const modeLabels = { arena: 'Conclave Race', crew: 'Coding Crew', swarm: 'Constellation', diff_race: 'Diff Race', standby: 'Standby' };
+    const view = stageSnapshot();
+    if (selectedWorkerId && activeLens === 'stage' && view?.scopedRun &&
+        !view.workers.some(w => w.workerId === selectedWorkerId) &&
+        !data.workers.some(w => w.workerId === selectedWorkerId && w.conclaveRunId === data.conclaveSession.runId)) {
+      selectedWorkerId = null;
+    }
     const pill = document.getElementById('conclave-mode-pill');
     if (pill) {
-      pill.textContent = demoMode ? `${modeLabels[mode] || 'Preview'} · Demo` : (modeLabels[mode] || 'Standby');
+      pill.textContent = demoMode ? `${modeLabels[mode] || 'Preview'} · Demo` : view?.scopedRun ? 'This run' : (modeLabels[mode] || 'Standby');
       pill.className = `conclave-mode-pill mode-${mode}`;
     }
     const sub = document.getElementById('conclave-subtitle');
@@ -1916,7 +2042,8 @@
     }
     const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
     setT('conclave-stat-active', data?.stats?.activeWorkers ?? 0);
-    setT('conclave-stat-done', data?.stats?.completedWorkers ?? 0);
+    setT('conclave-stat-done', view?.scopedRun || view?.scopedCrew ? view.workers.filter(w => w.status === 'completed').length : data?.stats?.completedWorkers ?? 0);
+    setT('conclave-calls-label', view?.scopedRun ? 'Chat calls' : 'Calls');
     setT('conclave-stat-calls', data?.stats?.totalCalls ?? 0);
     setT('conclave-stat-conflicts', data?.fileConflicts?.length ?? 0);
 
@@ -1969,13 +2096,40 @@
     const roundBanner = document.getElementById('conclave-round-banner');
     if (roundBanner) {
       const cs = data?.conclaveSession;
-      const showRound = Boolean(cs && activeLens === 'stage' && !forceShowLaunchpad && !demoMode);
-      roundBanner.classList.toggle('hidden', !showRound);
-      if (showRound) {
-        const html = `<span class="crb-badge">✦ ${esc(cs.modeLabel || cs.mode)}</span><strong class="crb-phase">${esc(cs.phase || `Round ${cs.round}/${cs.totalRounds}`)}</strong><span class="crb-count">${esc((cs.blackboard || []).length)} blackboard notes</span>`;
+      const showRound = Boolean(cs && (!cs.workflowId || view?.scopedRun) && activeLens === 'stage' && !forceShowLaunchpad && !demoMode);
+      const crew = mode === 'crew' && activeLens === 'stage' && !forceShowLaunchpad && !demoMode && data?.crew;
+      roundBanner.classList.toggle('hidden', !showRound && !crew);
+      if (crew) {
+        const action = crew.status === 'ready' ? '<button type="button" class="button button-primary" data-stage-review>Review changes</button>'
+          : crew.status === 'paused' ? '<button type="button" class="button button-secondary" data-stage-crew="resume">Resume</button>'
+          : ['running', 'preparing', 'verifying'].includes(crew.status) ? '<button type="button" class="button button-secondary" data-stage-crew="pause">Pause</button>' : '';
+        const html = `<strong>Isolated coding crew</strong><span>${esc(crew.status)} · ${crew.calls}/${crew.maxCalls} calls</span>${action}`;
+        if (roundBanner.dataset.lastHtml !== html) { roundBanner.dataset.lastHtml = html; roundBanner.innerHTML = html; }
+      } else if (showRound) {
+        const notes = cs.blackboard || [];
+        const team = cs.workflowId === 'lead-team';
+        const reports = notes.filter(e => e.kind === 'report' && e.ok && !e.paused).length;
+        const held = notes.filter(e => e.paused).length;
+        const count = team ? `${reports}/${cs.specialists.length - 1} ${cs.specialists.length === 2 ? 'report' : 'reports'}` : `${notes.length} blackboard notes`;
+        const roles = team ? cs.specialists.map(s => {
+          const entry = notes.find(e => e.role === s.slug);
+          const worker = view.workers.find(w => w.role === s.slug);
+          const status = worker?.canPause ? 'Working' : entry?.paused ? 'Paused' : entry ? (entry.ok ? (s.slug === 'lead' ? 'Planned' : 'Reported') : 'Failed')
+            : worker ? statusInfo(worker.status).label : cs.active || cs.pendingGate ? 'Pending' : 'No report';
+          const model = worker?.modelLabel || entry?.modelLabel;
+          const title = [s.displayName || s.name, model, status].filter(Boolean).join(' · ');
+          const label = `<i aria-hidden="true">${status === 'Paused' ? 'Ⅱ' : status === 'Failed' ? '!' : entry?.ok && !worker?.canPause ? '✓' : '·'}</i> ${esc(s.displayName || s.name)}${model ? '<b>' + esc(model) + '</b>' : ''}`;
+          return worker ? `<button type="button" data-team-worker="${esc(worker.workerId)}" title="${esc(title)}" aria-label="${esc(title)}" data-state="${status}" aria-pressed="${worker.workerId === selectedWorkerId}">${label}</button>` : `<span>${label}</span>`;
+        }).join('') : '';
+        const reuse = team && cs.canCorrect ? '<button type="button" class="button button-quiet" data-team-reuse>Reuse team</button>' : '';
+        const synth = team && cs.canCorrect && !held && cs.needsSynthesis && reports
+          ? `<button type="button" class="button button-primary" data-team-synthesize ${!cs.remainingCalls || pendingActions.has('correct') ? 'disabled' : ''}>Update lead answer · 1 call</button><span>${cs.remainingCalls} left</span>` : '';
+        const html = `<span class="crb-badge">✦ ${esc(cs.modeLabel || cs.mode)}</span><strong class="crb-phase">${esc(held && !cs.active ? 'Select a paused specialist to resume' : cs.phase || `Round ${cs.round}/${cs.totalRounds}`)}</strong><span class="crb-count">${esc(count)}</span>${roles ? `<div class="crb-team">${roles}</div>` : ''}${synth}${reuse}`;
         if (roundBanner.dataset.lastHtml !== html) {
+          const focused = roundBanner.contains(document.activeElement) && document.activeElement?.dataset?.teamWorker;
           roundBanner.dataset.lastHtml = html;
           roundBanner.innerHTML = html;
+          if (focused) roundBanner.querySelector(`[data-team-worker="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
         }
       }
     }
@@ -1984,12 +2138,12 @@
     renderDiffActionsBar();
     renderLiveTicker();
     updateHeaderBadge();
+    renderInspector();
     if (activeLens === 'chamber') renderChamber();
     if (activeLens === 'stage') drawStage();
     if (activeLens === 'cards') renderCards();
     if (activeLens === 'timeline') drawTimeline();
     updateChamberBadge();
-    renderInspector();
     if (shouldAnimate()) startLoop(); else stopLoop();
   }
 
@@ -2232,9 +2386,8 @@
       renderChamber();
       return;
     }
-    if (action === 'adopt') {
-      await adoptDiffCandidate(btn.dataset.chamberWt || '', btn.dataset.chamberCand || '');
-      renderChamber();
+    if (action === 'review-patch') {
+      reviewPatch(btn.dataset.chamberWt, btn.dataset.chamberCand);
       return;
     }
     if (demoMode || !currentTaskId) {
@@ -2378,7 +2531,7 @@
     const workers = data?.workers || [];
     const presenceHtml = workers.slice(0, 5).map(w => {
       const live = ['thinking', 'streaming', 'tool', 'recovering'].includes(w.status);
-      return `<span class="chamber-presence-pill${live ? ' is-live' : ''}"><span class="chamber-presence-dot" aria-hidden="true"></span>${esc(w.role || 'agent')}</span>`;
+      return `<span class="chamber-presence-pill${live ? ' is-live' : ''}"><span class="chamber-presence-dot" aria-hidden="true"></span>${esc(w.displayName || w.role || 'agent')}</span>`;
     }).join('');
 
     // Full-screen Ambient Council Ribbon: visual specialist nodes + live epistemic connection arcs
@@ -2557,7 +2710,7 @@
       const applied = race.appliedCandidateId;
       commitCards(`<div class="conclave-cards-grid">${race.candidates.map(c => {
         const isApplied = applied === c.id;
-        const canAdopt = c.status === 'ready' && !applied;
+        const canReview = c.status === 'ready' || isApplied;
         return `<article class="conclave-card ${isApplied ? 'is-winner' : ''}">
           <header class="conclave-card-head">
             <span class="conclave-role-chip">Patch ${esc(c.slot)}</span>
@@ -2568,7 +2721,7 @@
           ${c.error ? `<p class="conclave-card-tail">${esc(c.error)}</p>` : ''}
           ${c.files?.length ? `<div class="conclave-file-chips">${c.files.slice(0, 4).map(f => `<span class="conclave-file-chip">${esc(f.split('/').pop())}</span>`).join('')}</div>` : ''}
           <footer class="conclave-card-foot">
-            <button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'}" data-diff-wt="${esc(race.worktreeId)}" data-diff-adopt="${esc(c.id)}" ${canAdopt ? '' : 'disabled'}>${isApplied ? '✓ Winner Adopted' : '✓ Adopt Winner Patch'}</button>
+            <button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'}" data-diff-wt="${esc(race.worktreeId)}" data-diff-review="${esc(c.id)}" ${canReview ? '' : 'disabled'}>${isApplied ? 'View applied patch' : 'Review patch'}</button>
           </footer>
         </article>`;
       }).join('')}</div>`);
@@ -2599,7 +2752,7 @@
       return `<article class="conclave-card ${selected ? 'is-selected' : ''} ${w.isMvp ? 'is-winner' : ''} tone-${st.tone}">
         <header class="conclave-card-head">
           <div class="conclave-card-badges">
-            <span class="conclave-role-chip">${esc(w.role)}</span>
+            <span class="conclave-role-chip">${esc(w.displayName || w.role)}</span>
             ${w.isMvp ? '<span class="conclave-mvp-badge">★ MVP</span>' : ''}
           </div>
           <span class="conclave-status-pill tone-${st.tone}">${esc(w.tool && st.active ? w.tool : st.label)}</span>
@@ -2618,19 +2771,57 @@
   function renderInspector() {
     const panel = document.getElementById('conclave-inspector');
     if (!panel) return;
-    const worker = (data?.workers || []).find(w => w.workerId === selectedWorkerId);
-    if (!worker) {
+    let worker = (data?.workers || []).find(w => w.workerId === selectedWorkerId);
+    if (worker && activeLens === 'stage' && worker.conclaveRunId && worker.conclaveRunId === data?.conclaveSession?.runId &&
+        data.conclaveSession.workflowId === 'lead-team') {
+      const latest = stageSnapshot().workers.find(w => w.role === worker.role && w.conclaveRunId === worker.conclaveRunId);
+      if (latest && latest.workerId !== worker.workerId) {
+        worker = latest;
+        selectedWorkerId = latest.workerId;
+      }
+    }
+    const focusThread = Boolean(worker && !forceShowLaunchpad && !demoMode && activeLens === 'stage' &&
+      data?.conclaveSession?.workflowId === 'lead-team' && worker.conclaveRunId === data.conclaveSession.runId);
+    dockEl().classList.toggle('ct-focus', focusThread);
+    if (!worker || forceShowLaunchpad) {
+      window.G0DWorkerThread.clear();
       panel.classList.add('hidden');
       return;
     }
     panel.classList.remove('hidden');
+    dockEl().querySelectorAll('[data-team-worker]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.teamWorker === worker.workerId)));
     const st = statusInfo(worker.status);
     const setT = (id, v) => {
       const el = document.getElementById(id);
       const next = String(v);
       if (el && el.textContent !== next) el.textContent = next;
     };
-    setT('pi-role', worker.role || 'worker');
+    const cs = data?.conclaveSession;
+    const report = !demoMode && cs?.canCorrect && cs.blackboard.find(e => e.workerId === worker.workerId && e.kind === 'report');
+    const form = document.getElementById('pi-steer-form');
+    const input = document.getElementById('pi-steer-input');
+    const submit = form.querySelector('[type="submit"]');
+    const retry = document.getElementById('pi-retry');
+    form.dataset.report = String(Boolean(report));
+    const isTeam = !demoMode && cs?.workflowId === 'lead-team' && worker.conclaveRunId === cs.runId;
+    const readOnly = worker.kind === 'crew' ? !worker.canSteer
+      : isTeam ? report?.paused || (!report && !st.active) : worker.conclaveRunId && !st.active && !demoMode;
+    form.classList.toggle('hidden', readOnly);
+    const disabled = Boolean(report && (!cs.remainingCalls || pendingActions.has('correct')));
+    input.disabled = disabled;
+    input.placeholder = report ? 'Ask this specialist a follow-up…' : 'Steer this worker…';
+    input.setAttribute('aria-label', report ? 'Specialist follow-up' : 'Steer worker');
+    submit.textContent = report ? 'Ask' : 'Steer';
+    submit.disabled = disabled || pendingActions.has('pi-steer');
+    retry.classList.toggle('hidden', !report || report.ok || report.paused);
+    retry.disabled = disabled;
+    const receipt = { queued: 'Instruction queued for the next turn.', applied: 'Instruction added to worker context.', not_applied: 'Worker stopped before the instruction was applied.' }[worker.steerState];
+    document.getElementById('pi-cost').classList.toggle('hidden', !report && !receipt);
+    if (receipt) setT('pi-cost', receipt);
+    if (report) setT('pi-cost', cs.remainingCalls
+      ? `Up to ${Math.min(cs.remainingCalls, 8)} calls · ${cs.remainingCalls} left · Lead answer stays unchanged`
+      : 'No calls left. Increase the chat budget to continue.');
+    setT('pi-role', worker.displayName || worker.role || 'worker');
     setT('pi-model', worker.modelLabel || worker.providerId || 'Auto');
     const stEl = document.getElementById('pi-status');
     if (stEl) {
@@ -2639,7 +2830,7 @@
       const nextCls = `conclave-status-pill tone-${st.tone}`;
       if (stEl.className !== nextCls) stEl.className = nextCls;
     }
-    setT('pi-meta', `${worker.kind === 'crew' ? 'Coding Crew' : worker.viaHarness ? 'External CLI Harness' : 'Specialist Subagent'} · ${worker.calls || 0} calls · ${fmtMs(worker.durationMs)}${worker.approxTokens ? ` · ${fmtTokens(worker.approxTokens)} (${fmtCost(worker.estimatedCostUsd)})` : ''}${worker.isMvp ? ' · ★ MVP' : ''}${worker.tools?.length ? ` · Tools: ${[...new Set(worker.tools)].join(', ')}` : ''}`);
+    setT('pi-meta', `${worker.kind === 'crew' ? 'Coding Crew' : worker.viaHarness ? 'External CLI Harness' : 'Specialist Subagent'} · ${worker.calls || 0} ${worker.calls === 1 ? 'call' : 'calls'} · ${fmtMs(worker.durationMs)}${worker.approxTokens ? ` · ${fmtTokens(worker.approxTokens)} (${fmtCost(worker.estimatedCostUsd)})` : ''}${worker.isMvp ? ' · ★ MVP' : ''}${worker.tools?.length ? ` · Tools: ${[...new Set(worker.tools)].join(', ')}` : ''}`);
     const filesEl = document.getElementById('pi-files');
     if (filesEl) {
       const files = worker.files || [];
@@ -2651,10 +2842,13 @@
       }
     }
     const outEl = document.getElementById('pi-output');
-    const nextOut = String(worker.summary || worker.streamTail || worker.prompt || 'Working…');
+    const response = String(worker.summary || worker.streamTail || worker.prompt || 'Working…');
+    const nextOut = worker.question ? `You · ${worker.question}\n\n${response}` : response;
     const sel = window.getSelection?.();
     const selectingOutput = Boolean(outEl && sel && !sel.isCollapsed && outEl.contains(sel.anchorNode));
-    if (outEl && outEl.textContent !== nextOut && !selectingOutput) outEl.textContent = nextOut;
+    const threaded = window.G0DWorkerThread.render({ taskId: currentTaskId, worker, cs, report, isTeam,
+      active: st.active, demoMode, busy: pendingActions.has('correct'), response });
+    if (!threaded && outEl && outEl.textContent !== nextOut && !selectingOutput) outEl.textContent = nextOut;
   }
 
   const { prepCanvas, drawRoundedRect, drawStage, drawDiffRace, drawArenaRace, drawTimeline } = createStageDrawers({
@@ -2689,6 +2883,8 @@
       fetchToken += 1;
       currentTaskId = nextId;
       selectedWorkerId = null;
+      const steer = document.getElementById('pi-steer-input');
+      if (steer) steer.value = '';
       hoveredWorkerId = null;
       forceShowLaunchpad = false;
       replayPlaying = false;

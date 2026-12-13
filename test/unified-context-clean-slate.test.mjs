@@ -382,13 +382,13 @@ test('Memory 4.0: chat_turns_fts, temporal filtering, 2-hop entity graph, and de
     dbStore.createTask({
       ...baseTask({ id: 't-old', workspace: path.join(dir, 'w1'), status: 'completed', title: 'Old kernel work', objective: 'Old work', createdAt: oldDate, updatedAt: oldDate, lastMessageAt: oldDate }),
     });
-    dbStore.appendEvent('t-old', 'model.response', {
+    dbStore._appendEvent('t-old', 'model.response', {
       response: { type: 'message', text: 'Optimized the WebGPU reduction kernel latency.' },
     }, oldDate);
     dbStore.createTask({
       ...baseTask({ id: 't-yest', workspace: path.join(dir, 'w2'), status: 'completed', title: 'Recent UI work', objective: 'Recent work', createdAt: yestDate, updatedAt: yestDate, lastMessageAt: yestDate }),
     });
-    dbStore.appendEvent('t-yest', 'model.response', {
+    dbStore._appendEvent('t-yest', 'model.response', {
       response: { type: 'message', text: 'Optimized the WebGPU sidebar shader animation.' },
     }, yestDate);
     // Force persisted timestamps for deterministic temporal test

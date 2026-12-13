@@ -671,13 +671,14 @@ export class RuntimeLifecycleMixin {
           .map(([, workerTaskId]) => workerTaskId);
         const steered = [];
         for (const wid of targets) {
-          try { steered.push(await this.queueWorkerSteer(id, wid, message)); } catch {}
+          const receipt = await this.queueWorkerSteer(id, wid, message);
+          if (receipt.target === 'crew_worker') steered.push(receipt);
         }
         if (!steered.length) {
           this.store.appendEvent(id, 'conclave.steered', { workerId: 'crew', message: String(message).slice(0, 500), delivery: 'note' });
           this._emitStream(id, { type: 'conclave.steered', workerId: 'crew', message: String(message).slice(0, 500) });
         }
-        return { task: this.getTask(id), queued: true, steeredCrew: true, steeredCount: steered.length };
+        return { task: this.getTask(id), queued: steered.length > 0, steeredCrew: true, steeredCount: steered.length };
       }
       this.crew.assertIdle(id);
     }
@@ -715,7 +716,7 @@ export class RuntimeLifecycleMixin {
         proposed.deferredMessages = restDeferred;
       }
       checkMessageLimit([...(task.followups || []), ...(proposed.pendingMessages || []), ...(proposed.deferredMessages || [])]);
-      if (!task.fixtureId && !task.policy?.explicitMaxCalls) {
+      if (!task.crewMember && !task.fixtureId && !task.policy?.explicitMaxCalls) {
         const curMax = Number(task.policy?.maxCalls || 0);
         const curCalls = Number(task.calls || 0);
         if (curMax < 10000 && (curMax - curCalls) < 300) {

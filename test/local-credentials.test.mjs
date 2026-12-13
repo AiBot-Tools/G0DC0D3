@@ -111,3 +111,52 @@ test('concurrent register/remove is serialized and a locked store keeps removal 
   assert.equal(f.providers.get(registered.id).available, true);
   assert.equal(f.manager.list().registered.length, 1);
 });
+
+test('saved model check verifies chat and a structured call without executing tools or returning provider content', async t => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-model-test-'));
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  const requests = [];
+  const responses = [];
+  const manager = await createLocalProviderManager({ dataDir, providers: new Map(), fetchImpl: async (url, init) => {
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers.authorization, 'Bearer SYNTHETIC_LOCAL_KEY');
+    requests.push({ url, body: JSON.parse(init.body) });
+    return responses.shift();
+  } });
+  const { entry } = await manager.register({ ...input, baseUrl: 'http://127.0.0.1:1234/v1', stack: 'lmstudio' });
+  const allowed = key => key === entry.id;
+  await assert.rejects(manager.check(entry.id, () => false), { status: 403 });
+  await assert.rejects(manager.check('local:unknown', allowed));
+  assert.equal(requests.length, 0);
+  const reply = message => Response.json({ choices: [{ message }] });
+  const chat = () => reply({ content: 'OK' });
+  const call = (name, args) => reply({ tool_calls: [{ type: 'function', function: { name, arguments: args } }] });
+  responses.push(chat(), call('ping', '{"value":"OK"}'));
+  assert.deepEqual(await manager.check(entry.id, allowed), { chat: true, tools: true, detail: '' });
+  assert.equal(requests.length, 2);
+  for (const { url, body } of requests) {
+    assert.equal(url, entry.baseUrl + '/chat/completions');
+    assert.equal(body.messages.length, 1);
+    assert.equal(body.model, input.model);
+    assert.equal(body.stream, false);
+  }
+  assert.equal(requests[1].body.tools[0].function.name, 'ping');
+  for (const message of [call('other', '{"value":"OK"}'), call('ping', '{'), call('ping', '{"value":"NO"}'), reply({ content: 'ping OK' })]) {
+    responses.push(chat(), message);
+    const result = await manager.check(entry.id, allowed);
+    assert.equal(result.chat, true);
+    assert.equal(result.tools, false);
+  }
+  responses.push(new Response('sensitive provider error', { status: 401 }));
+  const denied = await manager.check(entry.id, allowed);
+  assert.match(denied.detail, /Authentication/);
+  assert.equal(denied.tools, null);
+  assert.doesNotMatch(JSON.stringify(denied), /sensitive|SYNTHETIC/);
+  responses.push(chat());
+  let reads = 0;
+  const revoked = await manager.check(entry.id, () => ++reads < 3);
+  assert.equal(revoked.chat, false);
+  assert.equal(responses.length, 0);
+  await manager.register({ ...input, baseUrl: 'http://127.0.0.1:1234/v1', stack: 'lmstudio', remoteInference: true });
+  await assert.rejects(manager.check(entry.id, allowed), /on-device/);
+});

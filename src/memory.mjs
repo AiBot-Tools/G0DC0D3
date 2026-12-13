@@ -586,6 +586,8 @@ export class MemoryStore {
     }
   }
 
+  /** @param {{title?: string, content?: string, scope?: string, tags?: string[], kind?: string,
+   * importance?: number, confidence?: number, sourceTaskId?: string, checkAdmission?: boolean}} [input] */
   saveMemory({
     title,
     content,

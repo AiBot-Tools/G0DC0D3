@@ -50,7 +50,9 @@ jobs:
             node --check "$f"
           done
           if [ "${{ runner.os }}" != "Windows" ]; then
-            sh -n scripts/build-macos.sh scripts/package-macos.sh scripts/package-linux.sh
+            for script in scripts/build-macos.sh scripts/package-macos.sh scripts/package-linux.sh; do
+              sh -n "$script"
+            done
           fi
 
       - name: Static JSDoc typecheck (zero runtime deps)
@@ -83,6 +85,10 @@ jobs:
 
       - name: Run 20-layer deep browser UX, live thinking & WCAG smoke gauntlet
         run: npm run smoke:deep
+
+      - name: Exercise Conclave entry, routing, delegation and verified review
+        if: runner.os == 'Linux'
+        run: npm run smoke:conclave-workflows
 
       - name: Run self-optimization & overseer benchmark
         run: npm run bench:self-opt

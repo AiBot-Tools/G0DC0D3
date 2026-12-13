@@ -206,3 +206,48 @@ test('runtime rewind, recall health and full Burn Bag use the same derived-data 
   for (const table of ['chat_turns_fts','memory_edges','memory_embeddings']) assert.equal(runtime.store._stmt(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0);
   assert.equal(runtime.memoryRecallStatus.state, 'not_checked');
 });
+
+for (const fallback of [false, true]) test(`labeled recall respects message date, exclusion and deletion (${fallback ? 'fallback' : 'indexed'})`, async t => {
+  const { store } = fixture(t);
+  const nowMs = new Date(2026, 11, 13, 14).getTime();
+  const at = day => new Date(2026, 11, day, 10).toISOString();
+  for (const id of ['saffron', 'teal', 'deleted', 'clean', 'self']) {
+    chat(store, id, { contextMode: id === 'clean' ? 'clean' : 'unified', lastMessageAt: at(13) });
+    store._appendEvent(id, 'model.response', { response: { text: `${id} ledger quasar${id} ${id === 'teal' ? 'ひまわり' : ''}`, internalFence: 'phantomneedle' } }, at(id === 'teal' ? 11 : 12));
+  }
+  store._appendEvent('saffron', 'model.response', { response: { text: 'Recent saffron ledger includes kumquat' } }, at(13));
+  await finishIndex(store);
+  store.purgeTask('deleted');
+  if (fallback) store.hasChatFts = false;
+  else assert.equal(store.hasChatFts, true);
+  const cases = [
+    ['ledger yesterday', ['saffron']], ['ledger 2026-12-11', ['teal']],
+    ['ledger 2026-02-30', []], ['ledger 2027-00-12', []], ['ledger 2026-12-10', []], ['ledger last month', []],
+    ['quasarteal yesterday', []], ['quasarteal', ['teal']], ['ひまわり', ['teal']],
+    ['kumquat yesterday', []], ['kumquat today', ['saffron']], ['quasarself', []],
+    ['quasarclean', []], ['quasardeleted', []], ['phantomneedle', []], ['what did you do', []],
+  ];
+  for (const [query, ids] of cases) {
+    const hits = store.searchPastConversations({ query, nowMs, excludeTaskId: 'self' });
+    assert.deepEqual(hits.map(hit => hit.id), ids, query);
+    if (query === 'ledger yesterday') assert.doesNotMatch(JSON.stringify(hits), /kumquat/);
+  }
+  if (!fallback) assert.notEqual(store.chatRecallStatus.state, 'degraded');
+});
+
+test('date filters use local calendar days, Monday weeks, and real month boundaries', async () => {
+  const { parseTemporalFilter } = await import('../src/recall-time.mjs');
+  const ms = (m, d, h = 0) => new Date(2026, m - 1, d, h).getTime();
+  for (const [month, day] of [[3, 8], [11, 1], [10, 25]]) {
+    const now = ms(month, day + 1, 12);
+    const y = parseTemporalFilter('yesterday', now);
+    assert.equal(y.afterMs, ms(month, day));
+    assert.equal(y.beforeMs, ms(month, day + 1));
+    assert.equal(parseTemporalFilter(`2026-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`, now).beforeMs, y.beforeMs);
+  }
+  const now = ms(3, 11, 11);
+  assert.deepEqual(parseTemporalFilter('last month', now), { afterMs: ms(2, 1), beforeMs: ms(3, 1), label: 'last month' });
+  assert.deepEqual(parseTemporalFilter('last week', now), { afterMs: ms(3, 2), beforeMs: ms(3, 9), label: 'last week' });
+  assert.equal(parseTemporalFilter('this week', now).afterMs, ms(3, 9));
+  assert.equal(parseTemporalFilter('this month', now).afterMs, ms(3, 1));
+});

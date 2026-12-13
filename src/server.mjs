@@ -7,6 +7,7 @@ import { discoverEcosystem, importEcosystem } from './import-ecosystem.mjs';
 import { MCP_CATALOG, probeMcpServer, redactMcpServerForApi } from './mcp-registry.mjs';
 import { createMcpRegistry } from './mcp-credentials.mjs';
 import { WorktreeProjects } from './worktree-projects.mjs';
+import { workerThread } from './conclave-threads.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs, constants as fsConstants, realpathSync } from 'node:fs';
 import os from 'node:os';
@@ -102,6 +103,7 @@ const STATIC_FILES = Object.freeze({
   '/mermaid-lite.js': ['mermaid-lite.js', 'text/javascript'],
   '/conclave-stage.js': ['conclave-stage.js', 'text/javascript'],
   '/conclave.js': ['conclave.js', 'text/javascript'],
+  '/conclave-threads.js': ['conclave-threads.js', 'text/javascript'],
   '/conclave-workflows.js': ['conclave-workflows.js', 'text/javascript'],
   '/conclave-workflows.css': ['conclave-workflows.css', 'text/css'],
   '/split-view.js': ['split-view.js', 'text/javascript'],
@@ -976,12 +978,26 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         if (cleaned || req.destroyed || res.destroyed || res.writableEnded) cleanup();
         return;
       }
-      const conclaveMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/conclave(?:\/(steer|run|margin-note|decide|autonomy|endorse))?$/);
+      const conclaveMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/conclave(?:\/(steer|run|correct|thread|margin-note|decide|autonomy|endorse))?$/);
       if (conclaveMatch) {
         const id = decodeURIComponent(conclaveMatch[1]);
         const subAction = conclaveMatch[2] || '';
         if (req.method === 'GET' && !subAction) {
           return send(res, 200, runtime.getConclaveState(id));
+        }
+        if (req.method === 'GET' && subAction === 'thread') {
+          const { runId, role, before } = Object.fromEntries(url.searchParams);
+          if (runtime.getTask(id).crewMember || !runId || !role) throw Object.assign(new Error('Choose a team thread.'), { status: 400 });
+          return send(res, 200, workerThread(runtime.store, id, runId, role, Number(before || 0)));
+        }
+        if (req.method === 'POST' && subAction === 'correct') {
+          const body = await readBody(req, 8192);
+          if (!body?.action) throw Object.assign(new Error('Choose a team action.'), { status: 400 });
+          if (body.action === 'pause' || (body.action === 'resume' && runtime._conclaveRuns.has(id))) {
+            return send(res, 202, runtime.controlTeamWorker(id, body));
+          }
+          const started = runtime.resumeConclaveRun(id, body);
+          return send(res, 202, { ok: true, runId: started.runId });
         }
         if (req.method === 'POST' && subAction === 'steer') {
           if (runtime.getTask(id).crewMember) throw Object.assign(new Error('Control crew workers through their parent conversation.'), { code: 'CREW_MEMBER', status: 400 });
@@ -1020,21 +1036,29 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res, 202, { ok: true, task: publicTask(started.task, runtime), mode: started.mode, agents: started.agents, conclave: runtime.getConclaveState(id) });
         }
       }
-      const crewMatch=url.pathname.match(/^\/api\/tasks\/([^/]+)\/crew(?:\/(pause|cancel|resume|inspect|candidate|apply))?$/);
+      const crewMatch=url.pathname.match(/^\/api\/tasks\/([^/]+)\/crew(?:\/(pause|cancel|resume|inspect|candidate|apply|options))?$/);
       if(crewMatch) {
         const [,rawId,action]=crewMatch,id=decodeURIComponent(rawId),task=runtime.getTask(id);
         if(task.crewMember)throw Object.assign(new Error('Control crew workers through their parent conversation.'),{code:'CREW_MEMBER'});
         if(req.method==='GET'&&!action)return send(res,200,runtime.crew.summary(id));
+        if(req.method==='GET'&&action==='options')return send(res,200,runtime.crew.options(id));
         if(req.method==='GET'&&action==='candidate')return send(res,200,await runtime.crew.candidate(id));
         if(req.method==='POST') {
           const body=await readBody(req);
           if(!action)return send(res,202,{crew:await runtime.crew.start(id,body),task:publicTask(runtime.getTask(id),runtime)});
           if(action==='apply')return send(res,200,{task:publicTask(await runtime.crew.apply(id,body),runtime),crew:runtime.crew.summary(id)});
+          if (action === 'pause' || action === 'resume') {
+            const fields = action === 'pause' ? ['crewId','workerId','epoch'] : ['crewId','workerId','epoch','providerId'];
+            if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !fields.includes(k))) {
+              throw Object.assign(new Error('Unexpected crew action fields'), { code: 'INVALID_CREW' });
+            }
+            const selection = Object.keys(body).length ? body : null;
+            const crew = action === 'pause' ? runtime.crew.pause(id, selection) : await runtime.crew.resume(id, selection);
+            return send(res, action === 'pause' ? 200 : 202, { crew, task: publicTask(runtime.getTask(id), runtime) });
+          }
           if(Object.keys(body).length)throw Object.assign(new Error('Unexpected crew action fields'),{code:'INVALID_CREW'});
           if(action==='inspect')return send(res,200,{crew:await runtime.crew.inspect(id),task:publicTask(runtime.getTask(id),runtime)});
-          if(action==='pause')return send(res,200,{crew:runtime.crew.pause(id),task:publicTask(runtime.getTask(id),runtime)});
           if(action==='cancel')return send(res,200,{crew:runtime.crew.cancel(id),task:publicTask(runtime.getTask(id),runtime)});
-          if(action==='resume')return send(res,202,{crew:await runtime.crew.resume(id),task:publicTask(runtime.getTask(id),runtime)});
         }
       }
       const browserShotMatch = req.method === 'GET' && url.pathname.match(/^\/api\/tasks\/([^/]+)\/browser\/screenshot$/);

@@ -1340,6 +1340,7 @@ function renderLocalModelsList() {
           <small><code>${escapeHTML(item.model)}</code> · ${escapeHTML(item.baseUrl)} · <span class="meta-chip">${escapeHTML(netLabel)}</span>${item.reconnectRequired ? ' · <span class="meta-chip">Reconnect key</span>' : item.hasApiKey ? ` · <span class="meta-chip">${item.credentialStorage === 'keychain' ? 'OS credential store' : item.credentialStorage === 'legacy-file' ? 'Legacy key file · migration pending' : 'Key for this session'}</span>` : ''}${paramSummary ? ` · <span class="meta-chip" title="HuggingFace recommended defaults auto-loaded on first use">Auto: ${escapeHTML(paramSummary)}</span>` : ''}</small>
         </div>
         ${item.reconnectRequired ? `<button type="button" class="button button-quiet" data-reconnect-local-model="${escapeHTML(item.id)}">Reconnect</button>` : ''}
+        ${item.networkClass === 'loopback' && !item.remoteInference && !item.reconnectRequired ? `<button type="button" class="button button-quiet" data-check-local-model="${escapeHTML(item.id)}" title="Send two short synthetic prompts to this endpoint. No tools run.">Test model</button>` : ''}
         <button type="button" class="button button-quiet local-remove-btn" data-remove-local-model="${escapeHTML(item.id)}">Remove</button>
       </div>`;
     }).join('');
@@ -1834,7 +1835,28 @@ $('#local-stack-presets')?.addEventListener('click', event => {
   if (nameInput && chip.dataset.placeholder) nameInput.placeholder = chip.dataset.placeholder;
   void scanLocalServers({ onlyCustom: true });
 });
+async function checkLocalModel(button) {
+  const meta = button.closest('.local-saved-row').querySelector('.local-saved-meta');
+  const note = meta.querySelector('[data-model-result]') || document.createElement('small');
+  note.setAttribute('role', 'status');
+  note.dataset.modelResult = '';
+  meta.append(note);
+  button.disabled = true;
+  note.textContent = 'Checking chat and tool calls with two sample prompts…';
+  try {
+    const { chat, tools, detail } = await api('/api/providers/local/check', {
+      method: 'POST', body: JSON.stringify({ id: button.dataset.checkLocalModel }),
+    });
+    note.textContent = [chat ? 'Chat verified' : 'Chat unverified',
+      tools === null ? 'Tools skipped' : tools ? 'Tool call verified' : 'Tool call unverified', detail].filter(Boolean).join(' · ');
+  } catch (error) {
+    note.textContent = error.message || 'Check the connection and retry.';
+  } finally { button.disabled = false; }
+}
+
 $('#local-models-list')?.addEventListener('click', event => {
+  const check = event.target.closest('[data-check-local-model]');
+  if (check) { void checkLocalModel(check); return; }
   const reconnect = event.target.closest('[data-reconnect-local-model]');
   if (reconnect) {
     const item = state.localProviders?.registered?.find(entry => entry.id === reconnect.dataset.reconnectLocalModel);

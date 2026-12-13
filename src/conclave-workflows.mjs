@@ -66,7 +66,27 @@ export const DRAFT_REVIEW = freeze({
   finalDirective: 'Reconcile the draft, review and test plan. Preserve unresolved review findings and list executable checks as NOT RUN. Return the complete proposal and verification plan.',
 });
 
-export const CONCLAVE_WORKFLOWS = Object.freeze([PAIR_REVIEW, INDEPENDENT_AUDIT, DRAFT_REVIEW]);
+const specialists = [1, 2, 3].map(n => ({
+  id: `specialist-${n}`, name: `Specialist ${n}`, baseRole: 'explore', sigil: '◇', stage: 2,
+  stageLabel: '02 · Investigate', position: 3 * n - 2,
+  description: 'Work independently on the assigned part of the mission.',
+  lens: 'Follow your part of the lead’s plan. Report evidence and uncertainties to the lead.',
+}));
+
+export const LEAD_TEAM = freeze({
+  id: 'lead-team', name: 'Lead & Team', description: 'A lead splits the mission, then combines the reports.',
+  useCase: 'Divide an investigation across one to three specialists.', cost: '3–5 passes',
+  order: 'Lead plans → Specialists investigate → Lead answers', boundary, capabilities, mode: 'critique', policy,
+  slots: [{ id: 'lead', name: 'Lead', baseRole: 'strategist', sigil: '◎', stage: 1, position: 3,
+    stageLabel: '01 + 03 · Plan / finish', description: 'Assign the work and deliver the answer.',
+    lens: 'Break the mission into distinct, independently answerable questions.' }, ...specialists],
+  edges: specialists.flatMap(s => [['lead', s.id], [s.id, 'lead']]),
+  rounds: [{ label: 'Team plan', roles: ['lead'] }, { label: 'Specialist reports', roles: specialists.map(s => s.id) }],
+  finalRole: 'lead', finalLabel: 'Lead answer',
+  finalDirective: 'Return as the team lead. Answer the original mission using the specialist reports as evidence. Distinguish the plan from completed work, reconcile disagreements and mention only reports marked missing. When asked for a verification check, include a reproducible step and expected result. Label unexecuted checks NOT RUN. Preserve any exact wording the owner requires.',
+});
+
+export const CONCLAVE_WORKFLOWS = Object.freeze([PAIR_REVIEW, INDEPENDENT_AUDIT, DRAFT_REVIEW, LEAD_TEAM]);
 export const getConclaveWorkflow = id => CONCLAVE_WORKFLOWS.find(workflow => workflow.id === id) || null;
 
 export function resolveConclaveWorkflow(input = {}) {
@@ -74,16 +94,20 @@ export function resolveConclaveWorkflow(input = {}) {
   const invalid = message => Object.assign(new Error(message), { code: 'INVALID_CONCLAVE_WORKFLOW', status: 400 });
   const workflow = getConclaveWorkflow(input.workflowId);
   if (!workflow) throw invalid('Unknown Conclave workflow.');
+  let slots = workflow.slots;
+  if (workflow === LEAD_TEAM) {
+    const count = input.specialistCount === undefined ? specialists.length : input.specialistCount;
+    if (!Number.isInteger(count) || count < 1 || count > specialists.length) throw invalid('Choose one to three specialists.');
+    slots = slots.slice(0, count + 1);
+  }
   const assignments = input.workflowAssignments ?? {};
   if (!assignments || typeof assignments !== 'object' || Array.isArray(assignments)) throw invalid('Workflow assignments must map role IDs to model IDs.');
   for (const [id, providerId] of Object.entries(assignments)) {
-    if (!workflow.slots.some(slot => slot.id === id) || typeof providerId !== 'string' || providerId.length > 128) {
+    if (!slots.some(slot => slot.id === id) || typeof providerId !== 'string' || providerId.length > 128) {
       throw invalid('Invalid workflow role or model assignment.');
     }
   }
-  const roleIds = workflow.rounds.flatMap(round => round.roles);
-  const personas = roleIds.map(id => {
-    const slot = workflow.slots.find(s => s.id === id);
+  const personas = slots.filter(slot => workflow.rounds.some(round => round.roles.includes(slot.id))).map(slot => {
     return { slug: slot.id, name: slot.name, baseRole: slot.baseRole, sigil: slot.sigil,
       lens: slot.lens, stance: slot.description, veto: '', providerId: assignments[slot.id]?.trim() || null };
   });

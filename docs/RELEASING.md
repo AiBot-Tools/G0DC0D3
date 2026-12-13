@@ -31,7 +31,21 @@
 
 ## 3. Final Artifact Gate
 
-After packaging, CI runs `scripts/verify-macos-release.mjs` against each final DMG. It checks the signed container, stapled ticket, Gatekeeper acceptance, and the contained app's Developer ID/Team ID with the same signature parser used by the updater. It mounts read-only and never launches the app. A green local ad-hoc build is not a passing release gate.
+The macOS job submits the signed application for notarization first, staples its ticket,
+then builds and notarizes the DMG. On each architecture,
+`scripts/verify-macos-release.mjs` checks the final image and mounted app, both
+stapled tickets, Gatekeeper acceptance, the expected team and the architectures of
+the launcher and bundled Node. The mount is read-only. No app is launched.
+
+Publication requires exactly the arm64 and x64 images for the selected version.
+A development build cannot enter the stable channel. The checksum manifest and
+attestations verify provenance, while Apple’s signature identifies the publisher.
+
+The published `v0.4.1` Mac packages were ad-hoc signed despite the stable GitHub
+channel. Do not reuse that version. Test the replacement on clean Apple Silicon
+and Intel machines and on a disposable profile upgraded from `v0.4.1`. Confirm
+startup, reconnect a test account, restart and verify that the connection persists.
+Record the package hashes and observed results before announcing the update.
 
 To check a release candidate locally:
 

@@ -266,6 +266,13 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Verify both Mac packages match the release channel and version
+        env:
+          TAG: v${{ needs.preflight.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          MAC_SIGNING: ${{ needs.preflight.outputs.mac_signing }}
+        run: node scripts/release-policy.mjs --check-assets
+
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
         run: |
