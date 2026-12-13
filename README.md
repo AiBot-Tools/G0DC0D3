@@ -143,6 +143,19 @@ erase copies in chat transcripts, exports, backups, filesystem snapshots or SSD
 history. Soft “forget” archives a memory; hard delete removes it from the memory
 store. Full Burn Bag additionally removes saved chats when requested.
 
+### Repeated tool calls
+
+Godmode and its built-in workers compare tool names and canonical JSON arguments
+within a response and over an eight-turn window. Duplicate calls in a batch get
+`DEDUPED_IN_BATCH` with the first call ID. The first repeat on a later turn gets
+`REPEAT_DETECTED` with a bounded copy of the prior result. The next repeat stops
+dispatch, returns `CIRCUIT_BREAKER_TRIGGERED` and requests one text-only answer.
+A write, edit, shell command or other potentially mutating tool invalidates earlier
+reads, including reads earlier in the same batch. A new user instruction starts
+a fresh window. The task journal records the model, tool, repeat count and input
+tokens (marked as estimated if missing). This applies to Godmode-dispatched
+calls. Independent tool loops inside an external CLI remain under its control.
+
 ### Request timeouts
 
 Untouched automatic timeouts allow extra patience for slow local models and higher

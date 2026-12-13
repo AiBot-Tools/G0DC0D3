@@ -1,0 +1,83 @@
+import { sha256, stableJson } from './stable-json.mjs';
+
+const WINDOW = 8;
+const SYNTHESIZE = 'Synthesize your answer now from prior results. Reply in text without tools. State any remaining uncertainty.';
+export const toolSignature = call => sha256(stableJson([call.name, call.args ?? {}]));
+
+export function deduped(firstCallId) {
+  return { ok: true, skipped: true, code: 'DEDUPED_IN_BATCH', firstCallId, message: 'Use the first result in this batch.' };
+}
+
+// One entry per signature, scoped to the current owner request. Keep pointers,
+// never full results, in task state. A batch can contain at most 32 calls.
+export class ToolLoop {
+  constructor(readOnly, turn, recent = []) {
+    this.readOnly = readOnly;
+    this.turn = turn;
+    this.recent = new Map(recent.filter(r => r.turn > turn - WINDOW).map(r => [r.sig, r]));
+    this.batch = new Map();
+    this.signatures = new WeakMap();
+    this.tripped = null;
+  }
+  signature(call) {
+    if (!this.signatures.has(call)) this.signatures.set(call, toolSignature(call));
+    return this.signatures.get(call);
+  }
+  // Keep the parallel fast path for independent calls. An intercept is
+  // processed in order so every provider call ID gets its own receipt.
+  freshEnd(calls, start, end) {
+    const seen = new Set();
+    for (let i = start; i < end; i++) {
+      const sig = this.signature(calls[i]);
+      // The read broker coalesces duplicates without serializing unrelated reads.
+      if (this.recent.has(sig) || (!this.readOnly.has(calls[i].name) && seen.has(sig))) return i;
+      seen.add(sig);
+    }
+    return end;
+  }
+  // Call in model order. Parallel groups are preflighted with freshEnd.
+  take(call, lookup) {
+    const sig = this.signature(call);
+    if (this.batch.has(sig)) return deduped(this.batch.get(sig));
+    this.batch.set(sig, call.id);
+    const prior = this.recent.get(sig);
+    if (!prior) {
+      if (!this.readOnly.has(call.name)) {
+        // Unknown tools, shell commands and even failed edits can change state.
+        for (const [key, row] of this.recent) {
+          if (this.readOnly.has(row.tool)) {
+            this.recent.delete(key);
+            this.batch.delete(key);
+          }
+        }
+      }
+      this.recent.set(sig, { sig, tool: call.name, callId: call.id, turn: this.turn, repeats: 0 });
+      return null;
+    }
+    const repeats = prior.repeats + 1;
+    const entry = { ...prior, turn: this.turn, repeats };
+    this.recent.set(sig, entry);
+    if (repeats >= 2) {
+      entry.escape = true;
+      this.tripped = entry;
+      return { ok: false, skipped: true, error: { code: 'CIRCUIT_BREAKER_TRIGGERED', message: SYNTHESIZE } };
+    }
+    const output = lookup?.(prior.callId);
+    const text = JSON.stringify(output);
+    const priorOutput = text?.length > 3000 ? { preview: text.slice(0, 2900), truncated: true } : output;
+    return { ok: output?.ok !== false, skipped: true, code: 'REPEAT_DETECTED', firstCallId: prior.callId, priorOutput,
+      message: 'Already attempted. Use the prior result. Do not fetch or execute identical arguments again.' };
+  }
+  warning(provider, response, context) {
+    const input = Number(response.usage?.prompt_tokens ?? response.usage?.input_tokens);
+    const measured = Number.isFinite(input) && input > 0;
+    return { level: 'warn', code: 'CIRCUIT_BREAKER_TRIGGERED', model: response.model || provider.model || provider.id,
+      contextTokens: measured ? input : Math.ceil((context.manifest?.bytes || 0) / 4),
+      estimated: !measured, tool: this.tripped.tool, repeatCount: this.tripped.repeats };
+  }
+}
+
+export function synthesisTurn(context) {
+  return { ...context, tools: [], toolChoice: 'none',
+    task: { ...context.task, overseerGuidance: SYNTHESIZE, recoverySummary: { code: 'CIRCUIT_BREAKER_TRIGGERED', message: SYNTHESIZE } } };
+}

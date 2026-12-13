@@ -26,6 +26,7 @@ export { TOOLS } from './tool-schema.mjs';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { sha256, stableJson } from './stable-json.mjs';
+import { deduped } from './tool-loop.mjs';
 export { sha256, stableJson } from './stable-json.mjs';
 import { promises as fs, constants } from 'node:fs';
 import path from 'node:path';
@@ -1031,26 +1032,20 @@ export class Broker {
     }
     // Deduplicate identical read-only calls within the same batch by (name, argsHash)
     // so parallel duplicate hallucinations (e.g. 6x identical web.fetch) only run once.
-    const uniquePromises = new Map();
+    const firstIds = new Map();
     const outcomes = await Promise.all(freshEntries.map(async entry => {
       const sig = `${entry.call.name}:${entry.argsHash}`;
-      let shared = uniquePromises.get(sig);
-      if (!shared) {
-        shared = (async () => {
-          try {
-            if (this.faultInjector) await this.faultInjector('after_prepare', { taskId, operation: entry.operation });
-            this.assertCurrent(taskId, epoch, signal);
-            const result = await this._runReadOnly(task, taskId, entry.call, { signal, outbound });
-            validateTool(entry.call.name, result, { result: true });
-            return { ok: true, result };
-          } catch (cause) {
-            return { ok: false, cause };
-          }
-        })();
-        uniquePromises.set(sig, shared);
+      if (firstIds.has(sig)) return { entry, ok: true, result: deduped(firstIds.get(sig)) };
+      firstIds.set(sig, entry.call.id);
+      try {
+        if (this.faultInjector) await this.faultInjector('after_prepare', { taskId, operation: entry.operation });
+        this.assertCurrent(taskId, epoch, signal);
+        const result = await this._runReadOnly(task, taskId, entry.call, { signal, outbound });
+        validateTool(entry.call.name, result, { result: true });
+        return { entry, ok: true, result };
+      } catch (cause) {
+        return { entry, ok: false, cause };
       }
-      const res = await shared;
-      return { entry, ...res };
     }));
     const fatalCause = outcomes.find(o => !o.ok && (o.cause?.code === 'STALE_RUN' || o.cause?.simulateCrash))?.cause || null;
     if (fatalCause) {

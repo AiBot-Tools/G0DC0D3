@@ -22,6 +22,8 @@ import { AUTO_COMPACT_MIN_CALL_GAP, AUTO_COMPACT_MIN_NEW_SUBSTANTIVE, AUTO_COMPA
 import { effectiveTurnTimeoutMs, normalizeEffort, extractFileWrites, buildContext } from './context-builder.mjs';
 import { checkProviderPrivacyAllowed } from './privacy.mjs';
 import { active, reconcileTodosForStatus, catalogWaitKey, fault, taskSnapshot } from './runtime-helpers.mjs';
+import { ToolLoop, synthesisTurn } from './tool-loop.mjs';
+import { agentSampling } from './provider-sampling.mjs';
 import { assertToolCallBatch } from './tool-batch.mjs';
 import { validateTool } from './tool-schema.mjs';
 import { normalizeQuestions } from './questions.mjs';
@@ -375,6 +377,11 @@ export class RuntimeTurnsMixin {
       } else {
         this._lastHyperTuner.delete(id);
       }
+      const synthesize = task.recentToolCalls?.some(entry => entry.escape);
+      if (context.tools?.length) {
+        context.task.generation = agentSampling(provider, context.task.generation, task.generation, task.recentToolCalls?.length);
+      }
+      if (synthesize) context = synthesisTurn(context);
       // Live Visualizer guidance is already injected by _buildDispatchContext so dispatch and inspector match identically.
 
       // Runtime-level Airgap / Strict-ZDR enforcement gate before dispatching ANY non-scripted provider turn
@@ -602,6 +609,9 @@ export class RuntimeTurnsMixin {
         : undefined;
       task = this.store.updateTask(id, current => {
         current.step += 1;
+        if (synthesize && response?.type !== 'error') {
+          for (const row of current.recentToolCalls) delete row.escape;
+        }
         current.routing ||= {}; current.routing.lastTurnDurationMs = turnDurationMs;
         const kvCtx = Number(provider?.contextWindow || provider?.modelMetadata?.contextWindow || 0);
         const u = response?.usage || null;
@@ -642,7 +652,7 @@ export class RuntimeTurnsMixin {
           ? 'Venice reached its output limit. The partial reply is saved — send "continue" to keep generating.'
           : 'Provider reached its output limit after auto-continuations. The partial reply is saved — send "continue" to keep generating.',
       });
-      const needsTextFallbackCheck = response.type === 'message'
+      const needsTextFallbackCheck = !synthesize && response.type === 'message'
         && (!provider.capabilities?.nativeTools || provider.tier === 'local')
         && !provider.directChat
         && response.finish !== 'refusal'
@@ -726,7 +736,22 @@ export class RuntimeTurnsMixin {
             this._recordInterceptedToolError(id, trailing, epoch, code, reason);
           }
         };
-        let doomLoopSoftRecover = false;
+        if (synthesize) {
+          // A non-compliant adapter must not bypass a text-only turn.
+          const message = 'The model requested more tools during a text-only turn. No calls were executed.';
+          closeRemainingBatchCalls(0, 'CIRCUIT_BREAKER_TRIGGERED', message);
+          await this._recover(id, epoch, { code: 'NO_PROGRESS', preferSwitch: true, message });
+          continue;
+        }
+        const loop = new ToolLoop(READ_ONLY_TOOLS, task.calls, task.recentToolCalls);
+        const saveLoop = () => this.store.updateTask(id, current => {
+          current.recentToolCalls = [...loop.recent.values()];
+          return current;
+        });
+        const recordBatch = calls => {
+          for (const call of calls) loop.take(call);
+          saveLoop();
+        };
         for (let idx = 0; idx < response.calls.length;) {
           if (!this._current(id, epoch, controller.signal)) break;
           if (this.getTask(id).pendingMessages?.length) {
@@ -737,6 +762,7 @@ export class RuntimeTurnsMixin {
           // only when all calls are permitted and none would trip the doom-loop guard.
           let runEnd = idx;
           while (runEnd < response.calls.length && READ_ONLY_TOOLS.has(response.calls[runEnd]?.name)) runEnd += 1;
+          runEnd = loop.freshEnd(response.calls, idx, runEnd);
           const liveTask = this.getTask(id);
           const effectiveRules = this._effectivePermissionRules(liveTask);
           let canBatch = runEnd - idx >= 2;
@@ -746,8 +772,6 @@ export class RuntimeTurnsMixin {
           }
           if (canBatch) {
             const batch = response.calls.slice(idx, runEnd);
-            const simRecent = Array.isArray(liveTask.recentToolCalls) ? [...liveTask.recentToolCalls] : [];
-            const seenBatchSigs = new Set();
             for (const c of batch) {
               if (evaluatePermission(effectiveRules, c.name, c.args).action !== 'allow') { canBatch = false; break; }
               if (!liveTask.fixtureId && !liveTask.crewMember) {
@@ -757,21 +781,6 @@ export class RuntimeTurnsMixin {
                   if (fp.needsApproval) { canBatch = false; break; }
                 }
               }
-              const sig = sha256(stableJson([c.name, c.args || {}]));
-              // Same-batch duplicates are deduplicated by broker._executeReadBatch, so only simulate unique sigs once
-              if (seenBatchSigs.has(sig)) continue;
-              seenBatchSigs.add(sig);
-              const isPoll = c.name === 'process.poll' || c.name === 'process.list' || c.name === 'task.history' || c.name === 'task.todo';
-              const threshold = isPoll ? 8 : 5;
-              let consecutive = 0;
-              for (let k = simRecent.length - 1; k >= 0; k--) {
-                if (simRecent[k]?.sig === sig) consecutive += 1;
-                else break;
-              }
-              if (consecutive >= threshold - 1) {
-                canBatch = false; break;
-              }
-              simRecent.push({ tool: c.name, sig });
             }
           }
           if (canBatch) {
@@ -779,17 +788,13 @@ export class RuntimeTurnsMixin {
             try {
               for (const call of batch) this._emitStream(id, { type: 'tool.start', name: call.name, callId: call.id, args: streamArgsFor(call) });
               const results = await this.broker.executeReadBatch(id, batch, { epoch, signal: controller.signal, outbound: this.outboundOptions() });
+              recordBatch(batch);
               let batchFatal = null;
               let owBatchPause = null;
-              const recordedBatchSigs = new Set();
               for (let j = 0; j < batch.length; j++) {
                 const call = batch[j], result = results[j];
                 this._emitStream(id, { type: 'tool.completed', name: call.name, callId: call.id, ok: result?.ok ?? false, path: result?.path });
-                const sig = sha256(stableJson([call.name, call.args || {}]));
-                if (!recordedBatchSigs.has(sig)) {
-                  recordedBatchSigs.add(sig);
-                  this._recordToolCallSig(id, call, sig, false);
-                }
+                if (result?.code === 'DEDUPED_IN_BATCH') continue;
                 if (['web.fetch', 'web.search', 'browser.snapshot', 'browser.open', 'browser.act', 'browser.eval'].includes(call.name)) {
                   const owBatch = this._checkActiveOverwatch(liveTask, call.name, call.args, result, result?.ok !== false);
                   if (owBatch.pauseTask && !owBatchPause) owBatchPause = owBatch.criticalFinding;
@@ -831,6 +836,7 @@ export class RuntimeTurnsMixin {
           // Dispatch contiguous agent.spawn calls concurrently (up to 4 in parallel) for true multi-agent swarm fan-out!
           let spawnEnd = idx;
           while (spawnEnd < response.calls.length && spawnEnd - idx < 4 && response.calls[spawnEnd]?.name === 'agent.spawn') spawnEnd += 1;
+          spawnEnd = loop.freshEnd(response.calls, idx, spawnEnd);
           let canSpawnBatch = spawnEnd - idx >= 2;
           if (canSpawnBatch) {
             const hooks = await discoverHooks(liveTask);
@@ -846,11 +852,11 @@ export class RuntimeTurnsMixin {
                 for (const call of spawnBatch) this._emitStream(id, { type: 'tool.start', name: call.name, callId: call.id, args: streamArgsFor(call) });
                 const settledResults = await Promise.allSettled(spawnBatch.map(call => this._executeAgentSpawn(id, epoch, call, controller.signal)));
                 const results = settledResults.map(r => r.status === 'fulfilled' ? r.value : { ok: false, error: { code: r.reason?.code || 'SUBAGENT_ERROR', message: r.reason?.message || 'Subagent spawn failed.' } });
+                recordBatch(spawnBatch);
                 let spawnFatal = null;
                 for (let j = 0; j < spawnBatch.length; j++) {
                   const call = spawnBatch[j], result = results[j];
                   this._emitStream(id, { type: 'tool.completed', name: call.name, callId: call.id, ok: result?.ok ?? false });
-                  this._recordToolCallSig(id, call, sha256(stableJson([call.name, call.args || {}])), false);
                   if (result?.ok === false) {
                     const errCode = result.error?.code || 'TOOL_ERROR';
                     if (response.calls.length > 1 && RECOVERABLE_BATCH_ERRORS.has(errCode)) {
@@ -876,6 +882,10 @@ export class RuntimeTurnsMixin {
             }
           }
           const call = response.calls[idx++];
+          if (loop.batch.has(loop.signature(call))) {
+            this._recordInterceptedToolResult(id, call, epoch, loop.take(call));
+            continue;
+          }
           const permTask = this.getTask(id);
           // Codex-style just-in-time folder permission prompt: if a file tool targets an ungranted
           // eligible host folder (e.g. ~/Desktop/notes.md), ask the owner inline instead of hard-failing.
@@ -1066,7 +1076,6 @@ export class RuntimeTurnsMixin {
             this._emitStream(id, { type: 'permission.denied', callId: call.id, tool: call.name, target: perm.target, reason: denyMessage });
             this._recordInterceptedToolError(id, call, epoch, 'PERMISSION_DENIED', denyMessage);
             closeTrailingBatchCalls('SKIPPED_AFTER_ABORT', 'Skipped trailing call because an earlier call in this batch was denied.');
-            this._recordToolCallSig(id, call, sha256(stableJson([call.name, call.args || {}])), false);
             deniedInTurn = true;
             break;
           }
@@ -1133,24 +1142,19 @@ export class RuntimeTurnsMixin {
               return paused;
             }
           }
-          const doom = this._checkDoomLoop(this.getTask(id), call);
-          if (doom.triggered) {
-            const count = doom.threshold || 5;
-            const doomMsg = `Identical tool call repeated ${count} times with no progress. Change strategy, read different files, or summarize what is blocked.`;
-            this.store.appendEvent(id, 'runtime.doom_loop', { callId: call.id, tool: call.name, args: call.args || {}, consecutive: count });
-            this._emitStream(id, { type: 'runtime.doom_loop', callId: call.id, tool: call.name });
-            this._recordInterceptedToolError(id, call, epoch, 'DOOM_LOOP_DETECTED', doomMsg);
-            closeTrailingBatchCalls('SKIPPED_AFTER_ABORT', 'Skipped trailing call because an earlier call in this batch triggered the doom-loop guard.');
-            let warnings = 0;
-            this.store.updateTask(id, current => {
-              current.recentToolCalls = [];
-              current.routing = { ...(current.routing || {}), doomLoopWarnings: Number(current.routing?.doomLoopWarnings || 0) + 1 };
-              warnings = current.routing.doomLoopWarnings;
-              return current;
-            });
-            // Give the model 1 soft turn to read the warning and pivot before escalating to _recover
-            doomLoopSoftRecover = warnings <= 1;
-            failure = { code: 'DOOM_LOOP_DETECTED', message: doomMsg };
+          const skipped = loop.take(call, first => {
+            const op = this.store.getOperation(`${id}:${first}`);
+            if (op?.name === call.name && op.argsHash === sha256(stableJson(call.args || {}))) return op.result;
+          });
+          if (skipped) {
+            saveLoop();
+            this._recordInterceptedToolResult(id, call, epoch, skipped);
+            if (!loop.tripped) continue;
+            const warning = loop.warning(provider, response, context);
+            this.store.appendEvent(id, 'runtime.doom_loop', warning);
+            this.store.appendEvent(id, 'recovery.coached', { code: warning.code, reason: skipped.error.message, calls: task.calls });
+            this._emitStream(id, { type: 'runtime.doom_loop', ...warning });
+            closeTrailingBatchCalls('SKIPPED_AFTER_ABORT', 'Tool loop stopped. Synthesize the answer now.');
             break;
           }
           let startedToolStream = false;
@@ -1247,6 +1251,9 @@ export class RuntimeTurnsMixin {
                 : undefined;
               result = await this.broker.execute(id, call, { epoch, signal: controller.signal, expectedHash: writeExpectedHash, onOutput, outbound: this.outboundOptions() });
             }
+            // A prepared operation may die before its effect. Persist the signature
+            // only after execution returns, never before broker crash reconciliation.
+            saveLoop();
             this._emitStream(id, { type: 'tool.completed', name: call.name, callId: call.id, ok: result?.ok ?? false, path: result?.path });
             startedToolStream = false;
             if (['web.fetch', 'web.search', 'browser.snapshot', 'browser.open', 'browser.act', 'browser.eval', 'mcp.call', 'process.start'].includes(call.name)) {
@@ -1257,12 +1264,6 @@ export class RuntimeTurnsMixin {
                 return this._status(id, epoch, 'paused', { code: 'OVERWATCH_CRITICAL_BLOCK', message: `Overwatch Active Monitor paused task: ${owPost.criticalFinding.title}` });
               }
             }
-            const priorHash = targetPath ? observedHashes.get(targetPath) : undefined;
-            const changedFile = result?.ok === true && (
-              call.name === 'repo.delete' || call.name === 'repo.move'
-              || (['repo.write', 'repo.patch'].includes(call.name) && (priorHash === undefined || result.sha256 !== priorHash))
-            );
-            this._recordToolCallSig(id, call, doom.sig, changedFile);
             if (result?.ok === false) {
               const errCode = result.error?.code || 'TOOL_ERROR';
               if (isMutatingFileTool && targetPath) failedPaths.add(targetPath);
@@ -1295,9 +1296,9 @@ export class RuntimeTurnsMixin {
             if (!existingOp) {
               this._recordInterceptedToolError(id, call, epoch, errCode, cause.message);
             } else if (startedToolStream) {
+              if (existingOp.status === 'failed' || existingOp.status === 'succeeded') saveLoop();
               this._emitStream(id, { type: 'tool.completed', name: call.name, callId: call.id, ok: false, errorCode: errCode });
             }
-            this._recordToolCallSig(id, call, doom.sig, false);
             if (this.getOperations(id).some(operation => operation.status === 'outcome_unknown')) {
               return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: cause.message });
             }
@@ -1316,13 +1317,10 @@ export class RuntimeTurnsMixin {
         if (!this._current(id, epoch, controller.signal)) break;
         if (writes) this.store.updateTask(id, current => {
           current.verification = null;
-          if (current.routing?.doomLoopWarnings) current.routing = { ...current.routing, doomLoopWarnings: 0 };
           return current;
         }, 'workspace.changed');
-        const isHardToolStop = Boolean(failure) && (
-          HARD_TOOL_STOP_CODES.has(failure.code)
-          || (failure.code === 'DOOM_LOOP_DETECTED' && !doomLoopSoftRecover)
-        );
+        if (loop.tripped) continue;
+        const isHardToolStop = Boolean(failure) && HARD_TOOL_STOP_CODES.has(failure.code);
         const softToolRecovery = Boolean(failure) && !isHardToolStop;
         if (failure && !softToolRecovery) {
           await this._recover(id, epoch, { ...failure, fromTool: true });

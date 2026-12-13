@@ -57,3 +57,24 @@ export function sanitizeSamplingParams(model, protocol, body) {
   }
   return body;
 }
+
+// Apply only to agent turns, after automatic tuning. Manual task controls win.
+// Keep provider defaults untouched unless known to encourage repetition.
+export function agentSampling(provider, generated, manual, hasToolHistory) {
+  const protocol = provider?.protocol;
+  if (!['openai-chat', 'openai-responses', 'anthropic'].includes(protocol) || locksSampling(provider.model)) return generated;
+  const kimi = /(?:^|\/)obliteratus-kimi-k3-1-pro(?:$|:)/i.test(provider.model || '');
+  if (!kimi && !hasToolHistory) return generated;
+  const params = { ...generated };
+  const bounds = provider.modelMetadata?.constraints;
+  const value = key => params[key] ?? provider.defaultParameters?.[key] ?? bounds?.[key]?.default;
+  const temp = value('temperature');
+  if (manual?.temperature == null && (temp === 0 || (kimi && temp == null))) {
+    const next = Math.min(bounds?.temperature?.max ?? 2, Math.max(bounds?.temperature?.min ?? 0, 0.6));
+    if (next > 0) params.temperature = next;
+  }
+  const penalty = value('frequency_penalty');
+  if (protocol === 'openai-chat' && manual?.frequency_penalty == null && (penalty > 0 || (kimi && penalty == null))
+      && !(bounds?.frequency_penalty?.min > 0 || bounds?.frequency_penalty?.max < 0)) params.frequency_penalty = 0;
+  return params;
+}
