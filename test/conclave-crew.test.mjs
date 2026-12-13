@@ -57,7 +57,7 @@ for (const action of ['default', 'steer', 'solver', 'challenger']) test({
       return { status, snapshotHash: current.snapshotHash, checks: [{ name: 'app text', status }] };
     },
   });
-  t.after(async () => { await rt.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rt.close(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const { id } = await rt.createTask({ workspace, objective: 'Replace old with new in app.txt',
     providers: ['peer', 'builder', 'alternate'], acceptance: { checkType: 'fixture' },
     permissionRules: [{ tool: 'repo.write', action: 'allow' }], policy: { maxCalls: 14, learning: false } });

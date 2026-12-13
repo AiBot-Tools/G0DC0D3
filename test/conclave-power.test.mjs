@@ -149,7 +149,7 @@ test('Conclave Power #3 & #4: Formations CRUD, Agent XP leveling, Token/Cost & M
     assert.equal(mvpWorker?.workerId, 'w-fast');
   } finally {
     await app.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -207,7 +207,7 @@ test('Conclave Power #2: Code Diff Race snapshot surfaces worktree candidates & 
     assert.equal(afterState.worktreeRace.candidates[0].status, 'applied');
   } finally {
     await app.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -227,6 +227,21 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
   const root = await app.listen(0);
   const pool = new BrowserPool();
   const sid = 'conclave-power-ui';
+  // A transition can cover a target before dispatch. Only retry that pre-click
+  // condition, never a click whose outcome is unknown.
+  const click = async (selector, waitMs) => {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      try {
+        return await pool.act(sid, { action: 'click', selector, waitMs }, { privacy: { localOnly: false } });
+      } catch (error) {
+        if (error.code !== 'BROWSER_ELEMENT_OCCLUDED' || Date.now() >= deadline) {
+          throw new Error(`Click ${selector} failed: ${error.message}`, { cause: error });
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+  };
 
   try {
     // Seed 5 runs of XP so Atlas displays Lv.2
@@ -258,7 +273,7 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
     assert.equal(stageCheck.inlineStyles, 0);
 
     // Click Replay 4x and verify scrub advances cleanly
-    await pool.act(sid, { action: 'click', selector: '#conclave-replay-toggle', waitMs: 250 }, { privacy: { localOnly: false } });
+    await click('#conclave-replay-toggle', 250);
     const scrubMid = Number((await pool.evaluate(sid, { expression: `document.getElementById('conclave-replay-scrub')?.value` })).result);
     assert.ok(scrubMid >= 0 && scrubMid <= 100);
 
@@ -268,12 +283,12 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
     assert.equal(Number((await pool.evaluate(sid, { expression: `document.getElementById('conclave-replay-scrub')?.value` })).result), 100);
 
     // Check Cards lens shows ★ MVP badge at the completed replay position.
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="cards"]', waitMs: 250 }, { privacy: { localOnly: false } });
+    await click('[data-conclave-lens="cards"]', 250);
     const hasMvpBadge = JSON.parse((await pool.evaluate(sid, { expression: `Boolean(document.querySelector('.conclave-mvp-badge'))` })).result);
     assert.equal(hasMvpBadge, true);
 
     // Check Roster lens shows Formations strip, Lv.2 XP pill, and lets user save a custom formation
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="roster"]', waitMs: 400 }, { privacy: { localOnly: false } });
+    await click('[data-conclave-lens="roster"]', 400);
     const rosterCheck = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => ({
         formations: document.querySelectorAll('.roster-formations [data-formation-launch]').length,
@@ -286,9 +301,9 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
     assert.equal(rosterCheck.inlineStyles, 0);
 
     // Save a custom formation via UI
-    await pool.act(sid, { action: 'click', selector: '#roster-save-formation-toggle', waitMs: 200 }, { privacy: { localOnly: false } });
+    await click('#roster-save-formation-toggle', 200);
     await pool.act(sid, { action: 'type', selector: '#rf-name', text: 'Ship Squad', waitMs: 150 }, { privacy: { localOnly: false } });
-    await pool.act(sid, { action: 'click', selector: '#rf-save', waitMs: 350 }, { privacy: { localOnly: false } });
+    await click('#rf-save', 350);
     const formAfter = JSON.parse((await pool.evaluate(sid, {
       expression: `[...document.querySelectorAll('.roster-formations [data-formation-launch]')].map(el => el.dataset.formationLaunch)`
     })).result);
@@ -299,7 +314,7 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
   } finally {
     await pool.closeAll();
     await app.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -382,7 +397,7 @@ test('Ultra-Plinian 3-Way Arena Race & arenaSize routing across non-Venice provi
     assert.equal(badSize.status, 400);
   } finally {
     await app.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
