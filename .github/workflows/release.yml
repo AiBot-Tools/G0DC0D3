@@ -17,7 +17,7 @@ on:
       allow_unsigned_macos:
         description: 'Allow ad-hoc macOS .dmg when Apple Developer ID secrets are not configured (short-term fallback)'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
