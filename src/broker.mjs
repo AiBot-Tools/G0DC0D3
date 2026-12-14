@@ -23,7 +23,7 @@ import {
   countPdfPages,
 } from './artifact-render.mjs';
 export { TOOLS } from './tool-schema.mjs';
-import { execFile } from 'node:child_process';
+import { checkSyntaxDiagnostics } from './syntax-diagnostics.mjs';
 import { randomUUID } from 'node:crypto';
 import { sha256, stableJson } from './stable-json.mjs';
 export { sha256, stableJson } from './stable-json.mjs';
@@ -226,40 +226,6 @@ async function globWorkspace(workspace, matcher, { limit = 200, maxFileBytes = M
   return { files, truncated };
 }
 
-async function checkSyntaxDiagnostics(filePath, target, content) {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.json') {
-    try { JSON.parse(content); return null; }
-    catch (cause) {
-      const msg = String(cause?.message || 'Invalid JSON').slice(0, 400);
-      let line = null;
-      const lineMatch = msg.match(/line\s+(\d+)/i);
-      if (lineMatch) line = Math.max(1, Number(lineMatch[1]));
-      else {
-        const posMatch = msg.match(/position\s+(\d+)/i);
-        if (posMatch) {
-          const pos = Number(posMatch[1]);
-          if (Number.isFinite(pos) && pos >= 0) line = content.slice(0, pos).split('\n').length;
-        }
-      }
-      return [{ line, message: msg }];
-    }
-  }
-  if (!['.js', '.mjs', '.cjs'].includes(ext)) return null;
-  return new Promise(resolve => {
-    execFile(process.execPath, ['--check', target], { timeout: 2000, maxBuffer: 16384 }, (err, _stdout, stderr) => {
-      if (!err || err.killed || err.signal) return resolve(null);
-      const text = String(stderr || err.message || '').trim();
-      if (!text) return resolve([{ line: null, message: 'Syntax error detected by node --check.' }]);
-      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-      let line = null;
-      const firstLineMatch = lines[0]?.match(/:(\d+)(?::\d+)?$/);
-      if (firstLineMatch) line = Math.max(1, Number(firstLineMatch[1]));
-      const syntaxLine = lines.find(l => /SyntaxError|Error:/i.test(l)) || lines.at(-1) || text;
-      resolve([{ line, message: syntaxLine.slice(0, 400) }]);
-    });
-  });
-}
 export async function readBoundedFile(target, maxBytes = MAX_TEXT_FILE_BYTES, limitCode = 'READ_LIMIT', { expectedIdentity } = {}) {
   let handle;
   try { handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW || 0)); }
@@ -1165,7 +1131,7 @@ export class Broker {
         await applyFileEffect(recheckScope, { op: 'write', data: Buffer.from(content).toString('base64'), mode: previousMode, expectedHash: preHash }, { signal });
         operation.effectObserved = true;
         if (this.faultInjector) await this.faultInjector('after_effect', { taskId, operation });
-        const diagnostics = await checkSyntaxDiagnostics(call.args.path, target, content).catch(() => null);
+        const diagnostics = await checkSyntaxDiagnostics(call.args.path, content).catch(() => null);
         result = { ok: true, path: call.args.path, sha256: operation.postHash, bytes: Buffer.byteLength(content), ...(diagnostics?.length ? { diagnostics } : {}) };
       } else if (call.name === 'repo.delete') {
         const targetScope = await resolveTaskTargetRoot(task, call.args.path, { writing: true, dataDir: this.store?.dataDir });

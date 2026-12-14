@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { contentChecks } from './conclave-content.mjs';
 import { Runtime } from '../src/runtime.mjs';
 import { HttpProvider } from '../src/providers-http.mjs';
 import { isLoopbackUrl } from '../src/privacy.mjs';
@@ -19,14 +20,11 @@ const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-conclave-tasks-'));
 const reportPath = process.env.CONCLAVE_REPORT || path.join(dir, 'report.json');
 const scenarios = [
   { id: 'invoice', file: 'invoice.json', contents: JSON.stringify({ lines: [{ quantity: 2, unitPrice: 7 }, { quantity: 3, unitPrice: 4 }], claimedTotal: 24 }),
-    mission: 'Read invoice.json using repo.read. Audit the claimed total and propose the corrected total. Explain the arithmetic and give one reproducible verification check.',
-    expected: [{ label: 'correct total 26', pattern: /\b26\b/ }, { label: 'identifies claimed 24', pattern: /\b24\b/ }] },
+    mission: 'Read invoice.json using repo.read. Audit the claimed total and propose the corrected total. Explain the arithmetic and give one reproducible verification check.' },
   { id: 'boundary', file: 'access.mjs', contents: 'export function canAccess(user, item) {\n  return user.role === "admin" || item.ownerId === user.id;\n}\n',
-    mission: 'Read access.mjs using repo.read. Requirements: anonymous users must return false without throwing; admins may access any item; other users may access only items they own. Review the function, propose a correction as text, and name acceptance checks. Focus on the null-user bug.',
-    expected: [{ label: 'null or anonymous guard', pattern: /null|anonymous|!user|user\?/i }, { label: 'ownership remains enforced', pattern: /owner|ownership/i }] },
+    mission: 'Read access.mjs using repo.read. Requirements: anonymous users must return false without throwing; admins may access any item; other users may access only items they own. Review the function, propose a correction as text, and name acceptance checks. Focus on the null-user bug.' },
   { id: 'setup-ux', file: 'setup.txt', contents: 'Current setup: the user enters a local server URL. When the connection fails, show "Search returned nothing". On any HTTP 200, mark the model Ready. No chat or tool call is attempted.\n',
-    mission: 'Read setup.txt using repo.read. Requirements: distinguish an unreachable server from an empty model list; provide a retry action; only label a model Ready after a successful chat and tool round-trip. Review the current design and propose concise corrected behavior with acceptance checks.',
-    expected: [{ label: 'retry action', pattern: /retry/i }, { label: 'tool verification', pattern: /tool/i }, { label: 'connection failure distinguished', pattern: /unreachable|connection|connectivity/i }] },
+    mission: 'Read setup.txt using repo.read. Requirements: distinguish an unreachable server from an empty model list; provide a retry action; only label a model Ready after a successful chat and tool round-trip. Review the current design and propose concise corrected behavior with acceptance checks.' },
 ];
 const provider = new HttpProvider({ id: 'local:conclave-smoke', model, baseUrl, tier: 'local',
   contextWindow: 32768, maxOutputTokens: 2048, maxOutputTokensCeiling: 2048, timeoutMs: 120000 });
@@ -55,7 +53,7 @@ const modes = compare ? [{ id: 'solo' }, ...CONCLAVE_WORKFLOWS.filter(w => ['pai
 const schedule = Array.from({ length: repeats }, (_, round) => scenarios.flatMap((scenario, index) =>
   modes.map((_, i) => ({ scenario, round, workflow: modes[compare ? (i + index + round) % modes.length : i] })))).flat();
 const report = { model, repeats, maxCalls: 25, baseUrl, effort: 'fast', temperature: 0, requestTimeoutMs: 120000, caseDeadlineMs: 240000, scope: `${modes.length} modes × ${scenarios.length} tasks. Real Runtime, read tools, local HttpProvider and synthesis. Read-only, local-only, sovereign Conclave gates. No shell or paid calls.`,
-  grading: 'Structural assertions plus narrow expected-content checks; not a comparative quality benchmark.', cases: [] };
+  grading: 'Smoke v2. Structural assertions, fixture-specific evidence and parse-only JavaScript checks. Passing does not establish semantic correctness.', cases: [] };
 const save = () => {
   report.summary = modes.map(({ id }) => {
     const runs = report.cases.filter(c => c.preset === id);
@@ -99,6 +97,7 @@ try {
     const text = solo ? events.findLast(e => e.type === 'model.response')?.data.response?.text || '' : result?.text || '';
     const expectedRoles = solo ? [] : workflow.rounds.flatMap(r => r.roles).filter(id => !compare || id !== 'specialist-3');
     const workers = events.filter(e => e.type === 'subagent.completed').map(e => ({ role: e.data.role, ok: e.data.ok, tools: e.data.tools, files: e.data.files, readPaths: e.data.readPaths }));
+    const checks = await contentChecks(scenario.id, text);
     const assertions = {
       completed: final.status === 'completed' && (solo ? final.completionKind === 'answered' : result?.outcome === 'succeeded'),
       roles: expectedRoles.every(role => entries.filter(e => e.role === role && e.ok).length === 1) && entries.length === expectedRoles.length,
@@ -109,11 +108,11 @@ try {
       oneFinalPass: solo ? workers.length === 0 : physicalCalls.filter(c => c.method === 'draft').length === 1,
       checksNotRun: /NOT RUN/i.test(text),
       ...(compare ? { withinWordLimit: text.trim().split(/\s+/).length <= 250 } : {}),
-      expectedContent: scenario.expected.every(check => check.pattern.test(text)),
+      expectedContent: checks.every(check => check.pass),
     };
     const item = { attempt: round + 1, preset: workflow.id, task: scenario.id, taskId: task.id, ms: Math.round(performance.now() - start),
       status: final.status, outcome: result?.outcome, blocker: final.blocker, assertions, pass: Object.values(assertions).every(Boolean),
-      contentChecks: scenario.expected.map(check => ({ label: check.label, pass: check.pattern.test(text) })),
+      contentChecks: checks,
       calls: final.calls, peakCalls, physicalCalls, workers, entries, final: text };
     report.cases.push(item); await save();
     console.log(JSON.stringify({ preset: item.preset, task: item.task, pass: item.pass, ms: item.ms, calls: item.calls, assertions }));

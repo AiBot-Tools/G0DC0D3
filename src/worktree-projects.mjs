@@ -3,8 +3,10 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { readBoundedFile, scopedPath, sha256 } from './broker.mjs';
-import { neutralizeRepoGitConfigFlags } from './git.mjs';
+import { checkSyntaxDiagnostics, supportsSyntaxCheck } from './syntax-diagnostics.mjs';
+import { neutralizeRepoGitConfigFlags, sanitizedGitEnv } from './git.mjs';
 import { patchRequestBody } from './providers.mjs';
 import { prepareOutboundRequest } from './privacy.mjs';
 import { runCommand } from './runner.mjs';
@@ -15,7 +17,7 @@ const FALSE_CMD = falseCommandPath();
 
 const gitProject = (project, args, input) => git(project.root, args, input, [project.repository]);
 
-async function git(cwd, args, input, sourceRoots = []) {
+async function git(cwd, args, input, sourceRoots = [], scratch = false) {
   const gitBinary = requireGitBinary(cwd, sourceRoots);
   const extraFlags = cwd ? await neutralizeRepoGitConfigFlags(cwd) : [];
   return new Promise((resolve, reject) => {
@@ -34,7 +36,10 @@ async function git(cwd, args, input, sourceRoots = []) {
       ],
       {
         cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: NULL_DEV },
+        env: sanitizedGitEnv({
+          GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: NULL_DEV,
+          ...(scratch ? { GIT_CEILING_DIRECTORIES: path.dirname(cwd) } : {}),
+        }),
         encoding: 'utf8',
         timeout: 60000,
         maxBuffer: 16 * 1024 * 1024,
@@ -46,6 +51,40 @@ async function git(cwd, args, input, sourceRoots = []) {
     child.stdin.on('error', () => {}); // Git may reject the arguments before reading stdin.
     child.stdin.end(input);
   });
+}
+
+// Only called after Git has validated the selected paths, file modes and patch.
+// Reconstruct from the reviewed bytes (including uncommitted edits), never HEAD.
+// Results are advisory. A missing parser or an unsupported file is not a pass.
+async function previewSyntax(project, files, paths, patch, signal) {
+  const targets = paths.filter(supportsSyntaxCheck);
+  const result = { checked: 0, total: paths.length };
+  if (!targets.length) return result;
+  const scratch = await fs.mkdtemp(path.join(await fs.realpath(tmpdir()), 'g0d-review-'));
+  try {
+    for (const file of files) {
+      if (!paths.includes(file.path)) continue;
+      const target = path.join(scratch, file.path);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, file.content, { flag: 'wx', mode: 0o600 });
+    }
+    await git(scratch, ['apply', '--recount', '-'], patch, [project.root, project.repository], true);
+    // Bound automatic work even for a four-model race. Stop at the first error.
+    for (const name of targets.slice(0, 8)) {
+      signal.throwIfAborted();
+      const target = path.join(scratch, name);
+      const content = await readBoundedFile(target, 1024 * 1024);
+      const diagnostics = await checkSyntaxDiagnostics(name, content.toString('utf8'));
+      result.checked++;
+      if (diagnostics?.length) {
+        result.issue = { path: name, line: diagnostics[0].line };
+        break;
+      }
+    }
+    return result;
+  } finally {
+    await fs.rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 const imageTypes = {
@@ -279,7 +318,15 @@ export class WorktreeProjects {
     if (/^(?:rename |copy |old mode |new mode |deleted file mode |GIT binary patch|Binary files )/m.test(patch))
       throw new Error('Choose text edits or requested new files.');
     const stats = await gitProject(project, ['apply', '--numstat', '-z', '--recount', '-'], patch);
-    const paths = stats.split('\0').filter(Boolean).map(line => line.replace(/^\d+\t\d+\t/, ''));
+    const counts = { additions: 0, deletions: 0 };
+    const names = stats.split('\0').filter(Boolean).map(line => {
+      const match = /^(\d+)\t(\d+)\t/.exec(line);
+      if (!match) throw new Error('Choose text edits only.');
+      counts.additions += Number(match[1]);
+      counts.deletions += Number(match[2]);
+      return line.slice(match[0].length);
+    });
+    const paths = [...new Set(names)];
     if (!paths.length || paths.some(name => !inputs.some(input => input.path === name)))
       throw new Error('The patch changes a file outside the selection.');
     const summary = await gitProject(project, ['-c', 'core.quotePath=false', 'apply', '--summary', '--recount', '-'], patch);
@@ -294,7 +341,7 @@ export class WorktreeProjects {
         throw new Error('Select the new file path before generating.');
     }
     await gitProject(project, ['apply', '--check', '--recount', '-'], patch);
-    return paths;
+    return { paths, counts };
   }
   async prepare(project, { objective, files = [], newFiles = [], providerIds, parameters }) {
     const maxObjectiveLen = typeof objective === 'string' && objective.includes('<attached_file ') ? 500000 : 250000;
@@ -359,16 +406,21 @@ export class WorktreeProjects {
         const start = Date.now();
         try {
           const patch = await model.proposePatch({ ...input, signal }, this.outboundOptions());
-          const paths = await this.checkPatch(project, patch, inputs);
+          const { paths, counts } = await this.checkPatch(project, patch, inputs);
           signal.throwIfAborted();
-          Object.assign(candidate, { paths, patch });
+          const syntax = await previewSyntax(project, input.files, paths, patch, signal).catch(() => null);
+          signal.throwIfAborted();
+          Object.assign(candidate, { paths, counts, syntax, patch });
         } catch (error) {
           candidate.error = error.message;
         }
         candidate.elapsedMs = Date.now() - start;
         this.save(project);
       }));
-      this.save(project, 'code.build', { objective: input.objective, valid: project.candidates.filter(c => c.patch).length, total: models.length });
+      this.save(project, 'code.build', {
+        objective: input.objective, valid: project.candidates.filter(c => c.patch).length, total: models.length,
+        syntaxErrors: project.candidates.filter(c => c.syntax?.issue).length,
+      });
       return project;
     });
   }
@@ -387,7 +439,7 @@ export class WorktreeProjects {
         if (sha256(await readSelected(project, input.path)) !== input.hash)
           throw conflict('The selected files changed. Generate a fresh proposal.');
       }
-      const paths = await this.checkPatch(project, candidate.patch, project.review.inputs);
+      const { paths } = await this.checkPatch(project, candidate.patch, project.review.inputs);
       await gitProject(project, ['apply', '--recount', '-'], candidate.patch);
       const created = project.review.inputs.filter(i => i.hash === null && paths.includes(i.path)).map(i => i.path);
       if (created.length) project.createdFiles = [...new Set([...(project.createdFiles || []), ...created])];

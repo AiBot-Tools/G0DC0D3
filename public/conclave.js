@@ -192,7 +192,7 @@
         <div class="conclave-stat"><span class="conclave-stat-label">Active</span><strong id="conclave-stat-active">0</strong></div>
         <div class="conclave-stat"><span class="conclave-stat-label">Done</span><strong id="conclave-stat-done">0</strong></div>
         <div class="conclave-stat"><span class="conclave-stat-label" id="conclave-calls-label">Calls</span><strong id="conclave-stat-calls">0</strong></div>
-        <div class="conclave-stat"><span class="conclave-stat-label">Overlaps</span><strong id="conclave-stat-conflicts">0</strong></div>
+        <div class="conclave-stat"><span id="conclave-conflicts-label" class="conclave-stat-label">Overlaps</span><strong id="conclave-stat-conflicts">0</strong></div>
         <div class="conclave-stat hidden" id="conclave-stat-cost-wrap"><span class="conclave-stat-label">Cost</span><strong id="conclave-stat-cost">$0.000</strong></div>
       </div>
       <div class="conclave-replay-bar hidden" id="conclave-replay-bar" aria-label="Conclave Time-Travel Replay">
@@ -1998,6 +1998,12 @@
     void window.reviewChatPatch?.(task, worktreeId, candidateId);
   }
 
+  function patchStatus(c) {
+    if (c.syntax?.issue) return 'Syntax error';
+    if (!c.syntax?.checked) return 'Git checked';
+    return c.syntax.checked === c.syntax.total ? 'Syntax OK' : `Syntax ${c.syntax.checked}/${c.syntax.total}`;
+  }
+
   function renderDiffActionsBar() {
     const bar = document.getElementById('conclave-diff-actions');
     if (!bar) return;
@@ -2009,10 +2015,12 @@
       return;
     }
     const applied = race.appliedCandidateId;
-    const html = `<div class="pda-head"><strong>Code Diff Race</strong><span>${esc(race.repository)} · ${esc(race.branch)}</span>${applied && race.lastCheck ? `<span class="conclave-status-pill tone-${race.lastCheck.ok ? 'sage' : 'coral'}">${race.lastCheck.ok ? 'Checks ✓' : 'Checks ✗'}</span>` : ''}</div><div class="pda-btns">${race.candidates.map(c => {
+    const html = `<div class="pda-head"><strong>Code Diff Race</strong><span>${esc(race.repository)} · ${esc(race.branch)}</span>${applied && race.lastCheck ? `<span class="conclave-status-pill tone-${race.lastCheck.ok ? 'sage' : 'coral'}">${race.lastCheck.ok ? 'Last branch check ✓' : 'Last branch check ✗'}</span>` : ''}</div><div class="pda-btns">${race.candidates.map(c => {
       const isApplied = applied === c.id;
       const canReview = c.status === 'ready' || isApplied;
-      return `<button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'} pda-btn" data-diff-wt="${esc(race.worktreeId)}" data-diff-review="${esc(c.id)}" ${canReview ? '' : 'disabled'}>${isApplied ? 'Applied' : c.status === 'failed' ? 'Unavailable' : `${canReview ? 'Review' : 'Waiting for'} ${esc(c.slot)} (+${c.additions}/-${c.deletions})`}</button>`;
+      const action = isApplied ? 'Applied' : c.status === 'failed' ? 'Unavailable' : canReview ? 'Review' : 'Waiting for';
+      const detail = canReview ? ' · ' + patchStatus(c) : '';
+      return `<button type="button" class="button ${isApplied ? 'button-primary' : 'button-secondary'} pda-btn${c.syntax?.issue ? ' has-issue' : ''}" data-diff-wt="${esc(race.worktreeId)}" data-diff-review="${esc(c.id)}" title="${esc(c.label)}" ${canReview ? '' : 'disabled'}>${action} ${esc(c.slot)}${esc(detail)}</button>`;
     }).join('')}</div>`;
     if (bar.dataset.lastHtml === html) return;
     bar.dataset.lastHtml = html;
@@ -2045,7 +2053,8 @@
     setT('conclave-stat-done', view?.scopedRun || view?.scopedCrew ? view.workers.filter(w => w.status === 'completed').length : data?.stats?.completedWorkers ?? 0);
     setT('conclave-calls-label', view?.scopedRun ? 'Chat calls' : 'Calls');
     setT('conclave-stat-calls', data?.stats?.totalCalls ?? 0);
-    setT('conclave-stat-conflicts', data?.fileConflicts?.length ?? 0);
+    setT('conclave-conflicts-label', mode === 'diff_race' ? 'Shared files' : 'Overlaps');
+    setT('conclave-stat-conflicts', mode === 'diff_race' ? data.worktreeRace?.sharedFiles ?? 0 : data?.fileConflicts?.length ?? 0);
 
     // Token / Cost telemetry pill
     const costWrap = document.getElementById('conclave-stat-cost-wrap');
@@ -2714,7 +2723,7 @@
         return `<article class="conclave-card ${isApplied ? 'is-winner' : ''}">
           <header class="conclave-card-head">
             <span class="conclave-role-chip">Patch ${esc(c.slot)}</span>
-            <span class="conclave-status-pill tone-${isApplied ? 'gold' : c.status === 'ready' ? 'sage' : c.status === 'failed' ? 'coral' : 'violet'}">${esc(isApplied ? '✓ Adopted' : c.status === 'ready' ? 'Patch Ready' : c.status)}</span>
+            <span class="conclave-status-pill tone-${c.syntax?.issue || c.status === 'failed' ? 'coral' : isApplied ? 'gold' : 'violet'}">${esc((isApplied ? 'Applied · ' : '') + (canReview ? patchStatus(c) : c.status))}</span>
           </header>
           <strong class="conclave-card-model">${esc(c.label)}</strong>
           <p class="conclave-card-meta">+${c.additions} / -${c.deletions} lines · ${fmtMs(c.elapsedMs)}</p>
