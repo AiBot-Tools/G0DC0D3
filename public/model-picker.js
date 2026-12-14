@@ -724,10 +724,9 @@ function renderModelPicker() {
     resultsEl.scrollTop = prevScroll;
   }
   highlightPickerModel(Math.max(0, pickerModels.findIndex(p => p.id === previous)));
-  if (initialRender) requestAnimationFrame(() => {
-    $('#model-picker-results [aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-  });
   positionModelPicker();
+  // Reveal the selection before a user's first scroll can move the list.
+  if (initialRender) resultsEl?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
 }
 
 let pickerCustomSelect = null;
