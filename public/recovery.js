@@ -68,6 +68,7 @@ const RecoveryUI = (() => {
     return harnessStatus(task, recent, stream);
   }
   const LIBERATED_VENICE_ORDER = Object.freeze([
+    'obliteratus-kimi-k3-1-pro',
     'glm-5-3-flash-uncensored',
     'deepseek-v4-1-flash-1017-uncensored',
     'deepseek-v4-1-flash-uncensored',
@@ -79,7 +80,7 @@ const RecoveryUI = (() => {
     'venice-uncensored',
     'gemma-4-uncensored',
   ]);
-  const LIBERATED_FUZZY_RE = /abliterat|heretic|uncensored|dolphin|hermes[-_.\s]?4[-_.\s]?405b/i;
+  const LIBERATED_FUZZY_RE = /obliterat|abliterat|heretic|uncensored|dolphin|hermes[-_.\s]?4[-_.\s]?405b/i;
 
   function findVeniceUncensored(connected = [], veniceConnectionId = null, models = []) {
     const stack = buildGodmodeLiberatedStack(connected, veniceConnectionId, models, 1);
