@@ -230,3 +230,102 @@ test('a pair of repeated parallel reads counts once per turn, even when the firs
   assert.equal(result('d').firstCallId, 'c');
   assert.equal(result('e').error.code, 'CIRCUIT_BREAKER_TRIGGERED');
 });
+
+test('a full 32-call burst keeps one result per ID and one execution per signature', async t => {
+  const calls = Array.from({ length: 32 }, (_, i) => ({ ...read('r' + i), args: { path: 'notes.txt', offset: i % 4 } }));
+  const { rt, task, result, reads } = await fixture(t, scripted(batch(...calls)));
+  assert.equal((await rt.run(task.id)).status, 'completed');
+  assert.equal(reads.mock.callCount(), 4);
+  assert.equal(rt.getOperations(task.id).length, 32);
+  for (let i = 4; i < 32; i++) assert.equal(result('r' + i).firstCallId, 'r' + (i % 4));
+  assert.equal(rt.getTask(task.id).recentToolCalls.length, 4);
+});
+
+test('a provider recycling a read ID across an edit still gets a fresh observation', async t => {
+  const { rt, task, reads } = await fixture(t, scripted(batch(read('call_0')), batch(write('edit')), batch(read('call_0'))));
+  assert.equal((await rt.run(task.id)).status, 'completed');
+  assert.equal(reads.mock.callCount(), 2);
+  const observed = rt.getEvents(task.id).filter(e => e.type === 'tool.completed' && e.data.name === 'repo.read');
+  assert.deepEqual(observed.map(e => e.data.result.content), ['original', 'edited']);
+});
+
+test('resuming after an external edit invalidates cached reads', async t => {
+  const { rt, task, reads, result, workspace } = await fixture(t, scripted(batch(read('before')), batch(read('after'))));
+  rt.store.updateTask(task.id, s => ({ ...s, policy: { ...s.policy, maxCalls: 1 } }));
+  assert.equal((await rt.run(task.id)).status, 'paused_budget');
+  await fs.writeFile(path.join(workspace, 'notes.txt'), 'updated while paused');
+  rt.resume(task.id, { maxCalls: 4 });
+  assert.equal((await rt.run(task.id)).status, 'completed');
+  assert.equal(reads.mock.callCount(), 2);
+  assert.equal(result('after').content, 'updated while paused');
+});
+
+test('an interrupted escape survives a budget checkpoint and restart without spending extra calls', async t => {
+  const provider = scripted(batch(read('one')), batch(read('two')), batch(read('three')));
+  const { rt, task, workspace } = await fixture(t, provider);
+  rt.store.updateTask(task.id, s => ({ ...s, policy: { ...s.policy, maxCalls: 3 } }));
+  const paused = await rt.run(task.id);
+  assert.equal(paused.status, 'paused_budget');
+  assert.equal(paused.calls, 3);
+  await rt.close();
+  const restored = new Runtime({ dataDir: path.join(path.dirname(workspace), 'state'),
+    providers: new Map([[provider.id, provider]]), startScheduler: false });
+  try {
+    const turn = t.mock.method(provider, 'turn');
+    restored.resume(task.id, { maxCalls: 5 });
+    assert.equal((await restored.run(task.id)).status, 'completed');
+    assert.equal(turn.mock.callCount(), 1);
+    assert.deepEqual(turn.mock.calls[0].arguments[0].tools, []);
+    assert.equal(restored.getEvents(task.id).filter(e => e.type === 'runtime.doom_loop').length, 1);
+  } finally { await restored.close(); }
+});
+
+test('revoking read permission before a repeat never returns cached content', async t => {
+  const { rt, task, reads, result } = await fixture(t, scripted(batch(read('before')), batch(read('denied'))));
+  rt.store.updateTask(task.id, s => ({ ...s, policy: { ...s.policy, maxCalls: 1 } }));
+  assert.equal((await rt.run(task.id)).status, 'paused_budget');
+  rt.store.updateTask(task.id, s => ({ ...s, permissionRules: [{ tool: 'repo.read', action: 'deny' }] }));
+  rt.resume(task.id, { maxCalls: 4 });
+  await rt.run(task.id);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(result('denied').error.code, 'PERMISSION_DENIED');
+  assert.doesNotMatch(JSON.stringify(result('denied')), /original|priorOutput/);
+});
+
+test('the repeat guard never treats a failed read as successful or includes arguments in warnings', async t => {
+  const missing = id => ({ id, name: 'repo.read', args: { path: 'missing-fixture.txt' } });
+  const { rt, task, reads, result } = await fixture(t, scripted(batch(missing('a')), batch(missing('b')), batch(missing('c'))));
+  await rt.run(task.id);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(result('b').code, 'REPEAT_DETECTED');
+  assert.equal(result('b').ok, false);
+  assert.equal(result('b').priorOutput.error.code, 'ENOENT');
+  const warning = rt.getEvents(task.id).find(e => e.type === 'runtime.doom_loop').data;
+  assert.doesNotMatch(JSON.stringify(warning), /missing-fixture|args|priorOutput/);
+  assert.ok(warning.estimated && warning.contextTokens > 0);
+});
+
+test('new owner input resets the warning even when the next request uses identical arguments', async t => {
+  const { rt, task, reads, result } = await fixture(t, scripted(batch(read('a')), batch(read('b')), final, batch(read('c'))));
+  await rt.run(task.id);
+  assert.equal(result('b').code, 'REPEAT_DETECTED');
+  await rt.submitMessage(task.id, 'Check the notes again.', 'check-again');
+  const done = await rt.run(task.id);
+  assert.equal(done.status, 'waiting_input');
+  assert.equal(done.blocker.code, 'UNREGISTERED_ACCEPTANCE');
+  assert.equal(result('c').content, 'original');
+  assert.equal(reads.mock.callCount(), 2);
+});
+
+test('context pressure compaction preserves the pending text-only turn', async t => {
+  const provider = scripted(batch(read('a')), batch(read('b')), batch(read('c')));
+  const { rt, task, reads } = await fixture(t, provider);
+  rt.store.updateTask(task.id, s => ({ ...s, policy: { ...s.policy, maxCalls: 3 } }));
+  assert.equal((await rt.run(task.id)).status, 'paused_budget');
+  await rt._compactHybrid(task.id, rt.getTask(task.id), await rt.snapshotTask(task.id), 'context_pressure', { allowSemantic: false });
+  const turn = t.mock.method(provider, 'turn');
+  rt.resume(task.id, { maxCalls: 5 });
+  assert.equal((await rt.run(task.id)).status, 'completed');
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(turn.mock.calls[0].arguments[0].toolChoice, 'none');
+});

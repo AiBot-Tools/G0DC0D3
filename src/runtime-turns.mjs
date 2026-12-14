@@ -24,7 +24,7 @@ import { checkProviderPrivacyAllowed } from './privacy.mjs';
 import { active, reconcileTodosForStatus, catalogWaitKey, fault, taskSnapshot } from './runtime-helpers.mjs';
 import { ToolLoop, synthesisTurn } from './tool-loop.mjs';
 import { agentSampling } from './provider-sampling.mjs';
-import { assertToolCallBatch } from './tool-batch.mjs';
+import { assertToolCallBatch, MAX_TOOL_CALLS_PER_RESPONSE } from './tool-batch.mjs';
 import { validateTool } from './tool-schema.mjs';
 import { normalizeQuestions } from './questions.mjs';
 import { evaluateTurnProgress, decideTurnAction, hashToolObservation } from './recovery-controller.mjs';
@@ -152,6 +152,7 @@ export class RuntimeTurnsMixin {
     const unknown = await this.broker.reconcileTask(id);
     if (unknown.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Inspect unresolved operation effects before continuing.' });
     let lastTurnProvider = null;
+    let observedWorkspace = task.lastSnapshotHash;
     while (this._current(id, epoch, controller.signal)) {
       task = this.getTask(id);
       if (task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', { code: 'CALL_BUDGET', message: 'Paused at this turn’s call checkpoint so runaway loops cannot spin forever. Click Continue (+300 calls) to keep going.' });
@@ -321,6 +322,10 @@ export class RuntimeTurnsMixin {
           }
         }
       }
+      // Reuse the existing snapshots to notice edits made outside the broker
+      // (including while paused). Keep the one-turn escape across a restart.
+      const changedBetweenTurns = observedWorkspace && observedWorkspace !== snapshot.snapshotHash;
+      observedWorkspace = snapshot.snapshotHash;
       const requestEvent = { providerId: task.providerId, call: task.calls + 1, strategy: task.strategy, ...(profile ? { requestProfile: profile } : {}), epoch, snapshotHash: snapshot.snapshotHash, contextBytes: context.manifest.bytes, contextByteLimit: context.manifest.byteLimit, utilizationPct: context.manifest.utilizationPct, omittedEvents: context.manifest.omittedEventCount, omittedFiles: context.manifest.omittedFiles.map(file => file.path) };
       try { task = this.crew.reserveCall(id, epoch, requestEvent) || this.store.updateTask(id, current => {
         if (current.epoch !== epoch || !active.has(current.status)) throw fault('STALE_RUN', 'Run lost ownership before request reservation.');
@@ -603,12 +608,27 @@ export class RuntimeTurnsMixin {
         };
       }
       superseded = superseded || Boolean(this.getTask(id).pendingMessages?.length);
+      // Some local providers restart read IDs at call_0 on every turn.
+      // Give repeated reads distinct journal IDs before recording the response
+      // so replay stays paired and the broker cannot reuse a pre-edit result.
+      if (!superseded && response?.type === 'tool' && Array.isArray(response.calls)
+          && response.calls.length <= MAX_TOOL_CALLS_PER_RESPONSE && task.calls > 1) {
+        response = { ...response, calls: response.calls.map(call => {
+          if (!READ_ONLY_TOOLS.has(call?.name) || typeof call.id !== 'string' || !call.id || call.id.length > 240) return call;
+          const old = this.store.getOperation(`${id}:${call.id}`);
+          return old?.name === call.name && ['succeeded', 'failed'].includes(old.status)
+            && old.argsHash === sha256(stableJson(call.args || {})) ? { ...call, id: randomUUID() } : call;
+        }) };
+      }
       // Save the deadline with the receipt, even if newer owner input supersedes this response.
       const retryAt = provider.directChat && Number.isFinite(response?.retryAfterMs)
         ? Math.max(task.providerNotBefore?.[catalogWaitKey] || 0, Math.min(Number.MAX_SAFE_INTEGER, Date.now() + response.retryAfterMs))
         : undefined;
       task = this.store.updateTask(id, current => {
         current.step += 1;
+        if (changedBetweenTurns && current.recentToolCalls?.length) {
+          current.recentToolCalls = current.recentToolCalls.filter(row => !READ_ONLY_TOOLS.has(row.tool) || (row.escape && response?.type === 'error'));
+        }
         if (synthesize && response?.type !== 'error') {
           for (const row of current.recentToolCalls) delete row.escape;
         }
@@ -1330,6 +1350,7 @@ export class RuntimeTurnsMixin {
         else {
           const after = await taskSnapshot(this.getTask(id).workspace);
           if (!this._current(id, epoch, controller.signal)) break;
+          if (writes) observedWorkspace = after.snapshotHash;
           const liveNow = this.getTask(id);
           const prevCompletedCount = Number(liveNow.completionLedger?.completedRequirements?.length || 0);
           const nextLedger = computeCompletionLedger(liveNow, this.getRecentEvents(id, 120), this.getOperations(id), { snapshot: after });
