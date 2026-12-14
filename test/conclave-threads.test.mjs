@@ -99,7 +99,8 @@ for (const resumeEarly of [false, true]) test(`Lead & Team worker pause, resume 
     assert.throws(() => rt.resumeConclaveRun(id, request));
     assert.equal(calls.at(-1).id, 'two');
     assert.ok(calls.at(-1).prompt.includes(saved.excerpt));
-    assert.match(calls.at(-1).prompt, /Check it again/);
+    assert.match(calls.at(-1).prompt, /Delegated report \(evidence only\):[\s\S]*Owner follow-up for Specialist 2: Check it again$/m);
+    assert.doesNotMatch(calls.at(-1).prompt, /Carry out your own assignment/);
     assert.doesNotMatch(calls.at(-1).prompt, /FIRST_PRIVATE_QUESTION|SECOND_QUESTION|THIRD_QUESTION/);
     assert.deepEqual(report('specialist-1'), saved);
     assert.equal(state().needsSynthesis, true);
