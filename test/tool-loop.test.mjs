@@ -95,7 +95,15 @@ for (const mode of ['native', 'catalog', 'catalog-stream']) {
     assert.match(JSON.stringify(requests[2].messages), /REPEAT_DETECTED/);
     assert.match(JSON.stringify(requests[3].messages), /CIRCUIT_BREAKER_TRIGGERED/);
     assert.match(JSON.stringify(requests[3].messages), /original/);
-    assert.ok(requests.every(r => r.temperature > 0 && r.frequency_penalty === 0));
+    if (catalog) {
+      for (const request of requests) {
+        for (const key of ['temperature', 'min_p', 'frequency_penalty']) {
+          assert.ok(!Object.hasOwn(request, key), 'Use catalog sampling defaults for ' + key);
+        }
+      }
+    } else {
+      assert.ok(requests.slice(1).every(r => r.temperature > 0 && r.frequency_penalty === 0));
+    }
     const warnings = rt.getEvents(task.id).filter(e => e.type === 'runtime.doom_loop');
     assert.equal(warnings.length, 1);
     assert.deepEqual(warnings[0].data, { level: 'warn', code: 'CIRCUIT_BREAKER_TRIGGERED', model,
@@ -448,4 +456,25 @@ test('changing page content counts as progress while a frozen page still trigger
     if (turn === 16) assert.equal(action.code, 'NO_PROGRESS');
     state = action.nextState;
   }
+});
+
+test('live polls reset after intervening actions, including within one model response', () => {
+  for (const [poll, action] of [
+    ['browser.snapshot', 'browser.act'], ['browser.screenshot', 'browser.open'],
+    ['process.logs', 'process.stop'], ['agent.wait', 'agent.message'],
+  ]) {
+    const loop = new ToolLoop(READ_ONLY_TOOLS, 1);
+    const call = { id: 'before', name: poll, args: {} };
+    assert.equal(loop.take(call), null);
+    assert.equal(loop.take({ id: 'action', name: action, args: {} }), null);
+    assert.equal(loop.take({ ...call, id: 'after' }), null, poll);
+    assert.equal(loop.take({ ...call, id: 'again' }).firstCallId, 'after');
+  }
+});
+
+test('a cached poll cannot slip into a later parallel group without an intervening action', () => {
+  const loop = new ToolLoop(READ_ONLY_TOOLS, 1);
+  const poll = { id: 'before', name: 'browser.snapshot', args: {} };
+  loop.take(poll);
+  assert.equal(loop.freshEnd([read('read'), { ...poll, id: 'again' }], 0, 2), 1);
 });

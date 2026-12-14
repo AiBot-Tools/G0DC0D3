@@ -34,7 +34,7 @@ export class ToolLoop {
     for (let i = start; i < end; i++) {
       const sig = this.signature(calls[i]);
       // The read broker coalesces duplicates without serializing unrelated reads.
-      if (this.recent.has(sig) || (!this.readOnly.has(calls[i].name) && seen.has(sig))) return i;
+      if (this.batch.has(sig) || this.recent.has(sig) || (!this.readOnly.has(calls[i].name) && seen.has(sig))) return i;
       seen.add(sig);
     }
     return end;
@@ -42,12 +42,17 @@ export class ToolLoop {
   // Call in model order. Parallel groups are preflighted with freshEnd.
   take(call, lookup) {
     const sig = this.signature(call);
-    if (this.batch.has(sig)) return deduped(this.batch.get(sig));
-    this.batch.set(sig, call.id);
+    if (this.batch.has(sig)) return deduped(this.batch.get(sig).id);
+    this.batch.set(sig, call);
     if (LIVE_POLLS.has(call.name)) return null;
     const prior = this.recent.get(sig);
     if (!prior) {
       if (!this.readOnly.has(call.name)) {
+        // Live polls are only tracked in the batch. A click, process stop or
+        // worker message makes the previous observation stale immediately.
+        for (const [key, priorCall] of this.batch) {
+          if (LIVE_POLLS.has(priorCall.name)) this.batch.delete(key);
+        }
         // Unknown tools, shell commands and even failed edits can change state.
         for (const [key, row] of this.recent) {
           if (this.readOnly.has(row.tool)) {

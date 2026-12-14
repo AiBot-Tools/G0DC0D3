@@ -1734,8 +1734,13 @@ function openLiveDraftDock(draft) {
     followBtn.classList.add('hidden');
   });
   dock.querySelector('[data-draft-copy]')?.addEventListener('click', async ev => {
+    const button = ev.currentTarget;
     const text = dock.querySelector('.artifact-draft-code')?.textContent || '';
-    try { await navigator.clipboard.writeText(text); ev.currentTarget.textContent = 'Copied'; setTimeout(() => { if (ev.currentTarget) ev.currentTarget.textContent = 'Copy'; }, 1200); } catch {}
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = 'Copied';
+      setTimeout(() => { button.textContent = 'Copy'; }, 1200);
+    } catch { toast('Could not copy the draft.'); }
   });
   dock.querySelector('[data-draft-close]')?.addEventListener('click', () => closeArtifactDock({ recordDismiss: false }));
   const onKey = ev => { if (ev.key === 'Escape' && artifactDockState.open && artifactDockState.liveDraft) closeArtifactDock({ recordDismiss: false }); };

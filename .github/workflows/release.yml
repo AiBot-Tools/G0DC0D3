@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
       allow_unsigned_macos:
-        description: 'Permit ad-hoc macOS signing only for a -dev prerelease missing Apple inputs'
+        description: 'Allow ad-hoc Mac builds without notarization (manual installation)'
         type: boolean
         default: false
 
@@ -132,7 +132,7 @@ jobs:
           KEYCHAIN_PASS: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
         run: |
           if [ "$MAC_SIGNING" = "adhoc" ]; then
-            echo "::warning::Building ad-hoc macOS development prerelease."
+            echo "::warning::Building ad-hoc macOS installers without Apple notarization. Manual installation required."
             echo "sign_identity=-" >> "$GITHUB_OUTPUT"
             echo "require_signed=0" >> "$GITHUB_OUTPUT"
             exit 0
@@ -327,7 +327,7 @@ jobs:
           extra=""
           if [ "$PRERELEASE" = "true" ]; then extra="--prerelease --latest=false"; fi
           if [ "$MAC_SIGNING" = "adhoc" ]; then
-            printf '\n%s\n' '**Development build:** macOS assets are ad-hoc signed and not notarized. This prerelease is excluded from the stable update channel.' >> "$notes_file"
+            printf '\n%s\n' '**macOS:** These apps are ad-hoc signed and have no Apple notarization. Install manually by opening the DMG and dragging G0DM0D3 to Applications.' >> "$notes_file"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "ERROR: Release $TAG already exists. Published release assets are immutable; publish a new version." >&2

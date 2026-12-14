@@ -9,9 +9,7 @@ import { execFileSync } from 'node:child_process';
 
 test('release policy enforces tag format, prerelease channel isolation, and explicit unsigned opt-in', () => {
   assert.equal(validateReleasePolicy({ tag: 'v0.4.0' }).allowUnsignedMac, false);
-  for (const [tag, prerelease] of [['v0.4.0', false], ['v0.4.0', true], ['v0.4.0-rc.1', true]]) {
-    assert.throws(() => validateReleasePolicy({ tag, prerelease, allowUnsignedMac: true }), /-dev/);
-  }
+  assert.equal(validateReleasePolicy({ tag: 'v0.4.2', allowUnsignedMac: true }).allowUnsignedMac, true);
   assert.throws(() => validateReleasePolicy({ tag: 'v0.4.0-rc.1' }), /stable channel/);
   assert.throws(() => validateReleasePolicy({ tag: 'v0.4.0-dev.1', allowUnsignedMac: true }), /stable channel/);
   assert.equal(validateReleasePolicy({ tag: 'v0.4.0-dev.1', prerelease: true, allowUnsignedMac: true }).prerelease, true);
@@ -20,13 +18,14 @@ test('release policy enforces tag format, prerelease channel isolation, and expl
 
 test('preflight selects one signing mode based on the actual inputs', () => {
   const stable = validateReleasePolicy({ tag: 'v1.2.3' });
+  const unsignedStable = validateReleasePolicy({ tag: 'v1.2.3', allowUnsignedMac: true });
   const dev = validateReleasePolicy({ tag: 'v1.2.3-dev.1', prerelease: true, allowUnsignedMac: true });
   const signedDev = validateReleasePolicy({ tag: dev.tag, prerelease: true });
-  for (const policy of [stable, signedDev, dev]) {
+  for (const policy of [stable, signedDev, unsignedStable, dev]) {
     assert.equal(macSigningMode(policy, true, true), 'developer-id');
     for (const [cert, notary] of [[false, false], [true, false], [false, true]]) {
       const resolve = () => macSigningMode(policy, cert, notary);
-      if (policy === dev) assert.equal(resolve(), 'adhoc');
+      if (policy.allowUnsignedMac) assert.equal(resolve(), 'adhoc');
       else assert.throws(resolve, cert ? /Refusing to publish an unnotarized build/ : /Refusing to publish an ad-hoc build/);
     }
   }
@@ -53,8 +52,9 @@ test('publish gate checks the channel and both final DMG names', () => {
   const files = tag => ['arm64', 'x64'].map(arch => `G0DM0D3-${tag}-macos-${arch}.dmg`);
   const stable = { tag: 'v0.4.2', signing: 'developer-id', prerelease: false, files: files('0.4.2') };
   verifyPublishAssets(stable);
+  verifyPublishAssets({ ...stable, signing: 'adhoc' });
   verifyPublishAssets({ tag: 'v0.4.2-dev.1', signing: 'adhoc', prerelease: true, files: files('0.4.2-dev.1') });
-  for (const fields of [{ signing: 'adhoc' }, { signing: '' }, { files: files('0.4.1') },
+  for (const fields of [{ signing: '' }, { files: files('0.4.1') },
     { files: stable.files.slice(1) }, { files: [...stable.files, 'unexpected.dmg'] }]) {
     assert.throws(() => verifyPublishAssets({ ...stable, ...fields }));
   }
