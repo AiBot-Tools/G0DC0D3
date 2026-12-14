@@ -280,11 +280,15 @@ function modelSelectionLock(task) {
 function modelEligibilityReason(p, task) {
   if (!p) return 'Unavailable';
   if (p.available === false) return 'Unavailable';
-  const privEntry = typeof providerPrivacyEntry === 'function' ? providerPrivacyEntry(p.id) : null;
-  if (privEntry && privEntry.allowed === false) return privEntry.reason || (state.privacy?.settings?.localOnly ? 'Airgap blocked' : 'Blocked by privacy policy');
-  const isAirgapOn = Boolean(state.privacy?.settings?.localOnly);
-  const isLocalModel = p.tier === 'local' || p.kind === 'local' || p.id?.startsWith('ollama:') || p.id?.startsWith('local:');
-  if (isAirgapOn && !isLocalModel) return 'Airgap blocked';
+  if (!isProviderPrivacyAllowed(p) && !task?.fixtureId) {
+    // Unregistered Venice and OpenRouter catalog entries inherit their
+    // connection's policy until a model ID has its own server-side record.
+    const alias = catalogId(p.id) || p.catalogAdd;
+    const connection = alias && (p.catalogProvider === 'openrouter' || p.id.startsWith('openrouter:')
+      ? state.openrouterConnectionId : state.veniceConnectionId);
+    if (!connection || state.privacy?.settings?.localOnly || !isProviderPrivacyAllowed(providerById(connection)))
+      return state.privacy?.settings?.localOnly ? 'Airgap blocked' : 'Blocked by privacy policy';
+  }
   const isConversation = task ? task.workspaceKind === 'conversation' : !pendingProject;
   if (!isConversation && catalogId(p.id)) return 'Chats only';
   if (!isConversation && (p.capabilities?.tools === false || p.supportsFunctionCalling === false)) return 'No tool support';

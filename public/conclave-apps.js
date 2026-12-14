@@ -44,6 +44,7 @@
           <button type="button" class="button button-secondary" id="na-stop" hidden>Stop</button>
           <select id="na-target" aria-label="Delegate to another chat" hidden></select>
         </div>
+        <p id="na-ownership" class="na-note" hidden></p>
         <div class="na-row" id="na-flow" hidden></div>
         <div id="na-log" role="log" aria-label="Recent native messages"></div>
         <div class="na-row"><span id="na-status" role="status"></span>
@@ -79,6 +80,13 @@
       return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
     };
     const stage = { draft: 'Drafting', review: 'Reviewing', final: 'Finalizing' };
+    function reviewStatus(receipt) {
+      if (!receipt) return '';
+      const label = { draft: 'Draft', review: 'Review', final: 'Final answer' }[receipt.stage];
+      if (receipt.state === 'running') return stage[receipt.stage];
+      if (receipt.state === 'done') return receipt.returns ? 'Final answer received' : 'Review received';
+      return label + ' ' + receipt.state;
+    }
     const toolLabel = name => name?.replaceAll('_', ' ').replace(/^./, ch => ch.toUpperCase());
     let selected = '', state, linking = false, pending = false, seq = 0, handoff, sourceText, lastLog;
     const busy = () => state.sessions.filter(s => s.runId).length;
@@ -126,9 +134,10 @@
         name.textContent = row.name;
         title.textContent = row.title;
         status.textContent = active && misses ? 'Last known' : row.queued ? 'Queued' : row.waitingFor ? 'Awaiting review'
-          : active ? stage[row.stage] || toolLabel(row.tool) || 'Running' : row.status;
+          : active ? stage[row.stage] || toolLabel(row.tool) || 'Running'
+          : row.status === 'done' ? reviewStatus(row.handoff) || 'Done' : row.status;
         clock.textContent = active ? elapsed(row.startedAt) : handoffs.has(row.id) || drafts.has(row.id) ? 'Draft' : '';
-        button.title = [row.name, row.title, row.status, row.tool].filter(Boolean).join(' · ');
+        button.title = [row.name, row.title, status.textContent, row.tool].filter(Boolean).join(' · ');
         if (list.children[index] !== button) list.insertBefore(button, list.children[index] || null);
         buttons.delete(row.id);
       });
@@ -199,14 +208,27 @@
       const running = !!session?.runId;
       const interrupted = session?.status === 'interrupted' || session?.status === 'stopped';
       el('budget').hidden = running || linking || !!waiting;
-      const phase = waiting || session;
+      const receipt = session?.handoff;
+      const phase = waiting || (session?.stage ? session : receipt);
+      const stamp = session?.refreshedAt;
+      const history = codex || session?.kind === 'codex'
+        ? stamp ? 'History refreshed ' + new Date(stamp).toLocaleString() : 'Refresh to see external changes'
+        : 'Only turns captured here';
+      el('ownership').hidden = !session;
+      el('ownership').textContent = session
+        ? [session.name, p?.model, 'Managed by CLI', history].filter(Boolean).join(' · ') : '';
       el('flow').hidden = !phase?.stage;
       if (!el('flow').hidden) {
         const steps = phase.returns ? ['draft','review','final'] : ['draft','review'];
         el('flow').replaceChildren(...steps.map((key, i) => {
           const step = document.createElement('span');
           step.textContent = ['Draft','Review','Final answer'][i];
-          if (key === phase.stage) step.setAttribute('aria-current','step');
+          if (key === phase.stage) {
+            if (phase.state && phase.state !== 'running') {
+              step.textContent += phase.state === 'done' ? ' ✓' : ' · ' + phase.state;
+              step.dataset.result = phase.state;
+            } else step.setAttribute('aria-current','step');
+          }
           return step;
         }));
       }
@@ -225,6 +247,8 @@
         : session?.queued ? 'Follow-up queued for ' + session.name
         : running ? (misses ? 'Live updates paused' : (Date.now() - last < 2000 ? 'Active now' : 'Last activity ' + elapsed(last) + ' ago') + ' · ' + session.minutes + ' min limit')
         : interrupted ? (session.nativeId ? 'No automatic retry. Check the native chat before continuing.' : 'No confirmed session. Check the app before starting again.')
+        : receipt && ['interrupted', 'stopped', 'failed', 'skipped'].includes(receipt.state)
+          ? reviewStatus(receipt) + '. Check both chats before continuing. Nothing will replay automatically.'
         : full ? 'Three chats running. Wait for a slot or stop one.'
         : session?.imported ? 'Read-only · Refresh history to see changes' : '');
       const agy = p?.kind === 'antigravity-cli';
@@ -268,6 +292,10 @@
         handoff = null;
         el('prompt').value = '';
       }
+      // Approval covers the named model and reviewer, even if a provider
+      // with the same identifier was reconfigured in a different window.
+      if (state && [app(), review()].some(p => p && !next.apps.some(a =>
+        a.id === p.id && a.kind === p.kind && a.model === p.model))) el('confirm').checked = false;
       const wasRunning = selectedChat()?.runId;
       state = next;
       const session = selectedChat();
@@ -396,8 +424,9 @@
         const result = await api(route, { method: 'POST', body: JSON.stringify({
           action, id: target?.id, runId: target?.runId, project: state.project?.token,
           ...(['start','send'].includes(action) ? { minutes: Number(el('minutes').value) } : {}),
-          ...(action === 'start' && review() ? { reviewerId: review().id, shareReply: true, returnReview: el('return').checked } : {}),
-          providerId: app()?.id, confirmed: action === 'refresh' || el('confirm').checked,
+          ...(action === 'start' && review() ? { reviewerId: review().id, reviewerModel: review().model, shareReply: true, returnReview: el('return').checked } : {}),
+          providerId: app()?.id, model: app()?.model, projectTools: state.project?.tools,
+          confirmed: action === 'refresh' || el('confirm').checked,
           ...(action === 'link' ? { link: el('prompt').value } : submitting ? { prompt: el('prompt').value } : {}),
         }) });
         if (live()) {
@@ -408,7 +437,7 @@
           } else void load();
         }
       } catch (err) {
-        if (live()) { el('error').textContent = err.message; void load(); }
+        if (live()) { el('confirm').checked = false; el('error').textContent = err.message; void load(); }
       } finally { pending = false; }
     }
     el('new').onclick = () => select('');

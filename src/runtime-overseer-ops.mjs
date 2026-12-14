@@ -630,6 +630,7 @@ export class RuntimeOverseerOpsMixin {
     const current = this.getOverseer().settings;
     const next = normalizeOverseerSettings(patch, current);
     this.store.setLocalState('overseerSettings', next);
+    this._autoPermissionCache?.clear();
     return this.getOverseer();
   }
   getOverwatch() {
@@ -1223,6 +1224,7 @@ export class RuntimeOverseerOpsMixin {
     const current = this.getPrivacy().settings;
     const next = normalizePrivacySettings(patch, current);
     this.store.setLocalState('privacySettings', next);
+    this._autoPermissionCache?.clear();
     const appliedProfileKey = patch?.applyProfile !== undefined ? String(patch.applyProfile).trim().toLowerCase() : null;
     const appliedPreset = appliedProfileKey && SECURITY_PROFILES[appliedProfileKey]?.permissionPreset;
     if (appliedPreset && PERMISSION_PRESETS[appliedPreset]) {
@@ -1262,6 +1264,7 @@ export class RuntimeOverseerOpsMixin {
     return this.getPrivacy();
   }
   async burnSession({ includeTasks = false } = {}) {
+    this._autoPermissionCache?.clear();
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     const failures = [];
     const attempt = async (area, work) => {
@@ -1421,6 +1424,7 @@ export class RuntimeOverseerOpsMixin {
     return this.getTransparency(taskId);
   }
   async purgeTask(id) {
+    this._autoPermissionCache?.delete(id);
     if (this.closed) throw fault('RUNTIME_CLOSED', 'Runtime is closed.');
     const task = this.getTask(id);
     if (task.crewMember) throw fault('CREW_MEMBER', 'Purge crew workers through their parent conversation.');
@@ -1505,6 +1509,7 @@ export class RuntimeOverseerOpsMixin {
   updateGlobalPermissions(rules) {
     const validated = validatePermissionRules(rules);
     this.store.setLocalState('permissionRules', validated);
+    this._autoPermissionCache?.clear();
     return {
       rules: validated,
       presets: PERMISSION_PRESETS,
@@ -1516,6 +1521,7 @@ export class RuntimeOverseerOpsMixin {
     const task = this.getTask(id);
     if (task.status === 'cancelled') throw fault('TASK_TERMINAL', 'Cancelled tasks cannot change permissions.');
     const validated = rules === null ? null : validatePermissionRules(rules);
+    this._autoPermissionCache?.delete(id);
     return this.store.updateTask(id, current => {
       current.permissionRules = validated;
       return current;

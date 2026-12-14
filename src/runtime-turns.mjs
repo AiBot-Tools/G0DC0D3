@@ -395,7 +395,7 @@ export class RuntimeTurnsMixin {
         const privacyGate = checkProviderPrivacyAllowed(provider, this.getPrivacy().settings);
         if (!privacyGate.allowed) {
           this.outboundAudit?.record?.({
-            providerId: provider.id,
+            taskId: id, providerId: provider.id,
             host: provider.baseUrl ? (() => { try { return new URL(provider.baseUrl).hostname; } catch { return 'external'; } })() : 'external',
             protocol: provider.protocol || provider.kind || 'unknown',
             zdrClass: privacyGate.posture?.zdrClass || 'unknown',
@@ -1086,9 +1086,11 @@ export class RuntimeTurnsMixin {
                     signal: controller.signal
                   });
                   if (!this._current(id, epoch, controller.signal)) break;
-                  effectiveAction = verdict.decision;
-                  effectiveReason = verdict.reason || effectiveReason;
-                  if (verdict.decision === 'allow') {
+                  // A permission or reviewer change invalidates even a verdict still in flight.
+                  const valid = this._autoPermissionCache.get(id) === taskCache;
+                  effectiveAction = valid ? verdict.decision : 'deny';
+                  effectiveReason = valid ? verdict.reason || effectiveReason : 'Permissions changed during review. Request the action again.';
+                  if (effectiveAction === 'allow') {
                     if (taskCache.size >= 64) taskCache.delete(taskCache.keys().next().value);
                     taskCache.set(cacheKey, { decision: 'allow', reason: effectiveReason, providerId: verdict.providerId, at: Date.now() });
                     const approvedPayload = {
@@ -1954,7 +1956,13 @@ export class RuntimeTurnsMixin {
               if (audit.verdict === 'needs_work' && audit.guidance) {
                 continue;
               }
+            } else {
+              // Advisory review stays optional. Record the gap without storing
+              // raw provider errors or implying that verification succeeded.
+              this.store.appendEvent(id, 'overseer.audit_skipped', { reason: 'unavailable' });
             }
+          } else {
+            this.store.appendEvent(id, 'overseer.audit_skipped', { reason: 'brief' });
           }
         }
       }

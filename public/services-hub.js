@@ -126,11 +126,17 @@ function renderApiToggles() {
       ? `${catalogNote} · ${storageLabel}${keyBadge}`
       : `Paused (${count} ${count === 1 ? 'model' : 'models'} hidden · key kept in ${storageLabel.toLowerCase()})`;
     const canRefreshCatalog = enabled && (p.provider === 'openrouter' || p.provider === 'venice' || Object.hasOwn(directCatalogs, p.provider));
+    const probe = isExpanded && enabled && state.providers.find(item =>
+      item.available !== false && item.id.startsWith(p.provider + ':') && p.models?.includes(item.model) && isProviderPrivacyAllowed(item));
     const drawerHtml = isExpanded ? `<div class="api-provider-drawer" data-api-provider-drawer="${provEsc}">
       <div class="api-provider-meta-row">
         ${p.endpoint ? `<span class="api-provider-meta-chip" title="${escapeHTML(p.endpoint)}">${escapeHTML(p.endpoint.replace(/^https?:\/\//, ''))}</span>` : ''}
         <span class="api-provider-meta-chip">${escapeHTML(storageLabel)}${p.keyHint ? ` · ${escapeHTML(p.keyHint)}` : ''}</span>
       </div>
+      ${probe ? `<div class="api-check">
+        <button type="button" class="button button-secondary" data-check-api="${escapeHTML(probe.id)}" data-check-model="${escapeHTML(probe.model)}">Test connection</button>
+        <small role="status">Send “Reply with OK.” to ${escapeHTML(probe.model)}. Uses provider quota.</small>
+      </div>` : ''}
       <form class="api-provider-key-form" data-update-api-key-form="${provEsc}">
         <input type="password" class="api-provider-key-input" placeholder="Paste new ${labelEsc} API key to rotate…" autocomplete="off" spellcheck="false" maxlength="512" aria-label="New ${labelEsc} API key" ${busy ? 'disabled' : ''}>
         <button type="submit" class="button button-secondary svc-action-btn" ${busy ? 'disabled' : ''}>${apiKeyUpdateBusy === p.provider ? 'Updating…' : 'Update key'}</button>
@@ -1048,22 +1054,22 @@ function syncSecurityPostureChrome(privacyData = null) {
   const allowLen = Array.isArray(s.scopeAllow) ? s.scopeAllow.length : 0;
   const denyLen = Array.isArray(s.scopeDeny) ? s.scopeDeny.length : 0;
   const hasScope = allowLen > 0 || denyLen > 0;
-  const activeTask = selectedData?.task || null;
+  const activeTask = selectedId && selectedData?.task?.id === selectedId ? selectedData.task : null;
   const savedPrefs = typeof RecoveryUI !== 'undefined' && typeof RecoveryUI.preferences === 'function' ? RecoveryUI.preferences() : {};
   const shellEnabled = activeTask
     ? Boolean(activeTask.execution?.enabled)
-    : Boolean(state.executionAvailable && savedPrefs.executionEnabled !== false);
-  const shellNetOn = Boolean(!isAirgap && activeTask?.execution?.enabled && activeTask?.execution?.network);
+    : Boolean(state.executionAvailable && !selectedId && savedPrefs.executionEnabled === true);
+  const shellNetOn = Boolean(!isAirgap && !activeTask?.planMode && state.executionAvailable && activeTask?.execution?.enabled && activeTask?.execution?.network);
   if (headerAirgap) {
     headerAirgap.classList.remove('hidden');
     headerAirgap.classList.toggle('is-airgap', isAirgap);
     headerAirgap.classList.toggle('is-web-on', !isAirgap);
     headerAirgap.classList.toggle('is-net-full', shellNetOn);
-    headerAirgap.setAttribute('aria-pressed', String(!isAirgap));
-    setText('#header-network-label', isAirgap ? 'Airgap' : 'Web');
-    headerAirgap.title = isAirgap
-      ? 'Web & Browser OFF (Local-Only Airgap) — click to enable, right-click for options'
-      : 'Web & Browser ON — click to toggle Airgap, right-click for network options';
+    setText('#header-network-label', isAirgap ? 'Local Only' : 'Network');
+    headerAirgap.title = isAirgap ? 'Local Only · Review network access' : 'Review cloud, web and command network access';
+    const rules = activeTask?.permissionRules ?? state.permissions?.rules;
+    const label = typeof permissionSummary === 'function' ? permissionSummary(rules) : 'Loading…';
+    setText('#net-pop-rules', 'Tool approvals · ' + label + (activeTask?.permissionRules ? ' · This chat' : ' · Global'));
   }
   const headerShell = $('#header-shell-pill');
   if (headerShell) {
@@ -1086,14 +1092,14 @@ function syncSecurityPostureChrome(privacyData = null) {
   const shellToggle = $('#net-pop-shell');
   if (shellToggle) {
     shellToggle.checked = shellNetOn;
-    shellToggle.disabled = isAirgap || !activeTask || !state.executionAvailable;
+    shellToggle.disabled = isAirgap || !activeTask || activeTask.planMode || !shellEnabled || !state.executionAvailable;
   }
-  setText('#net-pop-badge', isAirgap ? 'Airgap' : shellNetOn ? 'Full Net' : 'Web ON');
+  setText('#net-pop-badge', isAirgap ? 'Local Only' : shellNetOn ? 'Cloud + shell' : 'Cloud allowed');
   setText('#net-pop-shell-note', isAirgap
     ? 'Blocked while Local-Only Airgap is active.'
     : !activeTask
       ? 'Open or start a chat to enable shell command network.'
-      : 'Allows curl, npm, and pip inside process.run for this chat.');
+      : activeTask.planMode ? 'Blocked in Plan mode.' : !shellEnabled ? 'Turn on Shell for this chat first.' : 'Allow sandboxed commands to use the network in this chat.');
   if (!pill) return;
   const show = prof !== 'standard' || hasScope || Boolean(s.strictZdr);
   pill.classList.toggle('hidden', !show);

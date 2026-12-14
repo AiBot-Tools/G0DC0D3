@@ -181,6 +181,37 @@ export async function handleProviderRoutes({
   if (req.method === 'POST' && url.pathname === '/api/providers/connections') { send(res, 200, await cliConnections.connect(await readBody(req))); return true; }
   if (req.method === 'PATCH' && url.pathname === '/api/providers/connections') { send(res, 200, await cliConnections.updateSettings(await readBody(req))); return true; }
   if (req.method === 'DELETE' && url.pathname === '/api/providers/connections') { send(res, 200, await cliConnections.disconnect(await readBody(req))); return true; }
+  if (req.method === 'POST' && url.pathname === '/api/providers/check') {
+    // Only a configured API profile can receive this fixed, context-free prompt.
+    const { id, model } = await readBody(req, 4096);
+    const client = providers.get(id);
+    const profile = client && providerSettings.connectedProfiles().find(p =>
+      p.enabled && p.endpoint === client.baseUrl && p.models.includes(client.model));
+    if (!profile || client.model !== model || client.available === false || client.closed ||
+        typeof client.draft !== 'function' || !runtime._privacyFilteredProviders().has(id)) {
+      send(res, 403, { error: 'Check the model, connection and privacy settings before testing.' });
+      return true;
+    }
+    const timeout = AbortSignal.timeout(30000);
+    const options = runtime.outboundOptions();
+    const disconnected = new AbortController();
+    const cancel = () => disconnected.abort();
+    res.once('close', cancel);
+    try {
+      const signal = AbortSignal.any([timeout, disconnected.signal, options.policySignal]);
+      const reply = await client.draft([{ role: 'user', content: 'Reply with OK.' }], signal, 128, {}, options);
+      const ok = !signal.aborted && providers.get(id) === client && client.available !== false &&
+        !client.closed && reply?.type === 'message' && !!reply.text?.trim();
+      // Never reflect provider text, credentials or internal errors into Settings.
+      const detail = ok ? 'Reply received' : signal.aborted ? 'Check interrupted'
+        : [401, 403].includes(reply?.httpStatus) ? 'Check the API key and model access'
+        : reply?.httpStatus === 429 ? 'Rate limited. Try again later' : 'No reply. Check model access and quota';
+      send(res, 200, { ok, detail });
+    } catch {
+      if (!res.destroyed) send(res, 200, { ok: false, detail: timeout.aborted ? 'Check timed out' : 'Check interrupted. Verify the connection' });
+    } finally { res.off('close', cancel); }
+    return true;
+  }
   if (req.method === 'POST' && url.pathname === '/api/providers/key') {
     const result = await providerSettings.connect(await readBody(req));
     send(res, 200, { ...result, connectedApiProviders: providerSettings.connectedProfiles(), providers: [...providers.values()].map(({ id, label, kind, available = true, tier = 'standard' }) => ({ id, label, kind, available, tier })) });

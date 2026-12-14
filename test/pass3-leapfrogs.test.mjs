@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PERMISSION_PRESETS, evaluatePermission } from '../src/permissions.mjs';
@@ -83,6 +83,32 @@ test('Auto permission preset & Overseer AI risk judge auto-approve safe calls an
   assert.ok(['completed', 'waiting_input'].includes(done.status), `Unexpected status: ${done.status} (${done.blocker?.message})`);
   const events = runtime.getEvents(task.id);
   assert.ok(events.some(e => e.type === 'permission.auto_approved' && e.data.tool === 'repo.delete'));
+  assert.equal(runtime._autoPermissionCache.get(task.id).size, 1);
+  runtime.updateOverseer({ enabled: false });
+  assert.equal(runtime._autoPermissionCache.size, 0);
+
+  // A decision that arrives after a settings change must not authorize the pending call.
+  const secondWorkspace = path.join(dataDir, 'second');
+  await mkdir(secondWorkspace);
+  const pathToFile = path.join(secondWorkspace, 'hello.txt');
+  await writeFile(pathToFile, 'hi');
+  worker.turn = makeStub('worker', [
+    { type: 'tool', calls: [{ id: 'c2', name: 'repo.delete', args: { path: 'hello.txt', expectedHash: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4' } }] },
+    { type: 'message', text: 'Stopped.', finish: 'done' }
+  ]).turn;
+  safeJudge.turn = async () => {
+    runtime.updateOverseer({ enabled: false });
+    return { type: 'message', text: '{"decision":"allow","reason":"Outdated verdict"}', finish: 'done' };
+  };
+  runtime.updateOverseer({ enabled: true, providerId: 'overseer-safe' });
+  const pending = await runtime.createTask({
+    objective: 'Remove hello.txt', workspace: secondWorkspace, workspaceKind: 'conversation',
+    providers: ['worker'], permissionRules: [...PERMISSION_PRESETS.auto], acceptance: { mode: 'owner' }
+  });
+  await runtime.run(pending.id);
+  assert.equal(await readFile(pathToFile, 'utf8'), 'hi');
+  assert.ok(runtime.getEvents(pending.id).some(e => e.type === 'permission.denied' && /changed during review/.test(e.data.reason)));
+
 });
 
 test('Specialist subagents discover custom personas, run read-only tools, and emit subagent timeline events', async t => {

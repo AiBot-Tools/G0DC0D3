@@ -268,7 +268,8 @@ function describeEffectiveBoundary(task, { localOnly, globalRules } = {}) {
   const presetLabels = typeof PERMISSION_PRESET_LABELS === 'object' && PERMISSION_PRESET_LABELS !== null ? PERMISSION_PRESET_LABELS : null;
   const preset = Array.isArray(effectiveRules) && hasClassifier ? detectPermissionPreset(effectiveRules) : (appr.preset ?? null);
   const ruleCount = Array.isArray(effectiveRules) ? effectiveRules.length : appr.ruleCount;
-  const presetText = preset === null ? null : (presetLabels?.[preset] || (Number.isInteger(ruleCount) ? `Custom (${ruleCount})` : 'Custom'));
+  const presetText = preset === 'custom' && Array.isArray(effectiveRules) && typeof permissionSummary === 'function'
+    ? permissionSummary(effectiveRules) : preset === null ? null : (presetLabels?.[preset] || (Number.isInteger(ruleCount) ? `Custom (${ruleCount})` : 'Custom'));
   const approvalsLine = task.fixtureId
     ? 'No approval rules (test fixture)'
     : (presetText ? `${presetText} (${inherited ? 'inherited default' : 'session override'})` : 'Unavailable');
@@ -667,6 +668,18 @@ $('#new-model-options').addEventListener('change', event => {
 });
 $('#header-services-btn')?.addEventListener('click', () => openSettings('models'));
 $('#api-toggles-section')?.addEventListener('click', event => {
+  const probe = event.target.closest('[data-check-api]');
+  if (probe) {
+    const model = probe.dataset.checkModel;
+    const note = probe.nextElementSibling;
+    probe.disabled = true;
+    note.textContent = 'Testing ' + model + '…';
+    api('/api/providers/check', { method: 'POST', body: JSON.stringify({ id: probe.dataset.checkApi, model }) })
+      .then(result => { note.textContent = result.detail + ' · ' + model; })
+      .catch(err => { note.textContent = err.message; })
+      .finally(() => { probe.disabled = false; });
+    return;
+  }
   const expandBtn = event.target.closest('[data-expand-api-provider]');
   if (expandBtn) {
     const prov = expandBtn.dataset.expandApiProvider;
@@ -1164,8 +1177,8 @@ async function submitApiKey(inputOrKey, feedbackEl, provider = '') {
     const totalOr = result.provider === 'openrouter' && openrouterCatalog.models.length > result.registered.length
       ? `${openrouterCatalog.models.length} catalog · ${result.registered.length} pinned`
       : `${result.registered.length} model${result.registered.length === 1 ? '' : 's'}`;
-    setText(feedbackEl, `Connected ${providerName} (${totalOr}).${storageNote}`);
-    toast(`Connected ${providerName} (${totalOr}).`);
+    setText(feedbackEl, `Saved ${providerName} (${totalOr}).${storageNote} Test the connection in provider settings.`);
+    toast(`Saved ${providerName} (${totalOr}).`);
   } catch (error) {
     $(feedbackEl)?.classList.add('error');
     setText(feedbackEl, error.message);
@@ -1442,7 +1455,7 @@ async function submitLocalModel(override = null) {
     if (result.localProviders) state.localProviders = result.localProviders;
     if (result.id && !preferredProvider) { preferredProvider = result.id; try { localStorage.setItem('g0dc0d3.preferredProvider', preferredProvider); } catch {} }
     const storageNote = result.entry?.credentialStorage === 'session' ? 'Connection saved; the key lasts for this session only.' : result.entry?.reconnectRequired ? 'Connection saved; enter its API key to reconnect.' : 'Connection saved across restarts.';
-    setText(feedbackEl, `${result.provider?.label || result.id}: ${storageNote}`);
+    setText(feedbackEl, `${result.provider?.label || result.id} · ${storageNote}`);
     if (!override) {
       if ($('#local-model-name')) $('#local-model-name').value = '';
       if ($('#local-model-label')) $('#local-model-label').value = '';

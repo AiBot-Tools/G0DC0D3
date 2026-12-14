@@ -78,11 +78,16 @@ test('link only a selected Codex ID from this project, never inject a turn into 
   await assert.rejects(act({ action: 'send', id: linked.session.id }));
   const sync = await settle(await act({ action: 'refresh', id: linked.session.id }));
   assert.equal(sync.messages.length, 2);
+  assert.ok(sync.session.refreshedAt >= linked.session.refreshedAt);
 });
 
 test('consent, active-run locks, owner stop, policy changes, purge and burn prevent stale writes', async t => {
   const { rt, act, settle, id, apps } = await fixture(t);
   await assert.rejects(act({ confirmed: false }), { status: 403 });
+  await assert.rejects(act({ model: 'stale-config' }), { status: 409 });
+  await assert.rejects(act({ projectTools: false }), { status: 409 });
+  await assert.rejects(act({ reviewerId: 'claude-code', shareReply: true, reviewerModel: 'old' }), { status: 409 });
+  assert.deepEqual(apps.read(id), []);
   await assert.rejects(act({ project: 'other' }), { status: 409 });
   await assert.rejects(act({ providerId: '/bin/sh' }), { status: 403 });
   const first = await act({ prompt: 'hold' });
@@ -231,6 +236,7 @@ test('optional final answer goes back once, into the original chat, within the c
   assert.equal(start.minutes, 15);
   const final = await settle(row);
   assert.equal(final.session.status, 'done', final.session.error);
+  assert.deepEqual(final.session.handoff, { stage: 'final', state: 'done', returns: true });
   assert.equal(final.messages.filter(m => m.role === 'assistant').length, 2);
   assert.equal(final.messages.filter(m => m.transfer === 'final').length, 1);
   assert.match(final.messages.filter(m => m.role === 'user')[1].text, /final answer.*\n\nReview\nClaude reply/);
@@ -239,7 +245,7 @@ test('optional final answer goes back once, into the original chat, within the c
 });
 
 test('the lead is reserved during review and stopping the reviewer cancels the final turn', async t => {
-  const { act, apps, id } = await fixture(t);
+  const { act, apps, id, rt } = await fixture(t);
   const lead = await act({ reviewerId: 'claude-code', shareReply: true, returnReview: true, prompt: 'pause-review' });
   const deadline = Date.now() + 12000;
   let review;
@@ -249,6 +255,7 @@ test('the lead is reserved during review and stopping the reviewer cancels the f
     await new Promise(resolve => setTimeout(resolve, 25));
   } while (Date.now() < deadline);
   assert.equal(review.stage, 'review');
+  const checkpoint = rt.store.getLocalState('nativeSessions:' + id);
   assert.equal(review.steering, null);
   assert.equal((await apps.view(id)).sessions.find(s => s.id === lead.id).waitingFor, review.id);
   await assert.rejects(act({ id: lead.id, action: 'forget' }), { status: 409 });
@@ -258,6 +265,15 @@ test('the lead is reserved during review and stopping the reviewer cancels the f
   const result = await apps.view(id, lead.id);
   assert.equal(result.messages.filter(m => m.role === 'user').length, 1);
   assert.match(result.sessions.find(s => s.id === lead.id).error, /No feedback/);
+  assert.equal(result.sessions.find(s => s.id === lead.id).handoff.state, 'stopped');
+  rt.store.setLocalState('nativeSessions:' + id, checkpoint);
+  const restored = await apps.view(id, lead.id);
+  assert.equal(restored.running, null);
+  assert.deepEqual(restored.sessions.find(s => s.id === lead.id).handoff,
+    { stage: 'review', state: 'interrupted', returns: true });
+  assert.equal(restored.messages.filter(m => m.role === 'user').length, 1);
+  await act({ action: 'forget', id: review.id });
+  assert.equal((await apps.view(id)).sessions[0].handoff, undefined);
 });
 
 test('project app history is local, read-only across tasks and scoped to the same directory identity', async t => {

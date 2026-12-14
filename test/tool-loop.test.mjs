@@ -1,3 +1,4 @@
+import { DEFAULT_EFFORT_PROMPTS } from '../src/prompts.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
@@ -32,6 +33,12 @@ async function fixture(t, provider, { empty = false } = {}) {
   const result = id => rt.store.getOperation(`${task.id}:${id}`)?.result;
   return { rt, task, workspace, reads, result };
 }
+
+test('effort prompts keep reasoning control tokens out of local chat templates', () => {
+  for (const level of ['fast', 'medium']) {
+    assert.doesNotMatch(DEFAULT_EFFORT_PROMPTS[level], /<\/?(?:think|thought)>/i);
+  }
+});
 
 test('canonical signatures ignore JSON formatting but preserve arrays, string spaces and tool names', () => {
   const sig = (json, name = 'sample') => toolSignature({ name, args: JSON.parse(json) });

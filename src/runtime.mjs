@@ -1323,6 +1323,7 @@ export class Runtime {
   }
   updateExecution(id, patch) {
     const task = this._assertOwnerSettingsIdle(id), execution = normalizeExecution(patch, task.execution);
+    this._autoPermissionCache?.delete(id);
     return this.store.updateTask(id, current => {
       current.execution = execution; current.executionSource = 'session'; current.epoch += 1; current.verification = null;
       if (current.status === 'completed') { current.status = 'paused'; current.completionKind = null; delete current.completedAt; delete current.acceptedSnapshotHash; }

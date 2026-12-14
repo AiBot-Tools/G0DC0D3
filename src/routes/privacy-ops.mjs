@@ -120,7 +120,13 @@ export async function handlePrivacyOpsRoutes({ req, res, url, readBody, readOpti
     return true;
   }
   if (req.method === 'PATCH' && url.pathname === '/api/privacy') {
-    const updated = await runtime.updatePrivacy(await readBody(req));
+    const body = await readBody(req);
+    if (body?.expectedSettings !== undefined) {
+      if (JSON.stringify(body.expectedSettings) !== JSON.stringify(runtime.getPrivacy().settings))
+        throw Object.assign(new Error('Privacy changed elsewhere. Reopen setup and review the current settings.'), { status: 409 });
+      delete body.expectedSettings;
+    }
+    const updated = await runtime.updatePrivacy(body);
     if (updated?.settings?.ephemeralSession === true) {
       await runtime.dreams?.pauseAll?.('Paused automatically: Ephemeral / Burn Bag mode active.').catch?.(() => {});
     }
@@ -157,6 +163,9 @@ export async function handlePrivacyOpsRoutes({ req, res, url, readBody, readOpti
   if (req.method === 'GET' && url.pathname === '/api/permissions') { send(res, 200, runtime.getGlobalPermissions()); return true; }
   if (req.method === 'PATCH' && url.pathname === '/api/permissions') {
     const body = await readBody(req);
+    if (body.expectedRules !== undefined &&
+        JSON.stringify(body.expectedRules) !== JSON.stringify(runtime.getGlobalPermissions().rules))
+      throw Object.assign(new Error('Permissions changed elsewhere. Reopen setup and review the current rules.'), { status: 409 });
     let rules = body.rules;
     if (body.preset !== undefined) {
       if (typeof body.preset !== 'string' || !Object.hasOwn(PERMISSION_PRESETS, body.preset)) {

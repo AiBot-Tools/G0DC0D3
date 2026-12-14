@@ -98,9 +98,10 @@ try {
     await submit();
     await waitFor(`document.querySelector('#na-log').textContent.includes('${label} reply') && document.querySelector('#na-stop').hidden`);
   }
+  assert.match(await ev("document.querySelector('#na-ownership').textContent"), /Managed by CLI.*Only turns captured here/);
   for (const width of [320, 390, 768]) {
     await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
-    assert.equal(await ev(`['#na-form','#conclave-view-apps','#na-log'].every(s => {
+    assert.equal(await ev(`['#na-form','#conclave-view-apps','#na-log','#na-ownership'].every(s => {
       const n = document.querySelector(s);
       return n.clientWidth > 0 && n.scrollWidth <= n.clientWidth+1 && n.getBoundingClientRect().right <= innerWidth+1;
     })`), true, 'Apps fits at ' + width);

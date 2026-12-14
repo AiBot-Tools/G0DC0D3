@@ -56,6 +56,21 @@ CLI: `node src/cli.mjs --help` · Tests: `npm test` · Deep Smoke: `npm run smok
 
 ---
 
+## First run and permissions
+
+Open **Settings → General → Review setup** to revisit these choices. **Take a quick tour** walks through the controls without sending a prompt. You can skip setup without saving changes. **Save & continue** applies the choices immediately, before you connect a model.
+
+| Control | Fresh setup | What you are allowing |
+| --- | --- | --- |
+| Approvals | Ask for risky actions | Agents can read and edit the workspace. Most commands, deletes, commits, MCP calls and agent-started Autopilot require confirmation. Expand **Exact tool approval rules** for exceptions. |
+| Shell | Preselected where sandboxing is available | Save to enable commands for new chats. The Shell button inside a chat affects that chat only. Command network starts off and requires a separate grant. |
+| Web and browser | Follow approvals | The starting policy allows searches, visits, form interactions and scripts in the agent browser. Choose **Ask first** or **Block** to restrict these independently of provider requests. |
+| Memory and recall | Both on | Relevant saved context and excerpts from other chats may reach the chosen model. Pause memory or turn off cross-chat recall. Pausing keeps existing data. |
+| Provider privacy | Cloud allowed, secret redaction and zero-retention requests on | Requests depend on provider support. Require eligible routes or choose Local Only. A local endpoint may forward requests. |
+| AI Screened | Optional | A reviewer can receive the goal and proposed tool arguments and approve or decline a call. An unavailable reviewer falls back to manual approval. A matching approval can be reused in that chat for up to ten minutes. |
+
+Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Permissions & Privacy** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
+
 ## What Makes It Different
 
 - **Unified Context & Per-Chat Clean Slate**: Every chat has a 1-click composer toggle between **Memory** (Unified Context across saved memories, active projects, and recent chats) and **Clean Slate** (zero memory, zero cross-chat history, zero auto-learning, and stripped `memory.*` tools — built for clean model evals and red-teaming).

@@ -251,9 +251,11 @@ export const DEFAULT_LIVE_PREVIEW_HINT = 'Live Preview Canvas: For playable brow
 
 export const DEFAULT_CATALOG_TOOLS_HEADER = 'Live Tools Enabled: Use only the attached tools and their exact schemas. Invoke relevant tools to carry out the request, subject to owner permissions; report only observed results.';
 
+// MLX can infer the opening stream channel from the last reasoning
+// delimiter anywhere in the prompt. Keep these instructions in plain text.
 export const DEFAULT_EFFORT_PROMPTS = Object.freeze({
-  fast: 'Effort: Fast (Instant). HARD RULE: Keep internal thinking to at most 2 short sentences (under 40 words total) — do NOT outline, rehearse, or draft inside <think>. Close your thought immediately and emit your tool call or crisp final answer directly. Skip task.todo and unnecessary planning, and call tools only when strictly required.',
-  medium: 'Effort: Medium (Balanced). Keep internal thinking concise and goal-directed (key decisions and plan only — do not rehearse full prose or code inside <think>). Answer straightforward asks directly without over-engineering, and reserve task.todo for genuinely multi-file or 3+ step builds.',
+  fast: 'Effort: Fast (Instant). HARD RULE: Keep internal thinking to at most 2 short sentences (under 40 words total) — do NOT outline, rehearse, or draft internally. Close your thought immediately and emit your tool call or crisp final answer directly. Skip task.todo and unnecessary planning, and call tools only when strictly required.',
+  medium: 'Effort: Medium (Balanced). Keep internal thinking concise and goal-directed (key decisions and plan only — do not rehearse full prose or code internally). Answer straightforward asks directly without over-engineering, and reserve task.todo for genuinely multi-file or 3+ step builds.',
   high: 'Effort: High (Deep). Deliberate carefully on architecture, invariants, edge cases, callers, and failure modes before acting; track multi-step builds with task.todo, check off each step as you finish it, and verify with concrete evidence before concluding.',
   max: 'Effort: Max (Exhaustive). Apply exhaustive first-principles reasoning and adversarial self-review: steelman counterexamples, audit boundary/concurrency/error paths, track milestones with task.todo (updating statuses as steps complete and closing out all finished items before finishing), and confirm end-to-end verification before finishing.',
 });
