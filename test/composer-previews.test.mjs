@@ -7,6 +7,7 @@ import { createApp } from '../src/server.mjs';
 import { BrowserPool, findChromiumBinary } from '../src/browser-env.mjs';
 import { HttpProvider } from '../src/providers.mjs';
 import { veniceEndpoint } from '../src/venice-catalog.mjs';
+import { waitFor } from './helpers/wait-for.mjs';
 
 test('model picker, larger attachments and preview tabs work in the real UI', { timeout: 90000 }, async t => {
   if (!await findChromiumBinary()) return t.skip('Chromium unavailable');
@@ -27,7 +28,16 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
   const sid = 'composer-previews';
   await pool.open(sid, { url: base, viewport: { width: 1280, height: 800 }, waitMs: 500 }, { privacy: { localOnly: false } });
   const ev = async expression => JSON.parse((await pool.evaluate(sid, { expression: `(async () => JSON.stringify((await (${expression})) ?? null))()` })).result);
-  await ev(`(async () => { for(let i=0;i<600 && (typeof openModelPicker !== 'function' || !window.G0DApp?.getState()?.providers?.length);i++) await new Promise(r=>setTimeout(r,25)); document.querySelectorAll('dialog[open]').forEach(d=>d.close()); window.__uiErrors=[]; window.addEventListener('error',e=>__uiErrors.push(e.message)); document.addEventListener('securitypolicyviolation',e=>__uiErrors.push(e.violatedDirective)); return true; })()`);
+  // Keep startup polling outside any single eight-second browser command.
+  await waitFor(() => ev(`typeof openModelPicker === 'function' && Boolean(window.G0DApp?.getState()?.providers?.length && !refreshing)`),
+    'composer fixture initial provider refresh', 30000);
+  await ev(`(() => {
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    window.__uiErrors = [];
+    window.addEventListener('error', e => __uiErrors.push(e.message));
+    document.addEventListener('securitypolicyviolation', e => __uiErrors.push(e.violatedDirective));
+    return true;
+  })()`);
 
   await t.test('the composer can open and select a model before Settings mounts', async () => {
     // The deferred settings.js creates this dialog after model-picker.js runs.
@@ -64,14 +74,11 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     const task = await app.runtime.createTask({ objective: 'Inspect this disposable workspace.', workspace, providers: ['venice:glm-5.3'] });
     // A background refresh may still hold the previous 141 local providers.
     // A concurrent refresh() queues its work and returns before it is applied.
-    await ev(`(async () => {
-      await refresh();
-      const ready = () => !refreshing && state.providers.length === 1 && state.providers[0].id === 'venice:glm-5.3';
-      for (let i = 0; i < 400 && !ready(); i++) await new Promise(r => setTimeout(r, 25));
-      if (!ready()) throw new Error('Venice fixture did not replace the local provider list');
-      await selectTask(${JSON.stringify(task.id)});
-      await openModelPicker(selectedId, document.querySelector('#composer-model'));
-    })()`);
+    await ev('refresh()');
+    await waitFor(() => ev(`!refreshing && state.providers.length === 1 && state.providers[0].id === 'venice:glm-5.3'`),
+      'Venice fixture to replace the local provider list');
+    await ev(`selectTask(${JSON.stringify(task.id)})`);
+    await ev(`openModelPicker(selectedId, document.querySelector('#composer-model'))`);
     assert.match(await ev('document.querySelector("#venice-count").textContent'), /141 models available/);
     assert.equal(await ev('pickerModels.length'), 80);
     assert.match(await ev('document.querySelector("#model-picker-count").textContent'), /141 models/);
