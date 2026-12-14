@@ -3,16 +3,227 @@ window.SetupUI = (() => {
   let shown = false, loading = false, submitting = false, data = null, opener = null;
   const chosen = new Set();
   document.body.insertAdjacentHTML('beforeend', `<dialog id="setup-dialog" class="modal setup-modal" aria-labelledby="setup-title" aria-describedby="setup-intro">
-    <header class="modal-header"><div class="setup-heading"><span class="brand-mark" aria-hidden="true"></span><div><span class="eyebrow">WELCOME TO GODMODƎ</span><h2 id="setup-title">Your models. Your permissions.</h2></div></div><button type="button" class="icon-button" id="setup-close" aria-label="Close setup">×</button></header>
-    <div class="setup-body"><p id="setup-intro">Connect a local model server, use an API key, or choose an installed CLI login. New connections are off until you select them.</p>
-      <section aria-labelledby="setup-connections-title"><div class="setup-section-heading"><h3 id="setup-connections-title">Available on this device</h3><button type="button" class="button button-quiet" id="setup-refresh">Check again</button></div><div id="setup-connections" aria-live="polite"><p class="field-help">Checking local CLI status…</p></div></section>
-      <section id="setup-disclosure" aria-label="Inference permission"></section>
-      <section class="setup-permissions" aria-labelledby="setup-permissions-title"><h3 id="setup-permissions-title">Workspace permissions stay separate</h3><p>Attaching a project, allowing commands, and allowing network access are separate controls. New chats start with commands and command network access off. Adding a model changes none of those grants.</p></section>
-      <p class="setup-note">Your chats and settings stay on this device; model requests go to your chosen provider. Use of third-party APIs and CLI subscriptions is governed by each provider’s Terms of Service. Recovery can retry requests, and Ultra-Plinian sends context to its selected writers and judge. Models can make mistakes—review code and commands before running them.</p>
+    <header class="modal-header"><div class="setup-heading"><span class="brand-mark" aria-hidden="true"></span><div><span class="eyebrow">WELCOME TO GODMODƎ</span><h2 id="setup-title">Choose your defaults</h2></div></div><button type="button" class="icon-button" id="setup-close" aria-label="Close setup">×</button></header>
+    <div class="setup-body" id="setup-access">
+      <p id="setup-intro">Review before connecting. Change these later in Settings → General.</p>
+      <div class="setup-choice">
+        <label for="setup-approval">Who approves actions?</label>
+        <select id="setup-approval">
+          <option value="safe">Ask for risky actions</option>
+          <option value="default">Ask before editing</option>
+          <option value="auto">AI Screened</option>
+          <option value="acceptEdits">Auto-Edit</option>
+          <option value="dontAsk">Headless CI</option>
+          <option value="permissive">Autonomous</option>
+          <option value="custom">Keep custom rules</option>
+        </select>
+        <small id="setup-approval-note"></small>
+      </div>
+      <div class="setup-choice">
+        <label for="setup-shell">Shell in new chats</label>
+        <input id="setup-shell" type="checkbox" class="toggle" role="switch">
+        <small id="setup-shell-note"></small>
+      </div>
+      <div class="setup-choice">
+        <label for="setup-web">Web &amp; browser tools</label>
+        <select id="setup-web"><option value="preset">Follow approvals</option><option value="ask">Ask first</option><option value="deny">Block</option></select>
+        <small id="setup-web-note"></small>
+      </div>
+      <div class="setup-choice">
+        <label for="setup-memory">Memory &amp; learning</label>
+        <input type="checkbox" role="switch" class="toggle" id="setup-memory">
+        <small>Save preferences and facts on this device. Models can receive relevant context. Pausing keeps saved data and chat history.</small>
+      </div>
+      <div class="setup-choice">
+        <label for="setup-recall">Recall other chats</label>
+        <input type="checkbox" role="switch" class="toggle" id="setup-recall">
+        <small id="setup-recall-note"></small>
+      </div>
+      <details class="run-disclosure" id="setup-more">
+        <summary>Providers, files &amp; other permissions</summary>
+        <p id="setup-scope-note"></p>
+        <div class="setup-choice">
+          <label for="setup-local-only">Local endpoints only</label>
+          <input type="checkbox" role="switch" class="toggle" id="setup-local-only">
+          <small>Block cloud models, connected app sessions and external web access. A local server can forward data. Changing privacy may interrupt active runs.</small>
+        </div>
+        <div class="setup-choice">
+          <label for="setup-routing">Request zero retention</label>
+          <input type="checkbox" role="switch" class="toggle" id="setup-routing">
+          <small>Ask supported providers to avoid retaining requests. This alone cannot guarantee deletion. Required by strict routing below.</small>
+        </div>
+        <div class="setup-choice">
+          <label for="setup-zdr">Require zero-retention routing</label>
+          <input type="checkbox" role="switch" class="toggle" id="setup-zdr">
+          <small>Restrict providers to eligible routes. This does not erase local history or control how a local server handles requests.</small>
+        </div>
+        <div class="setup-choice">
+          <label for="setup-redact">Redact outbound secrets</label>
+          <input type="checkbox" role="switch" class="toggle" id="setup-redact">
+          <small>Filter recognized secrets from model requests. Check sensitive files yourself. Detection can miss secrets.</small>
+        </div>
+        <p><strong>Files</strong> · A chat starts in its own workspace. You choose any extra folder or repository. An editable live folder changes directly. Review copies before applying them.</p>
+        <p><strong>Command network</strong> · Off in new chats. Use Shell options to grant it per chat. Web tools and provider traffic are separate.</p>
+        <p id="setup-integration-note"></p>
+        <p><strong>Overseer</strong> · AI Screened can send your goal and proposed tool arguments to a reviewer model. It can approve or decline them and may use paid quota. Identical approvals can be reused for up to 10 minutes in this chat. Local preview interactions can run without a review. Without an available reviewer, expect a manual prompt. Choose the reviewer in Autonomy &amp; Tuning.</p>
+        <p><strong>Delegation &amp; loops</strong> · Recovery can send context to fallback models. Conclave shares work with selected agents. Connected CLIs use their own accounts and run outside Godmode’s sandbox. Loops can continue unattended within your limits.</p>
+        <p><strong>Device &amp; storage</strong> · Microphone and folder access may also require OS permission. Local chats and memory are stored on disk. Manage, export or erase them in Settings. Keys use OS storage when available or last for the session.</p>
+      </details>
+      <details class="run-disclosure" id="setup-rules">
+        <summary>Exact tool approval rules</summary>
+        <p>Read from top to bottom. The last match wins. “Auto” sends the decision to Overseer. Unmatched known tools are allowed. Sandbox, privacy and hard command blocks still apply.</p>
+        <pre id="setup-rule-list"></pre>
+      </details>
+      <p class="setup-note">Approvals apply to chats using global rules. Chat overrides stay separate. Privacy changes apply across the app. Skipping this step leaves saved choices alone.</p>
     </div>
-    <footer class="setup-footer"><p id="setup-feedback" class="form-feedback" role="status"></p><div class="setup-actions"><button type="button" class="button button-secondary" id="setup-local">Use a local model</button><button type="button" class="button button-quiet" id="setup-api">Use an API key</button><span class="setup-actions-spacer"></span><button type="button" class="button button-secondary" id="setup-skip">Not now</button><button type="button" class="button button-primary" id="setup-continue" disabled>Continue</button></div></footer>
+    <div class="setup-body" id="setup-connect" hidden><p>Choose how to connect. You can add more models later.</p>
+      <div class="setup-paths">
+        <button type="button" id="setup-local"><strong>Local model</strong><small>Server URL or Hugging Face</small></button>
+        <button type="button" id="setup-api"><strong>Cloud provider</strong><small>Connect with an API key</small></button>
+        <button type="button" id="setup-apps"><strong>Installed app</strong><small>Use an existing CLI login</small></button>
+      </div>
+      <section aria-labelledby="setup-connections-title"><div class="setup-section-heading"><h3 id="setup-connections-title">Installed apps</h3><button type="button" class="button button-quiet" id="setup-refresh">Check again</button></div><div id="setup-connections" aria-live="polite"><p class="field-help">Checking local CLI status…</p></div></section>
+      <section id="setup-disclosure" aria-label="Inference permission"></section>
+      <section class="setup-permissions" aria-labelledby="setup-permissions-title"><h3 id="setup-permissions-title">Workspace permissions stay separate</h3><p>Attaching a project, allowing commands, and allowing network access are separate controls. Shell starts off unless you enable it for new chats. Command network access starts off. Adding a model changes none of those grants.</p></section>
+      <p class="setup-note">Chats and settings are saved on this device. Model requests go to the provider you choose. Use of third-party APIs and CLI subscriptions is governed by each provider’s Terms of Service. Recovery can retry requests, and Ultra-Plinian sends context to its selected writers and judge. Models can make mistakes—review code and commands before running them.</p>
+    </div>
+    <footer class="setup-footer"><p id="setup-feedback" class="form-feedback" role="status"></p><div class="setup-actions"><button type="button" class="button button-quiet" id="setup-back" hidden>← Defaults</button><span class="setup-actions-spacer"></span><button type="button" class="button button-secondary" id="setup-skip">Not now</button><button type="button" class="button button-primary" id="setup-continue" disabled>Continue</button></div></footer>
   </dialog>`);
   const dialog = $('#setup-dialog');
+  // Store only changes through the same permission and privacy APIs as Settings.
+  // The web override is a normal, inspectable rule pair. It never grants access.
+  const access = $('#setup-access');
+  const fields = { localOnly: 'local-only', zdrRouting: 'routing', strictZdr: 'zdr', redactOutboundSecrets: 'redact',
+    ephemeralSession: 'memory', recallOtherChats: 'recall' };
+  const webRules = action => ['web.*', 'browser.*'].map(tool => ({
+    tool, action, reason: 'Setup · Web & browser tools',
+  }));
+  const field = key => $('#setup-' + key);
+  let original, stage = 'access';
+  function selectedRules() {
+    const mode = field('approval').value;
+    const web = field('web').value;
+    if (mode === 'custom') return original.rules;
+    return [...state.permissions.presets[mode], ...(web === 'preset' ? [] : webRules(web))];
+  }
+  function describeAccess() {
+    if (!original) return;
+    const strict = field('zdr').checked;
+    field('routing').disabled = submitting || strict;
+    if (strict) field('routing').checked = true;
+    if (field('rules').open) {
+      setText('#setup-rule-list', selectedRules().map(rule =>
+        [rule.action, rule.tool, rule.pattern, rule.argsHash && 'exact arguments ' + rule.argsHash, rule.reason]
+          .filter(Boolean).join(' · ')).join('\n') || 'No additional approval rules.');
+    }
+    const mode = field('approval').value;
+    const auto = mode === 'auto';
+    const notes = {
+      safe: 'Allow edits and routine reads. Ask for other commands, deletes, commits, connected tools (MCP) and agent-started Autopilot.',
+      default: 'Ask for edits, deletes, commits, shell commands, memory changes, browser actions and MCP calls. Routine reads can still run.',
+      auto: 'Allow edits. Overseer screens most commands, deletes, commits and MCP calls. Routine reads can run automatically. ' +
+        (state.overseer?.ready ? supervisionLabel() : 'Reviewer unavailable. You will be asked instead.'),
+      acceptEdits: 'Allow edits and memory changes. Ask for most shell commands, file deletes, commits, MCP calls and agent-started Autopilot.',
+      dontAsk: 'Block shell, deletes, commits, browser actions and MCP calls. Other tools, including file edits, can run unattended.',
+      permissive: 'No routine approval prompts. Enabled tools can edit or delete files, run commands and call external services. Workspace and network limits still apply.',
+      custom: 'Your custom rules remain in place. Review exact tool patterns in Permissions & Privacy. Choosing a preset replaces custom rules.',
+    };
+    setText('#setup-approval-note', notes[mode]);
+    setText('#setup-shell-note', !state.executionAvailable ? 'Sandbox unavailable on this device.' :
+      mode === 'dontAsk' ? 'Headless CI blocks commands even when the shell switch is on.' :
+      'Run commands in a sandbox. Network starts off for commands. Change Shell per chat.');
+    const local = field('local-only').checked;
+    const web = field('web');
+    web.disabled = submitting || mode === 'custom';
+    const webNote = mode === 'custom' ? 'Controlled by your custom rules.' : web.value === 'deny' ? 'Deny agent web and browser tools in chats using these rules.'
+      : web.value === 'ask' ? 'Ask before each web or browser tool, including page reads.'
+      : auto ? 'Overseer screens web requests and browser actions. Local previews may open automatically.'
+      : mode === 'default' ? 'Allow searches and page reads. Ask before browser actions and scripts.'
+      : mode === 'dontAsk' ? 'Allow web reads. Block browser interactions and scripts.'
+      : 'Search, read pages, click, fill forms and run scripts in a separate browser. Sites can receive data.';
+    setText('#setup-web-note', (local ? 'Local Only blocks external web access. ' : '') + webNote);
+    field('recall').disabled = submitting || !field('memory').checked;
+    setText('#setup-recall-note', field('memory').checked
+      ? 'Include relevant excerpts from other chats in model requests.'
+      : 'Paused with memory. Your recall preference is retained.');
+    setText('#setup-integration-note', 'MCP tools · ' + (mode === 'dontAsk' ? 'Blocked.' : mode === 'permissive'
+      ? 'Enabled integrations can act without asking.' : auto ? 'Screened by Overseer.' : mode === 'custom'
+      ? 'Controlled by custom rules.' : 'Ask before calling a connected service.') + ' External tools may send data or change accounts.');
+  }
+
+  function startAccess() {
+    const rules = state.permissions?.rules;
+    const privacy = state.privacy?.settings;
+    if (!Array.isArray(rules) || !privacy) return false;
+    const { preset, web } = setupPermissionSelection(rules);
+    original = { preset, web, rules, privacy, shell: RecoveryUI.preferences().executionEnabled };
+    field('approval').querySelector('[value=custom]').disabled = preset !== 'custom';
+    field('approval').value = preset;
+    field('web').value = web;
+    field('shell').checked = Boolean(state.executionAvailable && (original.shell ?? state.setup?.status === 'pending'));
+    for (const [key, id] of Object.entries(fields))
+      field(id).checked = key === 'ephemeralSession' ? !privacy[key] : Boolean(privacy[key]);
+    const allow = privacy.scopeAllow?.length || 0, deny = privacy.scopeDeny?.length || 0;
+    setText('#setup-scope-note', 'Web targets · ' + (allow || deny ? allow + ' allow and ' + deny + ' deny patterns.' :
+      'No extra site restrictions.') + ' Edit sites in Permissions & Privacy.');
+    field('more').open = Boolean(privacy.localOnly || privacy.strictZdr || !privacy.zdrRouting || !privacy.redactOutboundSecrets || allow || deny);
+    field('rules').open = false;
+    describeAccess();
+    return true;
+  }
+  function showStage(next) {
+    stage = next;
+    const first = next === 'access';
+    dialog.setAttribute('aria-describedby', first ? 'setup-intro' : 'setup-connections-title');
+    access.hidden = !first;
+    $('#setup-connect').hidden = first;
+    $('#setup-back').hidden = first;
+    setText('#setup-title', first ? 'Choose your defaults' : 'Connect a model');
+    setText('#setup-feedback', first ? '' : 'Only selected connections will be added.');
+    controls();
+    const body = first ? access : $('#setup-connect');
+    body.scrollTop = 0;
+    field(first ? 'approval' : 'local').focus({ preventScroll: true });
+  }
+  async function saveAccess() {
+    if (submitting || !original) return;
+    const preset = field('approval').value;
+    const web = field('web').value;
+    const rules = selectedRules();
+    const patch = {};
+    for (const [key, id] of Object.entries(fields)) {
+      const value = key === 'ephemeralSession' ? !field(id).checked : field(id).checked;
+      if (value !== original.privacy[key]) patch[key] = value;
+    }
+    const shell = field('shell').checked;
+    submitting = true; controls();
+    let changed = false;
+    try {
+      if (Object.keys(patch).length) {
+        state.privacy = await api('/api/privacy', { method: 'PATCH', body: JSON.stringify({ ...patch, expectedSettings: original.privacy }) });
+        original.privacy = state.privacy.settings;
+        changed = true;
+      }
+      if (preset !== 'custom' && (original.preset !== preset || original.web !== web)) {
+        state.permissions = await api('/api/permissions', { method: 'PATCH',
+          body: JSON.stringify({ rules, expectedRules: original.rules }) });
+        original.rules = state.permissions.rules;
+        original.preset = preset; original.web = web;
+        changed = true;
+      }
+      if (state.executionAvailable && shell !== original.shell) {
+        localStorage.setItem('g0dc0d3.defaults', JSON.stringify({ ...RecoveryUI.preferences(), executionEnabled: shell }));
+        changed = true;
+      }
+      if (changed) await refresh();
+      submitting = false;
+      showStage('connect');
+    } catch (error) {
+      setText('#setup-feedback', (changed ? 'Some settings were saved. ' : '') + error.message);
+    } finally { submitting = false; controls(); }
+  }
+  access.addEventListener('change', describeAccess);
+  field('rules').addEventListener('toggle', describeAccess);
   function disclosureHTML(consent) {
     if (!consent?.version || !Array.isArray(consent.disclosures)) return '';
     return `<div class="inference-disclosure"><h3>What adding a connection allows</h3><ul>${consent.disclosures.map(text => `<li>${escapeHTML(text)}</li>`).join('')}</ul></div>`;
@@ -26,8 +237,11 @@ window.SetupUI = (() => {
         button.disabled = locked;
       }
     });
-    $('#setup-continue').disabled = locked || !data;
-    $('#setup-continue').textContent = chosen.size ? `Add ${chosen.size} ${chosen.size === 1 ? 'option' : 'options'} & continue` : 'Continue';
+    $$('#setup-access input, #setup-access select').forEach(input => { input.disabled = submitting; });
+    field('shell').disabled = submitting || !state.executionAvailable;
+    describeAccess();
+    $('#setup-continue').disabled = stage === 'access' ? submitting || !original : locked || !data;
+    $('#setup-continue').textContent = stage === 'access' ? 'Save & continue' : chosen.size ? `Add ${chosen.size} ${chosen.size === 1 ? 'option' : 'options'} & continue` : 'Continue';
     $$('[data-setup-cli]').forEach(input => { const connection = data?.connections.find(item => item.id === input.dataset.setupCli); input.disabled = locked || !connection?.ready || connection.enabled; });
   }
   function render() {
@@ -47,12 +261,12 @@ window.SetupUI = (() => {
   }
   async function load(force = false) {
     if (loading || submitting) return;
-    loading = true; controls(); setText('#setup-feedback', 'Checking local CLI status. No model prompts are sent.');
+    loading = true; controls(); if (stage === 'connect') setText('#setup-feedback', 'Checking local CLI status. No model prompts are sent.');
     try {
       const result = await api('/api/setup' + (force ? '?refresh=1' : ''));
       if (!dialog.open) return;
       data = result; render();
-      setText('#setup-feedback', result.preferenceError || 'Only selected connections will be added.');
+      if (stage === 'connect') setText('#setup-feedback', result.preferenceError || 'Only selected connections will be added.');
     } catch (error) { setText('#setup-feedback', error.message); }
     finally { loading = false; controls(); }
   }
@@ -74,6 +288,9 @@ window.SetupUI = (() => {
     if (target) {
       try {
         await openSettings('models', { subtab: 'connections' });
+        $('#settings-dialog').addEventListener('close', () => {
+          if (liveProviders().length) window.TourUI?.offer();
+        }, { once: true });
         $(target === 'local' ? '.local-model-setup' : '#api-key-setup')?.scrollIntoView({ block: 'start' });
         $(target === 'local' ? '#local-model-url' : '#api-key-input')?.focus({ preventScroll: true });
       } catch (error) {
@@ -117,8 +334,9 @@ window.SetupUI = (() => {
     shown = true; data = null; chosen.clear(); opener = document.activeElement;
     $('#setup-connections').innerHTML = '<p class="field-help">Checking local CLI status…</p>';
     $('#setup-disclosure').replaceChildren();
-    dialog.showModal(); controls();
-    $('#setup-close')?.focus({ preventScroll: true });
+    original = null;
+    dialog.showModal();
+    showStage(startAccess() ? 'access' : 'connect');
     await load();
   }
   function maybeOpen(setup) {
@@ -133,9 +351,15 @@ window.SetupUI = (() => {
   dialog.addEventListener('close', () => { if (opener?.isConnected) opener.focus({preventScroll:true}); });
   $('#setup-close').addEventListener('click', () => defer());
   $('#setup-skip').addEventListener('click', () => defer());
+  $('#setup-apps').addEventListener('click', () => {
+    const first = $('#setup-connections input:enabled') || $('#setup-connections summary') || $('#setup-refresh');
+    first.scrollIntoView({ block: 'center' });
+    first.focus({ preventScroll: true });
+  });
   $('#setup-api').addEventListener('click', () => defer('api'));
   $('#setup-local').addEventListener('click', () => defer('local'));
-  $('#setup-continue').addEventListener('click', complete);
+  $('#setup-back').addEventListener('click', () => { if (startAccess()) showStage('access'); });
+  $('#setup-continue').addEventListener('click', () => stage === 'access' ? saveAccess() : complete());
   $('#setup-refresh').addEventListener('click', () => load(true));
   document.addEventListener('click', event => { if (event.target.closest('[data-open-setup]')) void open(); });
   return { open, maybeOpen, disclosureHTML, openTour: () => window.TourUI?.open() };
@@ -146,6 +370,18 @@ window.TourUI = (() => {
   let step = 0, opener = null, outcome = 'skipped', acknowledged = false;
   try { acknowledged = ['completed', 'skipped'].includes(localStorage.getItem(storageKey)); } catch {}
   const steps = [
+    {
+      label: 'Permissions', title: 'Know what can run.',
+      body: 'Shell controls sandboxed commands. Web controls external access. Command network is a separate grant for each chat. Review setup in Settings → General to change defaults.',
+      visual: '<div class="tour-controls"><span><strong>Shell</strong><small>Commands and servers</small></span><span><strong>Web</strong><small>Search and browser</small></span><span><strong>Memory</strong><small>Context across chats</small></span></div>',
+      tip: 'Open Run details to see effective permissions, other-chat recall and the last review. AI Screened can approve actions using an Overseer model.'
+    },
+    {
+      label: 'Teams', title: 'One lead or a second opinion.',
+      body: 'Use Conclave for parallel workers and reviews. Apps connects installed CLIs with separate accounts, tool access and billing. Check the destination before delegating.',
+      visual: '<div class="tour-flow"><span>Lead</span><i aria-hidden="true">→</i><span>Reviewer</span><i aria-hidden="true">→</i><span class="tour-accent">Final answer</span></div>',
+      tip: 'In Loops, open Supervision before choosing a duration. A driver continues your chat. An Overseer can review the work. You can stop either workflow.'
+    },
     {
       label: 'Chat → code', title: 'Start with an idea. Keep the thread.',
       body: 'Chat in GODMODƎ. When it’s time to build, attach a repository and continue in the same conversation with GODCODƎ.',

@@ -744,9 +744,15 @@
 @media (max-width: 620px) { .parameter-controls, .tree-params.parameter-controls { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .queued-instruction header { flex-wrap: wrap; } }
 @media (max-width: 420px) { .generation-fields { grid-template-columns: 1fr; } }
+.run-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); margin: 10px 0; gap: 7px 12px; font-size: .8rem; line-height: 1.45; overflow-wrap: anywhere; }
+.run-fields dt { color: var(--text-muted); }
+.run-fields dd { margin: 0; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+.run-disclosure { padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; font-size: .85rem; background: var(--panel); }
+.run-disclosure > summary { font-weight: 600; cursor: pointer; }
+.generation-modal .run-disclosure[open] { max-height: min(32dvh, 260px); overflow-y: auto; }
 .generation-modal #generation-form { display: flex; flex-direction: column; height: min(760px, calc(100dvh - 100px)); min-height: 0; }
 .generation-modal #generation-form > * { flex-shrink: 0; }
-.generation-modal #generation-form > .generation-fields { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding-right: 4px; }
+.generation-modal #generation-form > .generation-fields { flex: 1 1 auto; min-height: 135px; overflow-y: auto; scrollbar-width: thin; padding-right: 4px; }
 .generation-modal .conversation-dialog-actions { padding-top: 12px; border-top: 1px solid var(--line); margin-top: 10px; }
 /* ── Pass 5: Privacy & ZDR Shield ────────────────────────── */
 .privacy-hero {
@@ -1168,8 +1174,32 @@
 .setup-modal > .modal-header { margin: 0; padding: 22px 24px 16px; flex: none; align-items: flex-start; border-bottom: 1px solid var(--line); }
 .setup-heading { display: flex; align-items: center; gap: 12px; }
 .setup-heading .brand-mark { width: 34px; height: 34px; }
+.api-check { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-block: 10px; }
+.api-check small { flex: 1 1 160px; color: var(--text-muted); overflow-wrap: anywhere; }
 .setup-heading h2 { margin: 3px 0 0; font-size: 1.25rem; }
 .setup-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 18px 24px; }
+.setup-body[hidden], #setup-back[hidden] { display: none; }
+.setup-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; padding: 9px 0; border-top: 1px solid var(--line); }
+#setup-intro { margin-bottom: 12px; color: var(--text-muted); font-size: .86rem; }
+.setup-choice label { font-weight: 600; font-size: .88rem; cursor: pointer; }
+.setup-choice select { width: auto; max-width: 100%; min-width: 0; font-size: .81rem; padding-block: 7px; }
+#setup-rule-list { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: .75rem; }
+.setup-choice small, #setup-rules p, #setup-more p { grid-column: 1 / -1; color: var(--text-muted); line-height: 1.5; font-size: .8rem; }
+#setup-more summary { padding: 2px; }
+#setup-more[open] summary { margin-bottom: 10px; }
+#setup-more strong { color: var(--text); }
+@media (max-width: 540px) {
+  .setup-choice:has(select) { grid-template-columns: minmax(0, 1fr); }
+  .setup-choice select { width: 100%; }
+}
+.setup-paths { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 12px 0 20px; }
+.setup-paths button { display: grid; gap: 4px; align-content: start; padding: 14px; text-align: left; font: inherit; font-size: .86rem; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.setup-paths small { color: var(--text-muted); line-height: 1.4; }
+.setup-paths button:is(:hover,:focus-visible) { border-color: var(--signal); background: var(--signal-surface); }
+@media (max-width: 560px) {
+  .setup-paths { grid-template-columns: 1fr; }
+  .setup-paths button { padding: 10px 12px; gap: 2px; }
+}
 .setup-body > p:first-child { margin-top: 0; }
 .setup-body h3, .inference-disclosure h3 { font-size: .875rem; margin: 0 0 10px; }
 .setup-section-heading, .setup-connection-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

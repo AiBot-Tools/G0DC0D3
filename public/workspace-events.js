@@ -1233,23 +1233,9 @@ function openNetworkPopover(anchorBtn) {
     anchorBtn.setAttribute('aria-expanded', 'false');
   }
 }
-$('#header-airgap-pill')?.addEventListener('click', async (event) => {
+$('#header-airgap-pill')?.addEventListener('click', (event) => {
   event.stopPropagation();
-  const btn = $('#header-airgap-pill');
-  if (event.shiftKey) { openNetworkPopover(btn); return; }
-  const isAirgap = Boolean(state.privacy?.settings?.localOnly);
-  const allowWeb = isAirgap;
-  if (btn) btn.disabled = true;
-  try {
-    const res = await api('/api/privacy', { method: 'PATCH', body: JSON.stringify({ localOnly: !allowWeb }) });
-    if (typeof renderPrivacySettings === 'function') renderPrivacySettings(res);
-    if (typeof syncSecurityPostureChrome === 'function') syncSecurityPostureChrome(res);
-    toast(allowWeb ? 'Web & browser access ON.' : 'Web OFF — Local-Only Airgap active.');
-  } catch (err) {
-    toast(err?.message || 'Could not update Web access.');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+  openNetworkPopover(event.currentTarget);
 });
 $('#header-airgap-pill')?.addEventListener('contextmenu', (event) => {
   event.preventDefault();
@@ -1261,13 +1247,14 @@ $('#header-shell-pill')?.addEventListener('click', async (event) => {
   const btn = $('#header-shell-pill');
   if (event.shiftKey) { openNetworkPopover(btn); return; }
   if (!state.executionAvailable) { toast('Sandboxed shell is unavailable on this host.'); return; }
-  const task = selectedData?.task || null;
-  let savedPrefs = {};
-  try { savedPrefs = JSON.parse(localStorage.getItem('g0dc0d3.defaults') || '{}'); } catch {}
-  const currentOn = task ? Boolean(task.execution?.enabled) : (savedPrefs.executionEnabled !== false);
+  const task = selectedData?.task;
+  if (selectedId && task?.id !== selectedId) return;
+  const savedPrefs = RecoveryUI.preferences();
+  const currentOn = selectedId ? Boolean(task.execution?.enabled) : savedPrefs.executionEnabled === true;
   const nextOn = !currentOn;
-  try { localStorage.setItem('g0dc0d3.defaults', JSON.stringify({ ...savedPrefs, executionEnabled: nextOn })); } catch {}
-  if (!task) {
+  if (!selectedId) {
+    try { localStorage.setItem('g0dc0d3.defaults', JSON.stringify({ ...savedPrefs, executionEnabled: nextOn })); }
+    catch { toast('Could not save the shell default.'); return; }
     if (typeof syncSecurityPostureChrome === 'function') syncSecurityPostureChrome();
     toast(nextOn ? 'Sandboxed Shell ON (default for new chats).' : 'Sandboxed Shell OFF (remembered for new chats).');
     return;
@@ -1300,7 +1287,7 @@ $('#net-pop-web')?.addEventListener('change', async (event) => {
     const res = await api('/api/privacy', { method: 'PATCH', body: JSON.stringify({ localOnly: !allowWeb }) });
     if (typeof renderPrivacySettings === 'function') renderPrivacySettings(res);
     if (typeof syncSecurityPostureChrome === 'function') syncSecurityPostureChrome(res);
-    toast(allowWeb ? 'Web & browser access enabled.' : 'Local-Only Airgap enabled — web & cloud egress blocked.');
+    toast(allowWeb ? 'Local Only disabled. Tool approval rules still apply.' : 'Local Only enabled for all chats.');
   } catch (err) {
     input.checked = !allowWeb;
     toast(err?.message || 'Could not update network posture.');
@@ -1311,13 +1298,16 @@ $('#net-pop-web')?.addEventListener('change', async (event) => {
 $('#net-pop-shell')?.addEventListener('change', async (event) => {
   const input = event.target;
   const task = selectedData?.task || null;
-  if (!task) { input.checked = false; return; }
+  if (!selectedId || task?.id !== selectedId || !task.execution?.enabled || state.privacy?.settings?.localOnly) {
+    input.checked = false;
+    return;
+  }
   const allowNet = Boolean(input.checked);
   input.disabled = true;
   try {
     const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
       method: 'PATCH',
-      body: JSON.stringify({ enabled: true, network: allowNet, timeoutMs: task.execution?.timeoutMs || 30000 }),
+      body: JSON.stringify({ enabled: task.execution.enabled, network: allowNet, timeoutMs: task.execution?.timeoutMs || 30000 }),
     });
     if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
     if (typeof syncSecurityPostureChrome === 'function') syncSecurityPostureChrome();

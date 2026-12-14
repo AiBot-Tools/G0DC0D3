@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { evaluatePermission } from '../src/permissions.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,24 @@ test('first-run local setup, separate recall control and storage disclosure work
   // CLI discovery changes the dialog height independently of /api/state.
   // Aim the physical click after that layout and the opening animation settle.
   await waitFor(() => evaluate(`!document.querySelector('#setup-refresh').disabled && document.querySelector('#setup-dialog').getAnimations().every(a => a.playState === 'finished')`), 'setup discovery and opening animation settled');
+  assert.equal(await evaluate("document.querySelector('#setup-approval').value"), 'safe');
+  assert.equal(await evaluate("document.querySelector('#setup-shell').checked === state.executionAvailable"), true);
+  await evaluate("(() => { document.querySelector('#setup-web').value='deny'; document.querySelector('#setup-shell').checked=false; return true; })()");
+  await pool.act(id, { action: 'click', selector: '#setup-continue' });
+  await waitFor(() => evaluate("document.querySelector('#setup-local').checkVisibility()"), 'connection choices');
+  assert.equal(await evaluate("document.querySelectorAll('.setup-paths button').length"), 3);
+  const rules = app.runtime.getGlobalPermissions().rules;
+  for (const name of ['web.fetch', 'web.search', 'browser.open', 'browser.act', 'browser.eval'])
+    assert.equal(evaluatePermission(rules, name, {}).action, 'deny', name);
+  assert.match(await evaluate('permissionSummary(state.permissions.rules)'), /Web blocked/);
+  await pool.act(id, { action: 'click', selector: '#setup-back' });
+  assert.equal(await evaluate("document.querySelector('#setup-web').value"), 'deny');
+  await evaluate("(() => { document.querySelector('#setup-web').value='preset'; return true; })()");
+  await pool.act(id, { action: 'click', selector: '#setup-continue' });
+  await waitFor(() => evaluate("document.querySelector('#setup-local').checkVisibility()"), 'connection choices after restoring defaults');
+  assert.deepEqual(app.runtime.getGlobalPermissions(), permissions);
+  await pool.act(id, { action: 'click', selector: '#setup-apps' });
+  assert.equal(await evaluate("document.activeElement.matches('#setup-refresh,#setup-connections input,#setup-connections summary')"), true);
   await pool.act(id, { action: 'click', selector: '#setup-local' });
   await waitFor(() => evaluate(`document.querySelector('#settings-dialog').open && document.activeElement.id === 'local-model-url'`), 'local model form focused').catch(async error => {
     error.message += `: ${JSON.stringify(await evaluate(`({ settingsOpen: document.querySelector('#settings-dialog').open, setupOpen: document.querySelector('#setup-dialog').open, active: document.activeElement?.id, localVisible: document.querySelector('#local-model-url')?.checkVisibility() })`))}`;
@@ -45,4 +64,62 @@ test('first-run local setup, separate recall control and storage disclosure work
   assert.match(await evaluate(`document.querySelector('#memory-list').textContent`), /stored in plaintext/);
   assert.equal(await evaluate(`document.querySelectorAll('#memory-list [style]').length`), 0);
   assert.deepEqual(app.runtime.getGlobalPermissions(), permissions);
+
+  // Drive genuine form and permission handlers. Inject only ephemeral state
+  // so these checks cannot rely on configured accounts or personal history.
+  const check = await evaluate(`(() => {
+    document.querySelector('#settings-dialog').close();
+    state.executionAvailable = true;
+    syncSecurityPostureChrome();
+    const shell = document.querySelector('#header-shell-pill');
+    const off = shell.getAttribute('aria-pressed');
+    shell.click();
+    const enabled = RecoveryUI.preferences().executionEnabled;
+    selectedId = 'pending-test';
+    selectedData = null;
+    shell.click();
+    const stillEnabled = RecoveryUI.preferences().executionEnabled;
+    const task = { id: selectedId, status:'paused', providerId: 'local:venice-test',
+      execution:{ enabled:false, network:false }, policy:{maxCalls:20}, calls:7 };
+    selectedData = { task, events: [{type:'overseer.audit_skipped',data:{reason:'brief'}}] };
+    state.privacy = { settings:{ localOnly:true, recallOtherChats:false }, providers:[
+      {id:task.providerId, allowedByPolicy:false, localOnly:false}
+    ], audit: [
+      {taskId:task.id, zdrClass:'zdr-enforced', zdrFlags:[], secretsRedacted:2},
+      {taskId:task.id, zdrClass:'local-lan'},
+      {taskId:'another-chat', zdrClass:'native-zdr', secretsRedacted:33}
+    ] };
+    const model = {id:task.providerId, kind:'http', tier:'local'};
+    syncSecurityPostureChrome();
+    return {off, enabled, stillEnabled, blocked:modelEligibilityReason(model,task),
+      networkDisabled:document.querySelector('#net-pop-shell').disabled,
+      summary:document.querySelector('#sovereignty-summary').textContent};
+  })()`);
+  assert.equal(check.off, 'false');
+  assert.equal(check.enabled, true);
+  assert.equal(check.stillEnabled, true, 'switching chats cannot change a saved default');
+  assert.equal(check.networkDisabled, true);
+  assert.match(check.blocked, /Airgap/);
+  assert.match(check.summary, /13 of 20 left.*Recall off.*Skipped for a short task/s);
+  assert.match(check.summary, /Provider policy 1.*LAN 1.*Redactions 2/s);
+  assert.doesNotMatch(check.summary, /On-Device|ZDR|33|35/);
+  assert.equal(await evaluate('RecoveryUI.preferences().executionEnabled'), true);
+});
+
+test('setup cannot overwrite a newer privacy or tool policy in another window', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'g0d-setup-stale-'));
+  const app = await createApp({ dataDir: dir, providers: new Map(), auth: false, startScheduler: false });
+  t.after(async () => { await app.close(); rmSync(dir, { recursive: true, force: true }); });
+  const root = await app.listen(0);
+  const patch = (path, body) => fetch(root + '/api/' + path, {
+    method: 'PATCH', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' }, body: JSON.stringify(body)
+  });
+  const expectedSettings = app.runtime.getPrivacy().settings;
+  const { rules: expectedRules, presets } = app.runtime.getGlobalPermissions();
+  await app.runtime.updatePrivacy({ localOnly: true });
+  app.runtime.updateGlobalPermissions(presets.default);
+  assert.equal((await patch('privacy', { localOnly: false, expectedSettings })).status, 409);
+  assert.equal((await patch('permissions', { rules: [], expectedRules })).status, 409);
+  assert.equal(app.runtime.getPrivacy().settings.localOnly, true);
+  assert.deepEqual(app.runtime.getGlobalPermissions().rules, presets.default);
 });

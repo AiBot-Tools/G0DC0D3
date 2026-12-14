@@ -2731,7 +2731,7 @@ function openCreate(fixtureId, options = {}) {
   $('#create-form').reset();
   let createPrefs = {};
   try { createPrefs = JSON.parse(localStorage.getItem('g0dc0d3.defaults') || '{}'); $('#create-persona').value = createPrefs.persona || 'plinian'; } catch {}
-  if ($('#create-execution')) $('#create-execution').checked = Boolean(state.executionAvailable && createPrefs.executionEnabled !== false);
+  if ($('#create-execution')) $('#create-execution').checked = Boolean(state.executionAvailable && createPrefs.executionEnabled === true);
   if ($('#create-network')) $('#create-network').checked = false;
   $('#create-mode').value = RecoveryUI.policy(null).mode;
   $('#create-return').value = RecoveryUI.policy(null).returnToPrimary ? 'yes' : 'no';

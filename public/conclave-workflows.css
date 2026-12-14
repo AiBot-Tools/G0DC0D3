@@ -278,3 +278,7 @@
   #na-input, #na-form { gap: 7px; }
   #na-input textarea { min-height: 60px; }
 }
+
+#na-ownership { margin: 0; overflow-wrap: anywhere; }
+#na-flow [data-result=done] { color: var(--signal); }
+#na-flow [data-result]:not([data-result=done]) { font-weight: 600; color: var(--text); }

@@ -604,12 +604,12 @@ function providerPrivacyEntry(id) {
 function isProviderPrivacyAllowed(provider) {
   if (!provider) return false;
   const entry = providerPrivacyEntry(provider.id);
-  if (entry && entry.allowed === false) return false;
-  const isAirgapOn = Boolean(state.privacy?.settings?.localOnly);
-  if (isAirgapOn) {
-    const isLocal = provider.tier === 'local' || provider.kind === 'local' || String(provider.id || '').startsWith('ollama:') || String(provider.id || '').startsWith('local:');
-    if (!isLocal) return false;
-  }
+  // A locally named endpoint can route to the cloud. Prefer the server's
+  // classification over model IDs, names or a user-supplied tier.
+  if (entry?.allowedByPolicy === false || entry?.allowed === false) return false;
+  const posture = entry || provider.zdr;
+  if (state.privacy?.settings?.localOnly && !posture?.localOnly) return false;
+  if (state.privacy?.settings?.strictZdr && !posture?.strictZdrEligible) return false;
   return true;
 }
 function liveProviders() { return state.providers.filter(provider => provider.kind !== 'scripted' && provider.available !== false && isProviderPrivacyAllowed(provider)); }
@@ -618,20 +618,21 @@ function newConversationProviders() {
   const live = liveProviders().filter(p => !projectCopy || (p.capabilities?.tools !== false && p.supportsFunctionCalling !== false));
   // Copied projects execute configured tool routes. Catalog aliases remain
   // available to ordinary chats, but cannot be their primary or fallback here.
-  const catalogModels = projectCopy ? [] : veniceCatalog.models;
-  const veniceConnection = projectCopy ? null : state.veniceConnectionId;
+  const allowCatalog = !projectCopy && !state.privacy?.settings?.localOnly;
+  const catalogModels = allowCatalog ? veniceCatalog.models : [];
+  const veniceConnection = allowCatalog ? state.veniceConnectionId : null;
   const pol = RecoveryUI.policy(null);
   const godmodeOn = pol.mode !== 'ask' && (pol.maxAttempts || 0) > 0;
   const prioMode = godmodeOn ? 'godmode' : 'regular';
   const prio = window.G0DModelPriority?.get?.(prioMode) || { order: [], pinned: [] };
   const liveIds = new Set(live.map(p => p.id));
-  const customChain = [...new Set([...prio.pinned, ...prio.order])].filter(id => liveIds.has(id) || (!projectCopy && catalogId(id)));
+  const customChain = [...new Set([...prio.pinned, ...prio.order])].filter(id => liveIds.has(id) || (allowCatalog && catalogId(id)));
   const allGroup = Array.isArray(state.modelGroups) ? state.modelGroups.find(g => g.id === 'all-smartest') : null;
   const godmodeDefault = godmodeOn
     ? (RecoveryUI.findVeniceUncensored?.(live, veniceConnection, catalogModels) || RecoveryUI.findOpenRouterGodmode?.(live))
     : null;
   const gemini4Neon = !godmodeOn ? RecoveryUI.findGemini4Neon(live, veniceConnection, catalogModels) : null;
-  const preferred = !projectCopy || liveIds.has(preferredProvider) ? preferredProvider : null;
+  const preferred = (allowCatalog || liveIds.has(preferredProvider)) ? preferredProvider : null;
   const defaultChoice = preferred || customChain[0] || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => !projectCopy || liveIds.has(id)) ?? null);
   const base = RecoveryUI.initialChatRoute(live, defaultChoice, veniceConnection, preferredVeniceBackup, catalogModels, { godmodeWaterfall: godmodeOn });
   if (!base.length || base[0]?.startsWith('venice-catalog:')) {
@@ -950,7 +951,7 @@ function renderComposer() {
     : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : []);
   const permPresetNow = typeof detectPermissionPreset === 'function' ? detectPermissionPreset(permRulesNow) : (permRulesNow.length ? 'custom' : 'permissive');
   const shortPermLabel = { permissive: 'Autonomous', auto: 'AI Screened', acceptEdits: 'Auto-Edit', safe: 'Ask Shell', default: 'Ask All', dontAsk: 'Headless CI' }[permPresetNow] || `Custom (${permRulesNow.length})`;
-  const cmdSuffix = task ? (task.execution?.enabled ? (task.execution.network ? ' · Cmd+Net' : ' · Cmd') : '') : '';
+  const cmdSuffix = task ? (task.execution?.enabled && !task.planMode ? (task.execution.network && !state.privacy?.settings?.localOnly ? ' · Cmd+Net' : ' · Cmd') : '') : '';
   setText('#composer-permissions-label', `${shortPermLabel}${cmdSuffix}`);
   $('#composer-permissions').title = `Permission Gate: ${shortPermLabel} (Shift+Tab to cycle, click to configure)`;
   $('#composer-model').title = race

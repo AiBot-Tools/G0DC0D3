@@ -110,13 +110,20 @@ document.body.insertAdjacentHTML('beforeend', `
   </form></dialog>
   <dialog id="generation-dialog" class="modal generation-modal" aria-labelledby="generation-title"><form id="generation-form">
     <div class="modal-header"><h2 id="generation-title">Model controls</h2><button type="button" class="icon-button" data-close="generation-dialog" aria-label="Close model controls">×</button></div>
+    <details class="run-disclosure"><summary>Run details</summary><div id="generation-run"></div></details>
     <p class="field-help" id="generation-help"></p><div class="generation-fields">${generationFields.map(([key,label,min,max,step]) => `<label class="field-label" for="generation-${key}">${label}<input id="generation-${key}" name="${key}" type="number" min="${min}" max="${max}" step="${step}" placeholder="Model default"></label>`).join('')}</div>
     <p class="field-help">Drag a slider or type an exact value. Reset leaves the parameter at its default. Model limits are refreshed automatically. Seed is a repeatability hint; results may still vary.</p>
     <p id="generation-error" class="field-help" role="alert"></p><div class="conversation-dialog-actions"><button type="button" id="generation-reset" class="button button-secondary">Use model defaults</button><button type="submit" class="button button-primary">Save controls</button></div>
   </form></dialog>`);
 
 function renderConversationControls(task) {
-  if ($('#generation-dialog').open && generationContext?.taskId === task?.id) refreshGenerationLimits(task);
+  if ($('#generation-dialog').open) {
+    if (generationContext?.taskId !== task?.id || (selectedId && !task)) $('#generation-dialog').close();
+    else {
+      refreshGenerationLimits(task);
+      if ($('#generation-run').parentElement.open) updateRunDetails(task);
+    }
+  }
   const isCancelled = Boolean(task && task.status === 'cancelled');
   const isLiveRunning = Boolean(task && !isCancelled && (ACTIVE.has(task.status) || (typeof isCrewBusy === 'function' && isCrewBusy(task))));
   const queued = Boolean(task && !isCancelled && (isLiveRunning || task.pendingMessages?.length || task.deferredMessages?.length));
@@ -261,10 +268,21 @@ document.addEventListener('click', async event => {
 $('#composer-input').addEventListener('keydown', event => {
   if (event.key === 'ArrowUp' && !event.target.value && !event.altKey && !event.metaKey && !event.ctrlKey && selectedData?.task?.workspaceKind === 'conversation') { event.preventDefault(); openLatestChatEdit(); }
 });
+function updateRunDetails(task) {
+  const panel = $('#generation-run');
+  const html = runDetails(task, task ? selectedData.events : []);
+  if (panel.innerHTML !== html) panel.innerHTML = html;
+}
+$('#generation-run').parentElement.addEventListener('toggle', event => {
+  if (event.target.open && $('#generation-dialog').open) updateRunDetails(selectedId ? selectedData?.task : null);
+});
 $('#composer-parameters').addEventListener('click', () => {
-  const task = selectedData?.task;
+  const task = selectedId ? selectedData?.task : null;
+  if (selectedId && selectedId !== task?.id) return;
+  $('#generation-run').parentElement.open = false;
+  $('#generation-run').replaceChildren();
   generationContext = task ? { taskId: task.id } : {};
-  const current = task?.generation || generationDefaults();
+  const current = task ? task.generation || {} : generationDefaults();
   for (const [key] of generationFields) $(`#generation-${key}`).value = current[key] ?? '';
   const runningNow = Boolean(task && (ACTIVE.has(task.status) || task.draining));
   $('#generation-help').textContent = task

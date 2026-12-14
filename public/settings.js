@@ -112,7 +112,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <h4>Getting Started &amp; Setup</h4>
           <p>Quickly revisit first-run connections or take the interactive walkthrough.</p>
         </div>
-        <div class="setting-row"><div><h3>Inference connections &amp; permissions</h3><p>Review local CLI logins, API keys, and what each connection allows.</p></div><button type="button" class="button button-secondary" data-open-setup>Review setup</button></div>
+        <div class="setting-row"><div><h3>Inference connections &amp; permissions</h3><p>Change approvals, Shell, web tools, memory and provider access. Review connections.</p></div><button type="button" class="button button-secondary" data-open-setup>Review setup</button></div>
         <div class="setting-row"><div><h3>Get to know GODMODƎ</h3><p>A 1-minute tour of GODMODƎ recovery, Ultra-Plinian, and model controls.</p></div><button type="button" class="button button-secondary" data-open-tour>Take a quick tour</button></div>
       </div>
 
@@ -1420,6 +1420,22 @@ const PERMISSION_PRESET_LABELS = Object.freeze({
   default: 'Ask Every Action',
   dontAsk: 'Headless CI',
 });
+
+function setupPermissionSelection(rules) {
+  const tail = rules.slice(-2);
+  const override = ['ask', 'deny'].includes(tail[0]?.action) && tail[1]?.action === tail[0].action
+    && tail[0].tool === 'web.*' && tail[1].tool === 'browser.*'
+    && tail.every(rule => !rule.pattern && !rule.argsHash && rule.reason === 'Setup · Web & browser tools');
+  const preset = detectPermissionPreset(override ? rules.slice(0, -2) : rules);
+  return { preset, web: override && preset !== 'custom' ? tail[0].action : 'preset' };
+}
+
+function permissionSummary(rules) {
+  if (!Array.isArray(rules)) return 'Unavailable';
+  const { preset, web } = setupPermissionSelection(rules);
+  return (PERMISSION_PRESET_LABELS[preset] || `Custom (${rules.length})`) +
+    (web === 'deny' ? ' · Web blocked' : web === 'ask' ? ' · Ask for web' : '');
+}
 
 function detectPermissionPreset(rules) {
   if (!Array.isArray(rules) || rules.length === 0) return 'permissive';

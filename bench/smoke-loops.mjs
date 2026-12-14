@@ -36,6 +36,9 @@ try {
   await ev(`(() => { localStorage.setItem('g0dc0d3.defaults', JSON.stringify({policy: {maxCalls: 17}})); return true; })()`);
   await fill('loops-launch-goal', 'Audit this synthetic task and verify the result.');
   await fill('loops-launch-driver', 'twin');
+  assert.match(await ev("document.querySelector('#loops-supervision').textContent"), /Overseer Twin.*17 of 17 left.*Overwatch/s);
+  await click('#loops-supervision > summary');
+  assert.equal(await ev("document.querySelector('#loops-review-settings').checkVisibility()"), true);
   await click('[data-loops-start-minutes="5"]');
   await until(() => app.runtime.store.listTaskSummaries().some(t => t.autopilot?.active));
   const taskId = app.runtime.store.listTaskSummaries().find(t => t.autopilot).id;

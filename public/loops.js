@@ -275,10 +275,38 @@
     if (activeTab === 'northstar') window.G0DNorthStar?.refresh?.().catch(e => window.toast?.(e.message));
   }
 
+  function renderSupervision(selected) {
+    const app = window.G0DApp;
+    const config = app?.getState();
+    const defaults = !selected && app?.getNewChatDefaults();
+    const current = app?.getSelectedData()?.task;
+    const task = selected && current?.id === selected.id ? current : selected;
+    const cap = (task || defaults)?.policy?.maxCalls;
+    const useTwin = launchDriver === 'default' ? overview?.autopilotSettings?.defaultUseTwin : launchDriver === 'twin';
+    const clean = config?.privacy?.settings?.ephemeralSession || (task || defaults)?.contextMode === 'clean';
+    const driver = useTwin && clean ? 'Goal prompter · memory off' : useTwin ? 'Overseer Twin' : 'Goal prompter';
+    const id = task ? task.providerId : launchProvider || app?.getNewChatProviders()?.[0];
+    const monitoring = config?.overwatch?.settings?.mode;
+    const advisor = config?.advisor?.settings?.mode;
+    return `<details class="run-disclosure" id="loops-supervision">
+      <summary>Supervision · ${esc(driver)}</summary>
+      ${runFields([
+        ['Model', providerById(id)?.label || id || 'Choose a model'],
+        cap && ['Call budget', Math.max(0, cap - (task?.calls || 0)) + ' of ' + cap + ' left'],
+        ['Overseer', supervisionLabel()],
+        ['Overwatch', monitoring || 'Unavailable'],
+        ['Advisor', advisor || 'Unavailable'],
+        ['Routing', config?.privacy?.settings?.localOnly ? 'Local Only' : config?.privacy?.settings?.strictZdr ? 'Strict ZDR' : 'Standard'],
+      ])}
+      <p class="loops-hw-sub">The driver sends follow-ups. Review settings apply across chats. Starting a loop grants no extra permissions.</p>
+      <button type="button" class="button button-secondary" id="loops-review-settings" data-loops-action="review-settings">Review settings</button>
+    </details>`;
+  }
+
   function renderLauncher() {
     const tasks = (window.G0DApp?.getState?.()?.tasks || []).filter(t => !t.crewMember && t.status !== 'cancelled');
     const selected = tasks.find(t => t.id === launchTaskId);
-    if (!launchTaskId) launchTaskId = 'new';
+    if (!selected) launchTaskId = 'new';
     const models = orderedCloudProviders();
     const running = overview?.autopilots?.find(a => a.taskId === launchTaskId)?.autopilot?.active || selected?.autopilot?.active;
     return `<section class="loops-card loops-launcher">
@@ -296,6 +324,7 @@
         ${[['default', 'Use my Autopilot default'], ['agent', 'Goal prompter'], ['twin', '◈ Overseer Twin']].map(([v,l]) => `<option value="${v}" ${launchDriver === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select></label>
       ${launchTaskId === 'new' ? `<label class="loops-field"><span>Model</span><select id="loops-launch-provider"><option value="">Auto-Router / default model</option>${models.map(p => `<option value="${esc(p.id)}" ${launchProvider === p.id ? 'selected' : ''}>${esc(p.label || p.id)}</option>`).join('')}</select></label>` : ''}
+      ${renderSupervision(selected)}
       <details id="loops-launch-advanced" class="loops-disclosure"><summary>Custom duration &amp; turn cap</summary>
         <div class="loops-controls-row"><label class="loops-inline-num"><span>Minutes</span><input id="loops-launch-minutes" type="number" min="1" max="1440" value="${esc(launchMinutes)}"></label>
         <label class="loops-inline-num"><span>Max turns</span><input id="loops-launch-turns" type="number" min="1" max="200" value="${esc(launchMaxTurns)}"></label>
@@ -318,6 +347,7 @@
     if (launchTaskId === 'new' && !launchGoal.trim()) { launchError = 'Enter a goal for the new chat.'; render(); return; }
     let taskId = launchTaskId;
     const goal = launchGoal.trim(), driver = launchDriver, provider = launchProvider;
+    const useTwin = driver === 'default' ? overview?.autopilotSettings?.defaultUseTwin : driver === 'twin';
     let started = false;
     launching = true;
     render();
@@ -332,7 +362,9 @@
       }
       const result = await req(`/api/tasks/${encodeURIComponent(taskId)}/autopilot`, { method: 'POST', body: JSON.stringify({
         durationMinutes, maxTurns, ...(goal ? { milestone: goal } : {}),
-        ...(driver !== 'default' ? { useTwin: driver === 'twin' } : {}),
+        // An existing run can carry its own override. Honor the displayed
+        // default when starting a fresh window on that same conversation.
+        ...(useTwin !== undefined ? { useTwin } : {}),
       }) });
       if (result.task?.status === 'queued') await req(`/api/tasks/${encodeURIComponent(taskId)}/run`, { method: 'POST', body: '{}' });
       started = true;
@@ -1005,9 +1037,9 @@
       launchTaskId = event.target.value;
       launchGoal = ''; launchError = ''; render();
     } else if (event.target.id === 'loops-launch-driver') {
-      launchDriver = event.target.value;
+      launchDriver = event.target.value; render();
     } else if (event.target.id === 'loops-launch-provider') {
-      launchProvider = event.target.value;
+      launchProvider = event.target.value; render();
     } else if (event.target.id === 'loops-local-only') {
       localOnly = Boolean(event.target.checked);
       dreamLaunchError = '';
@@ -1283,6 +1315,10 @@
     const actionBtn = event.target.closest('[data-loops-action]');
     if (actionBtn) {
       const act = actionBtn.dataset.loopsAction;
+      if (act === 'review-settings') {
+        await window.openSettings('models', { subtab: 'overseer' });
+        return;
+      }
       if (act === 'repair-local-engine') {
         await runLocked('repair-local-engine', async () => {
           render();

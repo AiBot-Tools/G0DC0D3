@@ -389,59 +389,84 @@ function renderBranchLineage(task) {
   }).join('')}</ol>${idle ? '<div class="branch-tree-foot"><button type="button" class="button button-quiet" data-strip-action="fork">+ Fork current branch</button></div>' : ''}`;
 }
 
+// Reuse the same effective permissions, model and supervisor state in
+// the inspector, model controls and Autopilot. No prompts or extra polling.
+function supervisionLabel() {
+  const supervisor = state.overseer;
+  if (!supervisor) return 'Loading…';
+  const prefs = supervisor.settings;
+  if (!prefs?.enabled) return 'Off';
+  if (!supervisor.ready) return 'Unavailable';
+  const model = supervisor.selectedProvider?.allowedByPolicy ? supervisor.selectedProvider : supervisor.backupProvider;
+  const review = prefs.consensusEnabled ? 'Consensus' : prefs.autoAuditCompletion ? 'Completion audit' : 'Recovery only';
+  return [review, model?.label].filter(Boolean).join(' · ');
+}
+
+function runFields(rows) {
+  return '<dl class="run-fields">' + rows.filter(Boolean).map(([name, value]) =>
+    `<dt>${escapeHTML(name)}</dt><dd>${escapeHTML(String(value))}</dd>`).join('') + '</dl>';
+}
+
+function runDetails(task, events = []) {
+  const current = task?.providerId || (!task && newConversationProviders()[0]);
+  const next = task?.pendingProviders?.[0];
+  const describe = id => {
+    const p = providerById(id);
+    return [p?.model || p?.label, id].filter((v,i,a) => v && a.indexOf(v) === i).join(' · ') || 'Choose a model';
+  };
+  const s = state.privacy?.settings;
+  const clean = s?.ephemeralSession || (task ? task.contextMode : draftContextMode) === 'clean';
+  const b = task && describeEffectiveBoundary(task);
+  const max = task ? task.policy?.maxCalls : RecoveryUI.policy(null)?.maxCalls;
+  const shell = !state.executionAvailable ? 'Unavailable' : task?.planMode ? 'Blocked in Plan mode'
+    : (task ? b.cmdEnabled : RecoveryUI.preferences().executionEnabled === true) ? 'On' : 'Off';
+  const last = events.findLast(e => ['overseer.audited','overseer.consensus','overseer.audit_skipped'].includes(e.type));
+  const verdict = last?.type === 'overseer.consensus' ? (last.data.consensusReached ? 'Consensus reached' : 'Reviewers disagreed')
+    : last?.type === 'overseer.audit_skipped' ? (last.data.reason === 'brief' ? 'Skipped for a short task' : 'Reviewer unavailable')
+    : last?.data?.verdict === 'needs_work' ? 'Changes requested' : 'Audit passed';
+  return runFields([
+    ['Model', describe(current)],
+    next && ['Next turn', describe(next)],
+    max && ['Call budget', Math.max(0, max - (task?.calls || 0)) + ' of ' + max + ' left'],
+    b && ['Workspace', task.codeWorkspace ? 'Git worktree' : b.modeLabel + (b.extras.length ? ' · +' + b.extras.length + ' folders' : '')],
+    b && ['Approvals', b.approvalsLine],
+    ['Shell', shell + ' · ' + (b ? b.networkLine : 'Network off')],
+    ['Other chats', !s ? 'Unknown' : clean || s.recallOtherChats === false ? 'Recall off' : 'Recall allowed'],
+    ['Overseer', supervisionLabel()],
+    last && ['Last review', verdict],
+  ]);
+}
+
 function renderSovereigntySummary(task, events = []) {
   const el = $('#sovereignty-summary');
   if (!el) return;
   if (!task) { el.innerHTML = ''; return; }
   const priv = state.privacy || {};
   const privSettings = priv.settings || {};
-  const privProviders = new Map((priv.providers || []).map(p => [p.id, p]));
-  let localTurns = 0, zdrTurns = 0, cloudTurns = 0;
-  for (const ev of events) {
-    if (ev.type !== 'model.response' || ev.data?.superseded) continue;
-    const pid = ev.data?.providerId || task.providerId || '';
-    const pp = privProviders.get(pid);
-    const prov = providerById(pid);
-    const isLocal = pp?.local === true || pp?.tier === 'local' || prov?.kind === 'local' || /^(?:ollama|lmstudio|vllm|llamacpp|local)\b/i.test(String(pid));
-    const isZdr = !isLocal && (pp?.zeroRetention === true || pp?.tier === 'zdr' || /venice|zdr/i.test(String(pp?.postureLabel || pid)));
-    if (isLocal) localTurns++;
-    else if (isZdr) zdrTurns++;
-    else cloudTurns++;
+  // The audit is bounded and session-local. Do not infer historical routes
+  // from today's model catalog, labels, or user-defined provider IDs.
+  const audit = (priv.audit || []).filter(entry => entry.taskId === task.id);
+  const counts = new Map();
+  let scrubbed = 0;
+  for (const entry of audit) {
+    const route = entry.blocked ? 'Blocked'
+      : entry.zdrClass === 'local-only' ? 'Local endpoint'
+      : entry.zdrClass === 'local-lan' ? 'LAN'
+      : entry.zdrClass === 'native-zdr' ? 'Native ZDR'
+      : entry.zdrFlags?.includes('openrouter:zdr=true') ? 'ZDR requested'
+      : entry.zdrClass === 'unknown' ? 'Unknown' : 'Provider policy';
+    counts.set(route, (counts.get(route) || 0) + 1);
+    scrubbed += Number(entry.secretsRedacted) || 0;
   }
-  const totalTurns = localTurns + zdrTurns + cloudTurns;
-  const auditList = Array.isArray(priv.audit) ? priv.audit : [];
-  const scrubbedCount = auditList.reduce((acc, entry) => acc + (Number(entry?.redactions || entry?.secretsRedacted || 0) || 0), 0);
-  const blockedCount = auditList.filter(e => e?.blocked).length;
+  const postureTitle = privSettings.localOnly ? 'Local Only' : privSettings.ephemeralSession ? 'Ephemeral session'
+    : privSettings.strictZdr ? 'Strict ZDR' : 'Request history';
+  const postureTone = privSettings.localOnly ? 'is-local' : privSettings.ephemeralSession ? 'is-ephemeral' : 'is-sovereign';
+  if (scrubbed) counts.set('Redactions', scrubbed);
+  const chips = [...counts].map(([name, count]) =>
+    `<span class="sov-chip">${name} <strong>${count}</strong></span>`).join('') +
+    `<small class="field-help">${audit.length ? 'Recent requests in this chat. Endpoint operators control onward routing.' : 'No recent requests recorded for this chat.'}</small>`;
 
-  let postureTitle = 'Zero Telemetry · Sovereign';
-  let postureTone = 'is-sovereign';
-  if (privSettings.localOnly) {
-    postureTitle = 'Airgapped · Local-Only';
-    postureTone = 'is-local';
-  } else if (privSettings.ephemeralSession) {
-    postureTitle = 'Ephemeral Session';
-    postureTone = 'is-ephemeral';
-  } else if (totalTurns > 0 && localTurns === totalTurns) {
-    postureTitle = '100% On-Device';
-    postureTone = 'is-local';
-  } else if (totalTurns > 0 && cloudTurns === 0) {
-    postureTitle = 'Local + ZDR Sovereign';
-    postureTone = 'is-local';
-  } else if (localTurns > 0 && cloudTurns > 0) {
-    postureTitle = 'Hybrid Local + Cloud';
-    postureTone = 'is-hybrid';
-  }
-
-  const chips = [
-    `<span class="sov-chip${localTurns > 0 ? ' is-lit' : ''}" title="Turns executed on local on-device models">Local <strong>${localTurns}</strong></span>`,
-    ...(zdrTurns > 0 ? [`<span class="sov-chip is-lit" title="Turns on Zero-Data-Retention providers">ZDR <strong>${zdrTurns}</strong></span>`] : []),
-    `<span class="sov-chip" title="Turns sent to standard cloud API providers">Cloud <strong>${cloudTurns}</strong></span>`,
-    `<span class="sov-chip" title="Secrets redacted before outbound egress">Scrubbed <strong>${scrubbedCount}</strong></span>`,
-    ...(blockedCount > 0 ? [`<span class="sov-chip is-lit" title="Cloud egress calls blocked by Airgap">Blocked <strong>${blockedCount}</strong></span>`] : []),
-    '<span class="sov-chip is-lit" title="Product analytics & telemetry bytes sent">Telemetry <strong>0 B</strong></span>',
-  ].join('');
-
-  el.innerHTML = `<div class="sov-card ${postureTone}"><div class="sov-head"><span class="sov-badge"><span aria-hidden="true">◈</span> ${escapeHTML(postureTitle)}</span><button type="button" class="button button-quiet sov-privacy-btn" data-open-privacy-settings>Privacy →</button></div><div class="sov-chips">${chips}</div></div>`;
+  el.innerHTML = runDetails(task, events) + `<div class="sov-card ${postureTone}"><div class="sov-head"><span class="sov-badge"><span aria-hidden="true">◈</span> ${escapeHTML(postureTitle)}</span><button type="button" class="button button-quiet sov-privacy-btn" data-open-privacy-settings>Privacy →</button></div><div class="sov-chips">${chips}</div></div>`;
 }
 
 function renderCheckpoints(task) {
@@ -1682,7 +1707,7 @@ async function startConversation(raw, message = raw.trim()) {
           contextMode: draftContextMode,
           planMode: draftPlanMode,
           policy: RecoveryUI.policy(null),
-          execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled !== false), network: false, timeoutMs: 30000 },
+          execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 },
           checks: [],
           ...(composerAttachments.length ? { attachments: composerAttachments.slice(0, 4) } : {}),
         }),
@@ -1702,12 +1727,12 @@ async function startConversation(raw, message = raw.trim()) {
       await refresh();
       return;
     }
-    const { task } = await api('/api/conversations', { method: 'POST', body: JSON.stringify({ objective: message, providerIds, ...newConversationDefaults(), answerRace:preferences.answerRace || null, ultraplinian: Boolean(preferences.answerRace), planMode: Boolean(attached) ? draftPlanMode : false, execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled !== false), network: false, timeoutMs: 30000 }, ...(composerAttachments.length ? { attachments: composerAttachments.slice(0, 4) } : {}) }) });
+    const { task } = await api('/api/conversations', { method: 'POST', body: JSON.stringify({ objective: message, providerIds, ...newConversationDefaults(), answerRace:preferences.answerRace || null, ultraplinian: Boolean(preferences.answerRace), planMode: Boolean(attached) ? draftPlanMode : false, execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 }, ...(composerAttachments.length ? { attachments: composerAttachments.slice(0, 4) } : {}) }) });
     createdId = task.id;
     if (attached && attached.mode === 'worktree') {
       try {
         await api(`/api/conversations/${encodeURIComponent(task.id)}/repository`, { method: 'POST', body: JSON.stringify({ repository: attached.path }) });
-        if (state.executionAvailable && preferences.executionEnabled !== false) {
+        if (state.executionAvailable && preferences.executionEnabled === true) {
           await api(`/api/tasks/${encodeURIComponent(task.id)}/execution`, {
             method: 'PATCH',
             body: JSON.stringify({ enabled: true, network: false, timeoutMs: 30000 }),
