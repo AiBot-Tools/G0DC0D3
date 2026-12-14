@@ -151,8 +151,12 @@ within a response and over an eight-turn window. Duplicate calls in a batch get
 `REPEAT_DETECTED` with a bounded copy of the prior result. The next repeat stops
 dispatch, returns `CIRCUIT_BREAKER_TRIGGERED` and requests one text-only answer.
 A write, edit, shell command or other potentially mutating tool invalidates earlier
-reads, including reads earlier in the same batch. A change to the workspace
-snapshot between turns also invalidates cached reads. A new user instruction
+reads, including reads earlier in the same batch. A file change allows a fresh
+check and a new command request on a later turn. Commands still require normal
+authorization. Live worker, process log and browser polls share one result per
+batch and refresh on subsequent turns. Repeated unchanged observations still
+count toward stall detection. A change to the workspace snapshot between turns
+also invalidates cached reads. A new user instruction
 starts a fresh window. The task journal records the model, tool, repeat count and input
 tokens (marked as estimated if missing). This applies to Godmode-dispatched
 calls. Independent tool loops inside an external CLI remain under its control.

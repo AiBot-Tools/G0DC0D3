@@ -617,8 +617,8 @@ export class RuntimeTurnsMixin {
         response = { ...response, calls: response.calls.map(call => {
           if (!READ_ONLY_TOOLS.has(call?.name) || typeof call.id !== 'string' || !call.id || call.id.length > 240) return call;
           const old = this.store.getOperation(`${id}:${call.id}`);
-          return old?.name === call.name && ['succeeded', 'failed'].includes(old.status)
-            && old.argsHash === sha256(stableJson(call.args || {})) ? { ...call, id: randomUUID() } : call;
+          return READ_ONLY_TOOLS.has(old?.name) && ['succeeded', 'failed'].includes(old.status)
+            ? { ...call, id: randomUUID() } : call;
         }) };
       }
       // Save the deadline with the receipt, even if newer owner input supersedes this response.
@@ -628,7 +628,8 @@ export class RuntimeTurnsMixin {
       task = this.store.updateTask(id, current => {
         current.step += 1;
         if (changedBetweenTurns && current.recentToolCalls?.length) {
-          current.recentToolCalls = current.recentToolCalls.filter(row => !READ_ONLY_TOOLS.has(row.tool) || (row.escape && response?.type === 'error'));
+          current.recentToolCalls = current.recentToolCalls.filter(row =>
+            (!READ_ONLY_TOOLS.has(row.tool) && row.tool !== 'check.run') || (row.escape && response?.type === 'error'));
         }
         if (synthesize && response?.type !== 'error') {
           for (const row of current.recentToolCalls) delete row.escape;
@@ -1283,6 +1284,7 @@ export class RuntimeTurnsMixin {
                 : undefined;
               result = await this.broker.execute(id, call, { epoch, signal: controller.signal, expectedHash: writeExpectedHash, onOutput, outbound: this.outboundOptions() });
             }
+            loop.afterEffect(call, result, observedHashes.get(call.args?.path));
             // A prepared operation may die before its effect. Persist the signature
             // only after execution returns, never before broker crash reconciliation.
             saveLoop();

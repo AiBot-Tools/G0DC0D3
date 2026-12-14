@@ -400,3 +400,52 @@ test('an identical unfinished text loop triggers recovery, distinct text or tool
   assert.equal(ok.status, 'completed');
   assert.equal(ok.recoveries, 0);
 });
+
+test('an intervening edit allows rechecking and a new shell request without replaying duplicate commands', () => {
+  const command = { id: 'cmd', name: 'process.run', args: { command: 'node check.cjs' } };
+  const check = { id: 'check', name: 'check.run', args: {} };
+  for (const changed of [false, true]) {
+    const first = new ToolLoop(READ_ONLY_TOOLS, 1);
+    for (const call of [command, check, write('edit')]) assert.equal(first.take(call), null);
+    first.afterEffect(write('edit'), { ok: true, sha256: changed ? 'new' : 'old' }, 'old');
+    assert.equal(first.take({ ...command, id: 'again' }).code, 'DEDUPED_IN_BATCH');
+    const next = new ToolLoop(READ_ONLY_TOOLS, 2, [...first.recent.values()]);
+    assert.equal(next.take({ ...check, id: 'check2' })?.code, changed ? undefined : 'REPEAT_DETECTED');
+    assert.equal(next.take({ ...command, id: 'cmd2' })?.code, changed ? undefined : 'REPEAT_DETECTED');
+  }
+});
+
+test('a local provider reusing a read ID for a different file receives both actual results', async t => {
+  const { rt, task, workspace, reads } = await fixture(t, scripted(batch(read('r')), batch({ ...read('r'), args: { path: 'b' } })));
+  await fs.writeFile(path.join(workspace, 'b'), 'second file');
+  const done = await rt.run(task.id);
+  assert.equal(done.recoveries, 0);
+  assert.equal(reads.mock.callCount(), 2);
+  assert.deepEqual(rt.getEvents(task.id).filter(e => e.type === 'tool.completed').map(e => e.data.result.content), ['original', 'second file']);
+});
+
+test('polling observes changing state and still dedupes within each batch', () => {
+  for (const name of ['agent.wait', 'process.logs', 'browser.snapshot', 'browser.screenshot']) {
+    let recent = [];
+    for (let turn = 1; turn <= 8; turn++) {
+      const loop = new ToolLoop(READ_ONLY_TOOLS, turn, recent);
+      const call = { name, id: 'p' + turn, args: {} };
+      assert.equal(loop.take(call), null);
+      assert.equal(loop.take({ ...call, id: 'duplicate' }).code, 'DEDUPED_IN_BATCH');
+      recent = [...loop.recent.values()];
+    }
+  }
+});
+
+test('changing page content counts as progress while a frozen page still triggers recovery', () => {
+  let state;
+  for (let turn = 1; turn <= 16; turn++) {
+    const calls = [{ id: 'page', name: 'browser.snapshot', args: {} }];
+    const observations = [{ callId: 'page', result: { ok: true, text: 'Step ' + Math.min(11, turn), durationMs: turn } }];
+    const progress = evaluateTurnProgress(state, { calls, observations });
+    const action = decideTurnAction({ progressState: progress.state, callsSinceSwitch: turn });
+    if (turn <= 11) assert.equal(action.action, 'continue');
+    if (turn === 16) assert.equal(action.code, 'NO_PROGRESS');
+    state = action.nextState;
+  }
+});

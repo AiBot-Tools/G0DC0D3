@@ -1315,6 +1315,7 @@ export async function driveSubagentSession(session, {
           const toolRes = SUBAGENT_READ_TOOLS.has(tc.name)
             ? await runtime.broker._runReadOnly(liveSubTaskProxy, `${parentTask.id}:subagent:${session.id || 'worker'}`, tc, { signal: activeSignal, outbound })
             : await executeWorktreeTool(effectiveWorkspace, baseParent, tc, { signal: activeSignal, privacy: outbound?.privacy || null });
+          loop.afterEffect(tc, toolRes, tc.args?.expectedHash);
           await runLifecycleHooks('PostToolUse', liveParent || parentTask, tc.name, tc.args || {}, { signal: activeSignal }).catch(() => {});
           if (Array.isArray(toolRes?.files)) {
             for (const f of toolRes.files.slice(0, 4)) {

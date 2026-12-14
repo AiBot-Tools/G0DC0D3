@@ -34,6 +34,8 @@ function inspectionEvidence(name, result) {
   if (name === 'repo.read' && result.content?.trim()) {
     return [result.path, result.offset, result.content];
   }
+  if (name === 'agent.wait' && result.workers?.length) return result.workers;
+  if (name === 'process.logs' && (result.stdout || result.stderr)) return [result.stdout, result.stderr, result.running];
   if (name === 'web.fetch') return result.content?.trim() || null;
   if (name === 'browser.open' || name === 'browser.act' || name === 'browser.snapshot') return result.text?.trim() || null;
   if (name === 'git.diff') return result.diff?.trim() || null;
@@ -165,6 +167,7 @@ export function evaluateTurnProgress(rawState, {
     next.noEvidenceTurns = explicitArtifactWrite || hasFreshEvidence ? 0 : prev.noEvidenceTurns + 1;
     if (explicitArtifactWrite || hasFreshEvidence) next.noArtifactCoachCount = 0;
     if (hasFreshEvidence) {
+      next.identicalSignatureTurns = 0;
       next.coachCount = 0;
       next.lastCoachedAtCall = null;
     }

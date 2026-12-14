@@ -1,6 +1,10 @@
 import { sha256, stableJson } from './stable-json.mjs';
 
 const WINDOW = 8;
+// These observations can change without a workspace edit or an agent action.
+// Deduplicate them within a batch, then let the progress tracker compare actual results.
+const LIVE_POLLS = new Set(['agent.wait', 'process.logs', 'browser.snapshot', 'browser.screenshot']);
+const FILE_EDITS = new Set(['repo.write', 'repo.patch', 'repo.delete', 'repo.move']);
 const SYNTHESIZE = 'Synthesize your answer now from prior results. Reply in text without tools. State any remaining uncertainty.';
 export const toolSignature = call => sha256(stableJson([call.name, call.args ?? {}]));
 
@@ -40,6 +44,7 @@ export class ToolLoop {
     const sig = this.signature(call);
     if (this.batch.has(sig)) return deduped(this.batch.get(sig));
     this.batch.set(sig, call.id);
+    if (LIVE_POLLS.has(call.name)) return null;
     const prior = this.recent.get(sig);
     if (!prior) {
       if (!this.readOnly.has(call.name)) {
@@ -67,6 +72,19 @@ export class ToolLoop {
     const priorOutput = text?.length > 3000 ? { preview: text.slice(0, 2900), truncated: true } : output;
     return { ok: output?.ok !== false, skipped: true, code: 'REPEAT_DETECTED', firstCallId: prior.callId, priorOutput,
       message: 'Already attempted. Use the prior result. Do not fetch or execute identical arguments again.' };
+  }
+  afterEffect(call, result, previousHash) {
+    if (!result?.ok || result.skipped) return;
+    const edited = FILE_EDITS.has(call.name) && (result.deleted || result.to || result.sha256 !== previousHash);
+    if (!edited && call.name !== 'process.run') return;
+    for (const [key, row] of this.recent) {
+      // A shell command must never invalidate itself. A later, separately
+      // requested command after an edit still goes through normal permissions.
+      if (row.tool === 'check.run' || (edited && row.tool === 'process.run')) {
+        this.recent.delete(key);
+        if (row.tool === 'check.run') this.batch.delete(key);
+      }
+    }
   }
   warning(provider, response, context) {
     const input = Number(response.usage?.prompt_tokens ?? response.usage?.input_tokens);
