@@ -120,6 +120,21 @@ document.addEventListener('click', (event) => {
     }
     return;
   }
+  const liveUrlBtn = event.target.closest('[data-open-live-url]');
+  if (liveUrlBtn) {
+    const href = liveUrlBtn.dataset.openLiveUrl;
+    const tid = selectedData?.task?.id || '';
+    if (href) {
+      if (window.G0DBrowserLive?.open) window.G0DBrowserLive.open(tid);
+      api('/api/browser/open', { method: 'POST', body: JSON.stringify({ url: href, taskId: tid || undefined }) }).catch(() => {});
+    }
+    return;
+  }
+  if (event.target.closest('#conclave-race-btn')) {
+    event.stopPropagation();
+    toggleUltraPopover();
+    return;
+  }
   const approvalMoreBtn = event.target.closest('#approval-more-btn');
   if (approvalMoreBtn) {
     const menu = $('#approval-more-menu');

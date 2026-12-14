@@ -1439,7 +1439,7 @@ try {
         assert.equal(layout.selectedVisible, true, `${pane}: selected category must scroll into view`);
       }
       // Menus must fit by their actual rendered height, not an assumed 180px.
-      for (const [button, menu] of [['composer-effort', 'effort-popover'], ['composer-context-mode', 'context-popover'], ['composer-race', 'ultra-popover']]) {
+      for (const [button, menu] of [['composer-permissions', 'permissions-popover'], ['composer-context-mode', 'context-popover']]) {
         const layout = JSON.parse((await pool.evaluate(zoomSid, { expression: `JSON.stringify((() => {
           document.querySelectorAll('dialog[open]').forEach(d => d.close());
           window.closeAllPopovers?.();

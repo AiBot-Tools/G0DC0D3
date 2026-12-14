@@ -918,6 +918,39 @@ function renderTimeline(events, total, task) {
   }
   const lastReplyEvent = conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded && typeof (e.data?.response?.text || e.data?.text) === 'string');
   if (lastReplyEvent && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled') {
+    const turnToolEvents = conversationEvents.slice(activeTurnStartIdx).filter(e => e.type === 'tool.completed' && e.data?.result?.ok !== false);
+    const liveUrls = new Map();
+    const previewFiles = new Map();
+    const PREVIEW_EXT_RE = /\.(?:html?|svg|png|jpe?g|webp|md)$/i;
+    for (const ev of turnToolEvents) {
+      const name = ev.data?.name || '';
+      const args = ev.data?.args || {};
+      const res = ev.data?.result || {};
+      if (name === 'process.start' || name === 'browser.open') {
+        const candidates = [res.url, args.url, ...(String(res.stdout || '').match(/https?:\/\/(?:127\.0\.0\.1|localhost):\d+[^\s"'<>)]*/g) || [])].filter(Boolean);
+        for (const raw of candidates) {
+          try {
+            const u = new URL(String(raw));
+            if (['127.0.0.1', 'localhost'].includes(u.hostname) && u.port) {
+              liveUrls.set(u.href, `:${u.port}${u.pathname && u.pathname !== '/' ? u.pathname : ''}`);
+            }
+          } catch {}
+        }
+      } else if (name === 'repo.write' || name === 'repo.patch') {
+        const p = String(args.path || res.path || '').trim();
+        if (p && PREVIEW_EXT_RE.test(p)) {
+          const base = p.split('/').pop() || p;
+          previewFiles.set(p, base);
+        }
+      }
+    }
+    const deliverableChips = [
+      ...[...liveUrls.entries()].slice(-2).map(([href, label]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-live-url="${escapeHTML(href)}" title="Open ${escapeHTML(href)} in Live Browser">↗ Open preview · ${escapeHTML(label)}</button>`),
+      ...[...previewFiles.entries()].slice(-2).map(([filePath, base]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-file="${escapeHTML(filePath)}" title="Preview ${escapeHTML(filePath)} in side panel">↗ Preview ${escapeHTML(base)}</button>`),
+    ].slice(0, 3);
+    if (deliverableChips.length) {
+      messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="turn-deliverable-bar" role="group" aria-label="Try what was built">${deliverableChips.join('')}</div>`;
+    }
     const replyProv = lastReplyEvent.data?.providerId || task.providerId;
     const replyLabel = providerById(replyProv)?.label || replyProv || 'model';
     const showKeepRolling = task.status === 'waiting_input' && (task.blocker?.code === 'VENICE_OUTPUT_LIMIT' || task.outcome?.kind === 'partial');

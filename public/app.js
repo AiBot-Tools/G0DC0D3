@@ -938,7 +938,17 @@ function renderComposer() {
       composerModelIconEl.innerHTML = window.G0DModelIcons.svg(brandId, { size: 14 });
     }
   }
-  setText('#composer-model-label', race ? `${race.models?.length || 2} Conclave writers` : pendingNextLabel ? `Next: ${pendingNextLabel}` : currentModelLabel);
+  const curEffort = (typeof activeEffortLevel === 'function' ? activeEffortLevel(task) : null) || task?.effort || 'medium';
+  const effortTag = { fast: 'Fast', medium: 'Med', high: 'High', max: 'Max' }[curEffort] || '';
+  const ultraAutoSingle = !race && !pendingNextLabel && (state.ultraRouter?.mode === 'auto_single');
+  const baseModelDisplay = race
+    ? `${race.models?.length || 2} Conclave writers`
+    : pendingNextLabel
+      ? `Next: ${pendingNextLabel}`
+      : ultraAutoSingle
+        ? 'Auto · Ultra-Plinian'
+        : currentModelLabel;
+  setText('#composer-model-label', !race && effortTag && baseModelDisplay !== 'Choose model' && baseModelDisplay !== 'Connect model' ? `${baseModelDisplay} · ${effortTag}` : baseModelDisplay);
   $('#composer-model').classList.toggle('is-queued-model', Boolean(pendingNextLabel && !race));
   $('#composer-project').title = attachedPending
     ? `Attached project (${attachedPending.mode === 'worktree' ? 'Git Worktree' : 'Isolated Copy'}): ${attachedPending.path} — click to switch or detach`

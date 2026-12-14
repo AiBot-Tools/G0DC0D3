@@ -751,7 +751,10 @@ async function openModelPicker(scope = selectedId, anchor = document.activeEleme
   if (pickerDlg && !pickerDlg.open) pickerDlg.showModal();
   if (!pickerCustomSelect) $('#composer-model').setAttribute('aria-expanded', 'true');
   renderModelPicker();
-  if (!pickerCustomSelect) syncPickerThermo();
+  if (!pickerCustomSelect) {
+    syncPickerThermo();
+    syncPickerEffortAndAuto();
+  }
   $('#model-picker-search').focus();
   const activeApis = new Set((state.connectedApiProviders || []).filter(c => c.enabled !== false).map(c => c.provider));
   await Promise.all([
@@ -780,6 +783,43 @@ $('#model-picker-results')?.addEventListener('click', event => {
     renderModelPicker();
     $('#model-picker-search')?.focus();
   }
+});
+function syncPickerEffortAndAuto() {
+  const autoBtn = $('#model-picker-auto-route');
+  if (autoBtn) {
+    const uMode = state.ultraRouter?.mode || 'off';
+    const isAuto = uMode === 'auto_single';
+    autoBtn.classList.toggle('is-active', isAuto);
+    autoBtn.setAttribute('aria-checked', String(isAuto));
+  }
+  const effortBar = $('#model-picker-effort-bar');
+  if (effortBar) {
+    const task = selectedData?.task || null;
+    const cur = (typeof activeEffortLevel === 'function' ? activeEffortLevel(task) : null) || task?.effort || localStorage.getItem('g0dc0d3.effort') || 'medium';
+    $$('[data-picker-effort]', effortBar).forEach(btn => {
+      const on = btn.dataset.pickerEffort === cur;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-checked', String(on));
+    });
+  }
+}
+$('#model-picker-auto-route')?.addEventListener('click', async () => {
+  if (typeof updateUltraRouter !== 'function') return;
+  const isAuto = (state.ultraRouter?.mode || 'off') === 'auto_single';
+  try {
+    await updateUltraRouter({ mode: isAuto ? 'off' : 'auto_single' }, isAuto ? 'Auto · Ultra-Plinian turned off.' : 'Auto · Ultra-Plinian routing active.');
+    syncPickerEffortAndAuto();
+    if (typeof renderComposer === 'function') renderComposer();
+  } catch (err) {
+    toast(err?.message || 'Could not toggle Auto routing');
+  }
+});
+$('#model-picker-effort-bar')?.addEventListener('click', async event => {
+  const btn = event.target.closest('[data-picker-effort]');
+  if (!btn || typeof setEffortLevel !== 'function') return;
+  await setEffortLevel(selectedData?.task || null, btn.dataset.pickerEffort);
+  syncPickerEffortAndAuto();
+  if (typeof renderComposer === 'function') renderComposer();
 });
 $('#model-picker-filters')?.addEventListener('click', event => {
   const chip = event.target.closest('[data-picker-filter]');

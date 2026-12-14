@@ -438,7 +438,7 @@ export function buildToolPlaybook(tools = [], { execEnabled = false, networkEnab
   if (execEnabled && set.has('process.run')) {
     const netNote = networkEnabled ? 'shell network is enabled subject to destination rules' : 'shell network is off; other advertised tools have their own destination rules';
     const names = ['process.run', 'process.start', 'process.logs', 'process.stop'].filter(n => set.has(n));
-    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''}`);
+    lines.push(`- Shell (${names.join(' / ')}): bounded, non-interactive commands with repo-relative cwd (${netNote}; shell commands & deletes may prompt the owner inline). Inspect exitCode, stdout and stderr.${set.has('process.start') ? ' Use process.start for dev servers.' : ''}${set.has('process.logs') ? ' Inspect background output with process.logs.' : ''}${set.has('process.stop') ? ' Stop background work with process.stop.' : ''} When you finish building a runnable app, web page, or previewable file, always end with the clickable URL or exact file path so the owner can try it immediately (and leave any local dev server running).`);
   }
   if (set.has('mcp.list') && set.has('mcp.call')) {
     lines.push(

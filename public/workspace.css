@@ -1595,6 +1595,110 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   outline: none;
 }
 .approval-menu-item:disabled { opacity: .45; cursor: not-allowed; }
+.turn-deliverable-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.turn-deliverable-pill {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 520;
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--violet) 38%, var(--line));
+  background: color-mix(in srgb, var(--violet) 10%, var(--panel-soft));
+}
+.turn-deliverable-pill:hover {
+  border-color: color-mix(in srgb, var(--violet) 68%, var(--line));
+  background: color-mix(in srgb, var(--violet) 18%, var(--panel-raised));
+}
+.model-picker.is-custom-picker .model-picker-auto-route,
+.model-picker.is-custom-picker .model-picker-effort-bar {
+  display: none;
+}
+.model-picker-auto-route {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  margin: 0 0 8px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 9px;
+  background: var(--panel-soft);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .14s ease, background .14s ease;
+}
+.model-picker-auto-route:hover {
+  border-color: var(--control-line);
+  background: var(--panel-raised);
+}
+.model-picker-auto-route.is-active {
+  border-color: color-mix(in srgb, var(--violet) 52%, var(--line));
+  background: color-mix(in srgb, var(--violet) 10%, var(--panel-soft));
+}
+.model-picker-auto-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.model-picker-auto-copy strong { font-size: .78rem; font-weight: 600; color: var(--text); }
+.model-picker-auto-copy small { font-size: .71rem; color: var(--muted); }
+.model-picker-auto-route[aria-checked="true"] .ultra-switch-track {
+  background: var(--violet);
+  border-color: var(--violet);
+}
+.model-picker-auto-route[aria-checked="true"] .ultra-switch-thumb {
+  transform: translateX(12px);
+}
+.model-picker-effort-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--panel-soft);
+}
+.model-picker-effort-label {
+  font-size: .73rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.model-picker-effort-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--line-subtle);
+  background: var(--bg);
+}
+.model-picker-effort-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 .72rem/1 var(--font);
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.model-picker-effort-btn:hover { color: var(--text); }
+.model-picker-effort-btn.active {
+  background: var(--panel-raised);
+  color: var(--text);
+}
 /* ── Live Agent Todo Checklist Strip ───────────────────────── */
 .todo-strip { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft); overflow: hidden; animation: panelIn .16s ease-out; }
 .todo-strip-summary { display: flex; align-items: center; gap: 10px; padding: 7px 12px; list-style: none; cursor: pointer; font-size: .78rem; color: var(--text-secondary); user-select: none; }
