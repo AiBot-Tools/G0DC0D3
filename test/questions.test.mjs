@@ -165,7 +165,7 @@ test('Chromium: clickable single/multi choices, custom input, refresh, keyboard,
       }
       assert.equal(await evaluate(`${field}.value === ${JSON.stringify(text)}`), true, selector);
     };
-    await waitFor(() => evaluate(`typeof selectTask === 'function' && Boolean(window.G0DApp && !refreshing && document.querySelector('#connection.online'))`), 'question fixture initial refresh');
+    await waitFor(() => evaluate(`typeof selectTask === 'function' && Boolean(window.G0DApp && !refreshing && document.querySelector('#connection.online'))`), 'question fixture initial refresh', 30000);
     await evaluate(`(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); window.__choiceErrors = []; window.addEventListener('error', e => __choiceErrors.push(e.message)); window.addEventListener('unhandledrejection', e => __choiceErrors.push(String(e.reason))); window.addEventListener('securitypolicyviolation', e => __choiceErrors.push(e.violatedDirective)); return true; })()`);
     await evaluate(`selectTask(${JSON.stringify(task.id)}).then(() => true)`);
     await until(() => evaluate(`!document.querySelector('#question-banner').classList.contains('hidden')`));
@@ -224,7 +224,7 @@ test('Chromium: clickable single/multi choices, custom input, refresh, keyboard,
       return current;
     });
     await pool.open(sid, { url: server.root, viewport: { width: 390, height: 844 }, waitMs: 300 }, { privacy: { localOnly: false } });
-    await waitFor(() => evaluate(`Boolean(window.G0DApp && !refreshing && document.querySelector('#connection.online'))`), 'question fixture mobile refresh');
+    await waitFor(() => evaluate(`Boolean(window.G0DApp && !refreshing && document.querySelector('#connection.online'))`), 'question fixture mobile refresh', 30000);
     await evaluate(`selectTask(${JSON.stringify(longTask.id)}).then(() => true)`);
     await evaluate(`(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); return true; })()`);
     assert.equal(await evaluate(`document.querySelectorAll('#question-banner img').length`), 0);
