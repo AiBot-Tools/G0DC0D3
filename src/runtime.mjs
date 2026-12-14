@@ -513,40 +513,23 @@ export class Runtime {
     const globalRules = this.store.getLocalState('permissionRules', [...DEFAULT_SAFE_PRESET]);
     return Array.isArray(globalRules) ? globalRules : [...DEFAULT_SAFE_PRESET];
   }
-  _checkDoomLoop(task, call) {
-    if (call.name === 'check.run') return { triggered: false, sig: null, threshold: 0 };
-    const isPollingTool = ['process.logs', 'agent.wait', 'browser.snapshot', 'browser.screenshot'].includes(call.name);
-    const threshold = isPollingTool ? 8 : 5;
-    const neededPrior = threshold - 1;
-    const sig = sha256(stableJson([call.name, call.args || {}]));
-    const recent = Array.isArray(task.recentToolCalls) ? task.recentToolCalls : [];
-    const tail = recent.slice(-neededPrior);
-    const triggered = tail.length >= neededPrior && tail.every(entry => entry?.sig === sig);
-    return { triggered, sig, threshold };
-  }
-  _recordToolCallSig(taskId, call, sig, resetOnEdit = false) {
-    this.store.updateTask(taskId, current => {
-      if (resetOnEdit) {
-        current.recentToolCalls = [];
-      } else if (call.name !== 'check.run' && sig) {
-        const next = Array.isArray(current.recentToolCalls) ? [...current.recentToolCalls] : [];
-        next.push({ tool: call.name, sig });
-        current.recentToolCalls = next.slice(-10);
-      }
-      return current;
-    });
-  }
   _recordInterceptedToolError(taskId, call, epoch, code, message) {
+    return this._recordInterceptedToolResult(taskId, call, epoch, { ok: false, error: { code, message } });
+  }
+  _recordInterceptedToolResult(taskId, call, epoch, result) {
     const safeCallId = typeof call?.id === 'string' && call.id && call.id.length <= 240 ? call.id : `invalid_${randomUUID()}`;
     const id = `${taskId}:${safeCallId}`;
     const argsHash = sha256(stableJson(call?.args || {}));
-    const result = { ok: false, error: { code, message } };
+    const status = result.ok ? 'succeeded' : 'failed';
     const operation = {
       id, taskId, callId: safeCallId, name: call?.name || 'unknown', args: call?.args || {}, argsHash, epoch,
-      status: 'failed', result, createdAt: new Date().toISOString(), finishedAt: new Date().toISOString()
+      status, result, createdAt: new Date().toISOString(), finishedAt: new Date().toISOString()
     };
-    this.store.putOperation(operation, 'tool.completed', { operationId: id, name: operation.name, status: 'failed', result });
-    this._emitStream(taskId, { type: 'tool.completed', name: operation.name, callId: safeCallId, ok: false, errorCode: code });
+    const receipt = { operationId: id, name: operation.name, status, result };
+    // A client can reuse an ID across turns. Never replace evidence of the original operation.
+    if (this.store.getOperation(id)) this.store.appendEvent(taskId, 'tool.completed', receipt);
+    else this.store.putOperation(operation, 'tool.completed', receipt);
+    this._emitStream(taskId, { type: 'tool.completed', name: operation.name, callId: safeCallId, ok: result.ok, errorCode: result.error?.code });
     return result;
   }
   _buildDispatchContext(id, { task, snapshot, provider, trackMemoryAccess = false } = {}) {

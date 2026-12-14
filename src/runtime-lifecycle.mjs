@@ -412,7 +412,8 @@ export class RuntimeLifecycleMixin {
       current.stallSignature = null;
       current.stallTurns = 0;
       current.noWriteTurns = 0;
-      current.recentToolCalls = [];
+      // Compaction changes the transcript, not the workspace or owner request.
+      // Keep bounded tool references and any pending text-only turn.
       return current;
     });
   }

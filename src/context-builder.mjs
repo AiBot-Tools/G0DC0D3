@@ -243,7 +243,7 @@ export function formatTranscript({ task, events = [], operations = [], diffStat 
       lines.push(`- ${time} **Permission Denied**: \`${d.tool || ''}\` ${d.target ? `(\`${String(d.target).slice(0, 120)}\`)` : ''} — ${d.reason || ''}`);
     } else if (event.type === 'runtime.doom_loop') {
       timelineEntries++;
-      lines.push(`- ${time} **Doom-Loop Guard**: intercepted 3rd consecutive repeat of \`${d.tool || ''}\``);
+      lines.push(`- ${time} **Doom-Loop Guard**: intercepted repeated call to \`${d.tool || ''}\``);
     } else if (event.type === 'model.switched') {
       timelineEntries++;
       lines.push(`- ${time} **Model Switched**: \`${d.from || ''}\` -> \`${d.to || ''}\` (${d.reason || ''})`);

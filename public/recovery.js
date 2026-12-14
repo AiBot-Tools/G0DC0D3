@@ -1,7 +1,7 @@
 /* Shared presentation of controller-owned recovery state. No model decisions here. */
 'use strict';
 const RecoveryUI = (() => {
-  const defaults = Object.freeze({ mode: 'adaptive', maxAttempts: 15, maxCalls: 600, strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach'], requestTimeoutMs: 300000, explicitRequestTimeout: false, maxNoProgressTurns: 6, returnToPrimary: true, stickyOnRefusal: true, learning: true, autoContinue: true, maxContinuations: 6 });
+  const defaults = Object.freeze({ mode: 'adaptive', maxAttempts: 15, maxCalls: 600, explicitMaxCalls: false, strategies: ['continue', 'decompose', 'reproduce-first', 'alternate-approach'], requestTimeoutMs: 600000, explicitRequestTimeout: false, maxNoProgressTurns: 6, returnToPrimary: true, stickyOnRefusal: true, learning: true, autoContinue: true, maxContinuations: 10 });
 
   const TOOL_STATUS_LABELS = Object.freeze({
     'repo.read': 'Reading file',
@@ -182,6 +182,7 @@ const RecoveryUI = (() => {
     if(value.maxContinuations!==undefined && (!Number.isInteger(value.maxContinuations) || value.maxContinuations<0 || value.maxContinuations>12))throw new Error('maxContinuations must be an integer from 0 to 12.');
     if(!Array.isArray(value.strategies) || value.strategies.length>20 || value.strategies.some(item=>typeof item!=='string' || !item || item.length>1000))throw new Error('Use up to 20 approaches, each 1–1000 characters.');
     if(typeof value.returnToPrimary!=='boolean' || typeof value.learning!=='boolean' || (value.stickyOnRefusal!==undefined && typeof value.stickyOnRefusal!=='boolean') || (value.autoContinue!==undefined && typeof value.autoContinue!=='boolean'))throw new Error('Recovery switches must be on or off.');
+    if (value.explicitMaxCalls !== undefined && typeof value.explicitMaxCalls !== 'boolean') throw new Error('Call limit intent must be on or off.');
     if (value.explicitRequestTimeout !== undefined && typeof value.explicitRequestTimeout !== 'boolean') throw new Error('Request timeout intent must be on or off.');
     return value;
   }
@@ -190,15 +191,17 @@ const RecoveryUI = (() => {
     let saved = preferences().policy;
     try { if(!saved || typeof saved !== 'object' || Array.isArray(saved))saved={}; validate({...defaults,...saved}); } catch { saved={}; }
     const updated={...saved,...patch};
+    if (patch.maxCalls !== undefined && patch.explicitMaxCalls === undefined) updated.explicitMaxCalls = true;
     if (patch.requestTimeoutMs !== undefined && patch.explicitRequestTimeout === undefined) updated.explicitRequestTimeout = true;
     validate({...defaults,...updated});
     return updated;
   }
-  function policy(task, conversation = true) {
-    const base={...defaults,...(!task && conversation ? {requestTimeoutMs:300000} : {})};
+  function policy(task) {
+    const base = { ...defaults };
     try {
       const saved = task ? task.policy : preferences().policy;
       const value = {...base,...saved};
+      if (saved?.maxCalls !== undefined && saved.explicitMaxCalls === undefined) value.explicitMaxCalls = true;
       if (saved?.requestTimeoutMs !== undefined && saved.explicitRequestTimeout === undefined) value.explicitRequestTimeout = true;
       return validate(value);
     } catch { return base; }

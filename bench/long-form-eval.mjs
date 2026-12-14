@@ -150,15 +150,16 @@ export async function runLongFormEval() {
   ));
 
   // 2. Long research without writing files -> zero false stall warnings
+  const docCount = 52; // Pass both historical no-write stops (32 and 48 turns).
   results.push(await runCase(
     'long-research-no-false-stall',
-    'Long research across 12 distinct files advances without file writes or false stall warnings',
-    24,
+    `Long research across ${docCount} distinct files advances without file writes or false stall warnings`,
+    docCount + 2,
     async (budget) => {
       const dir = await mkDir('g0d-eval-research-');
       const wsDir = path.join(dir, 'ws');
       await fs.mkdir(wsDir, { recursive: true });
-      for (let i = 1; i <= 12; i++) {
+      for (let i = 1; i <= docCount; i++) {
         await fs.writeFile(path.join(wsDir, `doc-${i}.md`), `# Doc ${i}\nUnique finding ${i * 17}.\n`, 'utf8');
       }
 
@@ -170,17 +171,17 @@ export async function runLongFormEval() {
         available: true,
         async turn() {
           step += 1;
-          if (step <= 12) {
+          if (step <= docCount) {
             return { type: 'tool', text: '', calls: [{ id: `r${step}`, name: 'repo.read', args: { path: `doc-${step}.md` } }] };
           }
-          return { type: 'message', text: 'Synthesized findings across all 12 documents.' };
+          return { type: 'message', text: `Synthesized findings across all ${docCount} documents.` };
         },
       };
 
       const runtime = new Runtime({ dataDir: path.join(dir, 'data'), providers: new Map([[researcher.id, researcher]]) });
       try {
         const task = await runtime.createTask({
-          objective: 'Research and summarize all 12 documents in this workspace.',
+          objective: `Research and summarize all ${docCount} documents in this workspace.`,
           workspace: wsDir,
           sourcePath: wsDir,
           providers: [researcher.id],
@@ -192,18 +193,19 @@ export async function runLongFormEval() {
         const statusView = deriveTaskStatusView(final, { events, operations: ops });
 
         assert.equal(final.status, 'completed');
+        assert.equal(final.calls, docCount + 1);
         assert.equal(final.recoveries, 0, 'Useful research must have 0 false stall recoveries');
         assert.equal(events.some(e => e.type === 'recovery.coached'), false, 'Useful research must have 0 false coaching warnings');
         assert.equal(statusView.completionLedger.taskKind, 'research');
-        assert.ok(statusView.completionLedger.observationCount >= 12);
+        assert.ok(statusView.completionLedger.observationCount >= docCount);
         const reads = ops.filter(op => op.name === 'repo.read' && op.status === 'succeeded');
         assert.deepEqual(reads.map(op => op.result.content).sort(),
-          Array.from({ length: 12 }, (_, i) => `# Doc ${i + 1}\nUnique finding ${(i + 1) * 17}.\n`).sort());
+          Array.from({ length: docCount }, (_, i) => `# Doc ${i + 1}\nUnique finding ${(i + 1) * 17}.\n`).sort());
         return {
           calls: final.calls,
           recoveries: final.recoveries,
           interventions: 0,
-          detail: `12 unique observations, 0 false stalls, completed in ${final.calls} calls`,
+          detail: `${docCount} unique observations, 0 false stalls, completed in ${final.calls} calls`,
         };
       } finally {
         await runtime.close();

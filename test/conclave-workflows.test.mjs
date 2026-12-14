@@ -25,6 +25,8 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
   let failDraft = false;
   let failReview = false;
   let reviewerText;
+  // A failed request must not change the next case's model response.
+  t.afterEach(() => { reviewerText = undefined; failDraft = false; failReview = false; });
   const makeProvider = (role) => ({
     id: `local:${role}`, label: role, kind: 'http', model: role, tier: 'frontier', available: true,
     baseUrl: 'http://127.0.0.1:11434/v1',
@@ -78,7 +80,12 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
   const app = await createApp({ dataDir: dir, auth: false, providers, cliDiscovery: { probes: [] }, startScheduler: false });
   const root = await app.listen(0);
   const request = async (url, body) => {
-    const res = await fetch(root + url, body ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' }, body: JSON.stringify(body) } : {});
+    // Workflows can outlive the server's idle socket. Never replay a POST.
+    const headers = { connection: 'close' };
+    const res = await fetch(root + url, body ? {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json', 'x-g0d-request': '1' },
+      body: JSON.stringify(body),
+    } : { headers });
     return { status: res.status, json: await res.json() };
   };
   const payload = { mission: 'Design a small rate limiter', workflowId: 'draft-review',
@@ -205,7 +212,6 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
       reviewerText = 'Example payload in the documentation: ' + xml;
       const valid = await run();
       assert.equal(valid.conclaveState.blackboard.find(e => e.role === 'reviewer').ok, true);
-      reviewerText = undefined;
     });
     await t.test('failed reviewer is retained as incomplete evidence, not a successful check', async () => {
       calls.length = 0;

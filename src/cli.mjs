@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Runtime } from './runtime.mjs';
+import { defaultPolicy } from './context-builder.mjs';
 import { evaluateTask } from './evaluator.mjs';
 import { environmentProviders } from './providers.mjs';
 import { environmentSecrets } from './privacy.mjs';
@@ -67,7 +68,12 @@ function resolveCliWorkflow() {
 }
 
 function buildCliPolicy(workflow) {
-  const base = workflow?.policy ? { ...workflow.policy } : { maxCalls: 30, maxAttempts: 6, requestTimeoutMs: 120000 };
+  // Chat inherits the runtime's adaptive defaults. Only batch runs and fixtures
+  // start with the smaller fixed budget. Flags and named workflows still win.
+  const chat = (command === 'chat' || command === 'tui') && !option('fixture');
+  const base = workflow?.policy ? { ...workflow.policy }
+    : chat ? { maxAttempts: defaultPolicy.maxAttempts }
+      : { maxCalls: 30, maxAttempts: 6, requestTimeoutMs: 120000 };
   if (option('calls') !== undefined) base.maxCalls = Number(option('calls'));
   if (option('recoveries') !== undefined) base.maxAttempts = Number(option('recoveries'));
   if (option('timeout') !== undefined) base.requestTimeoutMs = Number(option('timeout'));
@@ -387,7 +393,7 @@ async function runChat(runtime, providers) {
 }
 
 if (command === 'help' || command === '--help' || command === '-h' || hasFlag('help') || hasFlag('h') || positionals.includes('-h')) {
-  process.stdout.write(`G0DC0D3 — controlled coding harness\n\n  node src/cli.mjs fixtures\n  node src/cli.mjs run --fixture task-board [--providers scripted-primary,scripted-fallback] [--workflow standard] [--scenario refusal] [--plan]\n  node src/cli.mjs run --source /path/to/repo --objective "..." --providers ... [--workflow high] [--plan]\n  node src/cli.mjs chat [--source DIR] [--providers ...] [--workflow ...] [--plan]\n  node src/cli.mjs list\n  node src/cli.mjs inspect TASK_ID\n  node src/cli.mjs resume TASK_ID [--calls 30]\n  node src/cli.mjs verify TASK_ID\n  node src/cli.mjs cron list|add|run|pause|resume|rm|plist ...\n  node src/cli.mjs bench [--output DIRECTORY]\n\nWorkflows: ${WORKFLOW_NAMES.join(', ')}\nAll task commands accept --data DIRECTORY. G0D_ENABLE_CODEX=1 opts in to the authenticated experimental CLI bridge.\nServer and CLI must use different data directories while running simultaneously.\n`);
+  process.stdout.write(`G0DC0D3 — controlled coding harness\n\n  node src/cli.mjs fixtures\n  node src/cli.mjs run --fixture task-board [--providers scripted-primary,scripted-fallback] [--workflow standard] [--scenario refusal] [--plan]\n  node src/cli.mjs run --source /path/to/repo --objective "..." --providers ... [--workflow high] [--plan]\n  node src/cli.mjs chat [--source DIR] [--providers ...] [--workflow ...] [--calls N] [--timeout MS] [--plan]\n  node src/cli.mjs list\n  node src/cli.mjs inspect TASK_ID\n  node src/cli.mjs resume TASK_ID [--calls 30]\n  node src/cli.mjs verify TASK_ID\n  node src/cli.mjs cron list|add|run|pause|resume|rm|plist ...\n  node src/cli.mjs bench [--output DIRECTORY]\n\nWorkflows: ${WORKFLOW_NAMES.join(', ')}\nAll task commands accept --data DIRECTORY. G0D_ENABLE_CODEX=1 opts in to the authenticated experimental CLI bridge.\nServer and CLI must use different data directories while running simultaneously.\n`);
 } else if (command === 'fixtures') print(fixtures.map(({ files, ...fixture }) => ({ ...fixture, files: Object.keys(files) })));
 else if (command === 'bench') {
   const { runBenchmark } = await import('../bench/run.mjs');

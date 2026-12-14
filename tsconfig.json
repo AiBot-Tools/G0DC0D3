@@ -31,6 +31,7 @@
     "src/loop-controls.mjs",
     "src/stable-json.mjs",
     "src/tool-batch.mjs",
+    "src/tool-loop.mjs",
     "src/outcomes.mjs",
     "src/html-utils.mjs",
     "src/questions.mjs",

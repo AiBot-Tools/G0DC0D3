@@ -13,6 +13,8 @@ import { runCommand } from './runner.mjs';
 import { fileDiff } from './workspaces.mjs';
 import { createGitPatch } from './patch-export.mjs';
 import { detectRefusal } from './routing.mjs';
+import { ToolLoop, synthesisTurn } from './tool-loop.mjs';
+import { agentSampling } from './provider-sampling.mjs';
 import { assertToolCallBatch, MAX_TOOL_BATCH_REPAIRS, toolBatchRepairGuidance } from './tool-batch.mjs';
 import { verifyDirectoryIdentity } from './workspace-grants.mjs';
 import { sanitizeParametersForProviders } from './conversation-controls.mjs';
@@ -944,6 +946,7 @@ export async function driveSubagentSession(session, {
   session.status = 'running';
   emitProgress('thinking', { calls: session.totalCalls, step: 1, maxTurns: boundTurns });
 
+  let recentCalls = [];
   let runCalls = 0;
   let finalSummary = '';
   let lastError = null;
@@ -985,6 +988,7 @@ export async function driveSubagentSession(session, {
       ...(runtime.drainWorkerSteer?.(parentTask.id, wId) || []),
       ...consumeSessionSteers(),
     ];
+    if (freshSteers.length) recentCalls = [];
     for (const note of freshSteers) {
       session.seq += 1;
       const sId = `sa-u-${session.seq}`;
@@ -1025,7 +1029,8 @@ export async function driveSubagentSession(session, {
     session.totalCalls += 1;
     runCalls += 1;
 
-    const stepTools = step === boundTurns - 1 ? [] : advertisedTools;
+    const synthesize = recentCalls.some(entry => entry.escape);
+    const stepTools = synthesize || step === boundTurns - 1 ? [] : advertisedTools;
     const stepToolNames = stepTools.map(t => t.name);
     const hasWriteCaps = stepToolNames.some(n => SUBAGENT_WORKTREE_WRITE_TOOLS.has(n));
     const hasExecCaps = stepToolNames.includes('process.run');
@@ -1051,13 +1056,13 @@ export async function driveSubagentSession(session, {
       modeDirective,
       `Task: ${session.initialPrompt}`,
       recentObs ? `Previous tool observations:\n${recentObs}` : '',
-      step === boundTurns - 1
+      synthesize || step === boundTurns - 1
         ? 'This is your final turn. Return your concise, actionable summary directly (no more tool calls).'
         : 'Use only the executable tools listed above if needed, or return your concise summary directly when done.'
     ].filter(Boolean).join('\n\n');
 
     const trimmedHistory = trimSubagentHistory(session.history);
-    const context = {
+    let context = {
       task: {
         id: `${parentTask.id}:subagent:${wId}`,
         workspace: effectiveWorkspace,
@@ -1080,6 +1085,7 @@ export async function driveSubagentSession(session, {
       manifest: { bytes: Buffer.byteLength(subPrompt), omittedEventCount: Math.max(0, session.history.length - trimmedHistory.length), omittedFiles: [] }
     };
 
+    if (synthesize) context = synthesisTurn(context);
     lastTool = '';
     lastTarget = '';
     emitProgress('streaming', { calls: session.totalCalls, step: step + 1, maxTurns: boundTurns });
@@ -1107,7 +1113,8 @@ export async function driveSubagentSession(session, {
       turnErr = null;
       lastRefused = false;
       try {
-        context.task.generation = sanitizeParametersForProviders([prov], parentTask.generation || {}).generation;
+        const generation = sanitizeParametersForProviders([prov], parentTask.generation || {}).generation;
+        context.task.generation = agentSampling(prov, generation, parentTask.generation, recentCalls.length);
         res = await prov.turn(context, { signal: activeSignal, onDelta, ...outbound });
         if (res?.type === 'tool') assertToolCallBatch(res.calls);
       } catch (err) {
@@ -1177,11 +1184,13 @@ export async function driveSubagentSession(session, {
     session.history.push({ id: session.seq, seq: session.seq, type: 'model.response', time: new Date().toISOString(), data: { providerId: session.providerId, response: storedRes } });
 
     if (res?.type === 'tool' && Array.isArray(res.calls) && res.calls.length) {
-      if (step >= boundTurns - 1) {
+      if (synthesize || step >= boundTurns - 1) {
+        const code = synthesize ? 'CIRCUIT_BREAKER_TRIGGERED' : 'TURN_BUDGET_EXHAUSTED';
+        const reason = synthesize ? 'Subagent requested tools during text-only synthesis' : `Subagent hit turn budget (${boundTurns})`;
         const unexecutedCalls = [];
         for (const tc of res.calls) {
           session.seq += 1;
-          const errRes = { ok: false, error: { code: 'TURN_BUDGET_EXHAUSTED', message: `Subagent reached turn budget (${boundTurns}) before executing ${tc.name}.` } };
+          const errRes = { ok: false, error: { code, message: `${reason} before executing ${tc.name}.` } };
           unexecutedCalls.push({ id: tc.id, name: tc.name });
           session.history.push({
             id: session.seq,
@@ -1195,7 +1204,7 @@ export async function driveSubagentSession(session, {
         const durationMs = Date.now() - startedRun;
         const diffInfo = await computeSubagentDiffSummary(session);
         const pendingSteers = countPendingSteers();
-        const summary = `Subagent hit turn budget (${boundTurns}) with ${unexecutedCalls.length} unexecuted tool call(s): ${unexecutedCalls.map(c => c.name).join(', ')}.`;
+        const summary = `${reason} with ${unexecutedCalls.length} unexecuted tool call(s): ${unexecutedCalls.map(c => c.name).join(', ')}.`;
         session.status = 'incomplete';
         session.endedAt = endedAt;
         session.summary = summary;
@@ -1203,7 +1212,7 @@ export async function driveSubagentSession(session, {
         const incompleteResult = {
           ok: false,
           incomplete: true,
-          outcome: 'budget_exhausted',
+          outcome: synthesize ? 'tool_loop' : 'budget_exhausted',
           workerId: wId,
           role: spec.name,
           mode: session.mode,
@@ -1220,7 +1229,7 @@ export async function driveSubagentSession(session, {
           unexecutedCalls,
           ...(pendingSteers > 0 ? { pendingSteers } : {}),
           summary,
-          error: { code: 'TURN_BUDGET_EXHAUSTED', message: summary },
+          error: { code, message: summary },
         };
         session.lastResult = incompleteResult;
         return incompleteResult;
@@ -1228,6 +1237,7 @@ export async function driveSubagentSession(session, {
       const MAX_SUBAGENT_BATCH = 32;
       const batch = res.calls.slice(0, MAX_SUBAGENT_BATCH);
       const overflowCalls = res.calls.slice(MAX_SUBAGENT_BATCH);
+      const loop = new ToolLoop(SUBAGENT_READ_TOOLS, session.totalCalls, recentCalls);
       const runOneCall = async (tc) => {
         if (!allowedToolsSet.has(tc.name)) {
           return {
@@ -1279,6 +1289,9 @@ export async function driveSubagentSession(session, {
           if (subEffectiveAction === 'deny' || (subEffectiveAction !== 'allow' && !isIsolatedWorktreeWrite)) {
             return { tc, toolRes: { ok: false, error: { code: 'PERMISSION_DENIED', message: `Denied by permission policy (${subEffectiveAction}${subEffectiveReason ? `: ${subEffectiveReason}` : ''}).` } } };
           }
+          if (loop.tripped) return { tc, toolRes: { ok: false, skipped: true, error: { code: 'SKIPPED_AFTER_ABORT', message: 'Synthesize the answer now.' } } };
+          const skipped = loop.take(tc, first => session.history.findLast(ev => ev.type === 'tool.completed' && ev.data?.callId === first)?.data?.result);
+          if (skipped) return { tc, toolRes: skipped };
           const preHook = await runLifecycleHooks('PreToolUse', freshParent || parentTask, tc.name, tc.args || {}, { signal: activeSignal });
           if (preHook.blocked) {
             return { tc, toolRes: { ok: false, error: { code: 'HOOK_BLOCKED', message: `Blocked by PreToolUse hook: ${preHook.reason || 'denied'}` } } };
@@ -1302,6 +1315,7 @@ export async function driveSubagentSession(session, {
           const toolRes = SUBAGENT_READ_TOOLS.has(tc.name)
             ? await runtime.broker._runReadOnly(liveSubTaskProxy, `${parentTask.id}:subagent:${session.id || 'worker'}`, tc, { signal: activeSignal, outbound })
             : await executeWorktreeTool(effectiveWorkspace, baseParent, tc, { signal: activeSignal, privacy: outbound?.privacy || null });
+          loop.afterEffect(tc, toolRes, tc.args?.expectedHash);
           await runLifecycleHooks('PostToolUse', liveParent || parentTask, tc.name, tc.args || {}, { signal: activeSignal }).catch(() => {});
           if (Array.isArray(toolRes?.files)) {
             for (const f of toolRes.files.slice(0, 4)) {
@@ -1324,6 +1338,10 @@ export async function driveSubagentSession(session, {
             return list;
           })();
 
+      recentCalls = [...loop.recent.values()];
+      if (loop.tripped) runtime.store.appendEvent(parentTask.id, 'runtime.doom_loop', {
+        ...loop.warning(currentProvider(), res, context), workerId: wId,
+      });
       for (const { tc, toolRes } of outcomes) {
         session.seq += 1;
         const boundedRes = JSON.stringify(toolRes).length > 6000
