@@ -98,6 +98,11 @@
     updateButtons();
   }
   let displayedCandidateId, displayedPatch, displayedMessage;
+  function syntaxLabel(syntax) {
+    if (syntax?.issue) return 'Syntax error';
+    if (!syntax?.checked) return 'Syntax unchecked';
+    return syntax.checked === syntax.total ? 'Syntax OK' : `Syntax checked on ${syntax.checked}/${syntax.total} files`;
+  }
   function renderCandidate() {
     const candidate = project?.candidates.find((c) => c.id === get('tree-candidates').value);
     const patchPane = get('tree-patch');
@@ -109,15 +114,30 @@
       displayedMessage = message;
       if (patch) patchPane.innerHTML = highlightCode(patch, 'diff');
       else patchPane.textContent = message;
+      patchPane.scrollTop = patchPane.scrollLeft = 0;
     }
-    get('tree-apply').textContent =
-      candidate && project?.review?.applied === candidate.id ? 'Applied to branch' : 'Apply to branch';
+    const applied = candidate && project?.review?.applied === candidate.id;
+    const issue = candidate?.syntax?.issue;
+    const evidence = get('tree-evidence');
+    evidence.hidden = !patch;
+    evidence.classList.toggle('has-issue', !!issue);
+    if (!patch) evidence.textContent = '';
+    else {
+      const location = issue ? ' in ' + issue.path + (issue.line ? ' at line ' + issue.line : '') : '';
+      const stage = applied ? 'Applied' : 'Git check passed';
+      const tests = applied ? project.lastCheck ? 'See last branch check' : 'Branch unchecked' : 'Tests not run';
+      evidence.textContent = [stage, syntaxLabel(candidate.syntax) + location, tests].join(' · ');
+    }
+    displayCheck(applied || !candidate || get('tree-review').hidden ? project?.lastCheck : null);
+    get('tree-apply').textContent = applied ? 'Applied to branch' : issue ? 'Apply despite syntax error' : 'Apply to branch';
     updateButtons();
   }
   function showTab(tab) {
     const reviewing = tab === 'changes' && !!project?.candidates.length;
     get('tree-preview').hidden = reviewing;
     get('tree-review').hidden = !reviewing;
+    if (reviewing) renderCandidate();
+    else { displayCheck(project?.lastCheck); updateButtons(); }
     get('tree-file-tab').setAttribute('aria-pressed', String(!reviewing));
     get('tree-review-tab').setAttribute('aria-pressed', String(reviewing));
   }
@@ -127,16 +147,17 @@
     const candidates = project.candidates;
     const previous = candidates.find(c => c.id === get('tree-candidates').value);
     get('tree-review-tab').disabled = !candidates.length;
-    if (reveal) showTab(candidates.length ? 'changes' : 'file');
-    get('tree-candidates').replaceChildren(...candidates.map(c => {
-      const state = c.error ? 'Unavailable' : c.patch ? 'Ready' : 'Waiting';
+    get('tree-candidates').replaceChildren(...candidates.map((c, index) => {
+      const state = c.error ? 'Unavailable' : c.id === project.review?.applied ? 'Applied' : c.patch ? syntaxLabel(c.syntax) : 'Waiting';
+      const stats = c.counts ? ` · +${c.counts.additions}/−${c.counts.deletions}` : '';
       const duration = c.elapsedMs === undefined ? '' : ' · ' + (c.elapsedMs / 1000).toFixed(1) + ' s';
-      return new Option(c.provider + ' · ' + state + duration, c.id);
+      return new Option('ABCD'[index] + ' · ' + c.provider + ' · ' + state + stats + duration, c.id);
     }));
     const preferred = project.review?.applied || ((previous?.patch || previous?.error) && previous.id) ||
       candidates.find(c => c.patch)?.id || previous?.id;
     if (preferred) get('tree-candidates').value = preferred;
-    renderCandidate();
+    if (reveal) showTab(candidates.length ? 'changes' : 'file');
+    else renderCandidate();
   }
   function stopWatching() {
     if (watcher) clearTimeout(watcher.timer);
@@ -183,7 +204,7 @@
   function displayCheck(result) {
     const output = get('tree-output');
     output.hidden = !result;
-    output.textContent = result ? [result.command, result.cancelled ? 'Check cancelled' : result.timedOut ? 'Check timed out' :
+    output.textContent = result ? ['Last branch check · ' + result.command, result.cancelled ? 'Check cancelled' : result.timedOut ? 'Check timed out' :
       'Exit ' + result.exitCode, result.stdout, result.stderr].filter(Boolean).join('\n') : '';
   }
   async function showFile(file) {
@@ -268,7 +289,6 @@
     get('tree-share').textContent = project.chatId
       ? 'Selected models receive the opening and recent messages from this chat, your request, and checked files.'
       : 'Selected models receive your request and checked files.';
-    displayCheck(project.lastCheck);
     files();
     review();
     status(project.branch + ' · ' + project.base.slice(0, 10));
@@ -388,7 +408,6 @@
     }
     get('tree-candidates').value = candidateId;
     showTab('changes');
-    renderCandidate();
     get('tree-candidates').focus();
   };
   window.closeChatCode = ({ remember = false } = {}) => { if (view?.chatId) resetView(remember); };
@@ -596,8 +615,7 @@
         get('tree-new-names').value = newPaths().filter(name => !added.includes(name)).join('\n');
         files();
       }
-      renderCandidate();
-      displayCheck(project.lastCheck);
+      review(false);
       if (activeFile) await showFile(activeFile);
       status('Patch applied to ' + project.branch + '.');
     });
@@ -610,6 +628,7 @@
         network: get('tree-net').checked,
       });
       project.lastCheck = { ...result, command };
+      if (project.review?.applied) renderCandidate();
       displayCheck(project.lastCheck);
       status(result.timedOut ? 'Check timed out.' : 'Check exited ' + result.exitCode + '.');
     });

@@ -1606,16 +1606,7 @@ async function submitMessage(event) {
   renderControls(task);
   renderComposer();
   try {
-    const callsUsed = Number(task.calls || 0);
-    const maxCallsNow = Number(task.policy?.maxCalls || 0);
-    const needsTopUp = !ACTIVE.has(task.status) && maxCallsNow < 10000 && (
-      callsUsed >= maxCallsNow
-      || (maxCallsNow - callsUsed) < 300
-    );
-    if (needsTopUp) {
-      const nextMaxCalls = Math.min(10000, Math.max(maxCallsNow, callsUsed + 300));
-      await api(`/api/tasks/${encodeURIComponent(taskId)}/policy`, { method: 'PATCH', body: JSON.stringify({ maxCalls: nextMaxCalls }) });
-    }
+    // The runtime grants follow-up headroom only for automatic budgets.
     const buildIntent = task.workspaceKind === 'conversation' && /^(?:\/build(?:\s|$)|let[’']?s build this\b(?:[.!?…\s]*$|[:,—]\s*))/i.test(message);
     const destination = buildIntent ? `/api/conversations/${encodeURIComponent(taskId)}/build-intent` : `/api/tasks/${encodeURIComponent(taskId)}/message`;
     const response = await api(destination, { method: 'POST', body: JSON.stringify(submission) });

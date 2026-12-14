@@ -1199,6 +1199,7 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.pda-btn.has-issue { color: var(--red); border-color: currentColor; }
 .pda-btn {
   padding: 5px 11px;
   font-size: .74rem;

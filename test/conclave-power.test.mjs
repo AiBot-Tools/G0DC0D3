@@ -197,6 +197,7 @@ test('Conclave Power #2: Code Diff Race snapshot surfaces worktree candidates & 
     assert.equal(pState.worktreeRace.candidates[0].additions, 2);
     assert.equal(pState.worktreeRace.candidates[0].deletions, 1);
     assert.equal(pState.worktreeRace.candidates[0].status, 'ready');
+    assert.deepEqual(pState.worktreeRace.candidates[0].syntax, { checked: 1, total: 1 });
 
     // Adopt winner patch via worktree apply route
     const applyRes = await fetch(`${root}/api/worktrees/${wt.id}/apply`, {
@@ -207,6 +208,40 @@ test('Conclave Power #2: Code Diff Race snapshot surfaces worktree candidates & 
     assert.equal(applyRes.status, 200);
     const afterState = await (await fetch(`${root}/api/tasks/${encodeURIComponent(task.id)}/conclave`)).json();
     assert.equal(afterState.worktreeRace.candidates[0].status, 'applied');
+
+    // Use the reviewed uncommitted bytes. Git accepts this invalid JS.
+    const projects = app.runtime.worktrees;
+    const before = await fs.readFile(path.join(wt.root, 'app.js'), 'utf8');
+    const stored = projects.get(wt.id);
+    stored.lastCheck = { command: 'previous check', exitCode: 0 };
+    projects.save(stored);
+    const propose = (files, newFiles = []) => projects.build(wt.id, { objective: 'Compare edits', files, newFiles, providerIds: [stub.id] });
+    stub.proposePatch = async () => 'diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1,2 +1,2 @@\n export const v = 2;\n-export const ok = true;\n+export const ok = v || null ?? true;\n';
+    const broken = await propose(['app.js']);
+    assert.ok(broken.candidates[0].patch);
+    assert.deepEqual(broken.candidates[0].syntax, { checked: 1, total: 1, issue: { path: 'app.js', line: 2 } });
+    assert.equal(await fs.readFile(path.join(wt.root, 'app.js'), 'utf8'), before);
+    const race = (await (await fetch(`${root}/api/tasks/${task.id}/conclave`)).json()).worktreeRace;
+    assert.equal(race.lastCheck, null);
+    assert.deepEqual(race.candidates[0].syntax, broken.candidates[0].syntax);
+    const create = (name, body) => [
+      'diff --git a/' + name + ' b/' + name, 'new file mode 100644', '--- /dev/null', '+++ b/' + name,
+      '@@ -0,0 +1 @@', '+' + body, ''
+    ].join('\n');
+    stub.proposePatch = async () => create('new.json', '{"a":}');
+    assert.equal((await propose([], ['new.json'])).candidates[0].syntax.issue.path, 'new.json');
+    const marker = path.join(dir, 'executed');
+    stub.proposePatch = async () => create('safe.mjs', 'import fs from "node:fs"; fs.writeFileSync(' + JSON.stringify(marker) + ', "bad");') +
+      create('notes.txt', '++ literal diff text');
+    const mixed = (await propose([], ['safe.mjs', 'notes.txt'])).candidates[0];
+    assert.deepEqual(mixed.counts, { additions: 2, deletions: 0 });
+    assert.deepEqual(mixed.syntax, { checked: 1, total: 2 });
+    assert.deepEqual((await projects.inspect(wt.id)).candidates[0].syntax, mixed.syntax);
+    for (const file of [marker, ...['safe.mjs', 'notes.txt', 'new.json'].map(name => path.join(wt.root, name))])
+      await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+    stub.proposePatch = async () => create('notes.txt', 'Hello');
+    assert.deepEqual((await propose([], ['notes.txt'])).candidates[0].syntax, { checked: 0, total: 1 });
+    assert.match((await propose(['app.js'])).candidates[0].error, /outside the selection/);
   } finally {
     await app.close();
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

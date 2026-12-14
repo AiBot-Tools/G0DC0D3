@@ -153,8 +153,22 @@ record changes, reopen review before deciding.
 For a conversation with an attached Git worktree, **Compare patches** opens Code.
 Choose up to four models and the files they should read. Proposals run in parallel
 against the same inputs. Stage, Cards and Chamber open the selected patch for review.
-Only **Apply to branch** modifies that worktree. Run the branch checks after applying.
-These are alternative solutions. They do not merge automatically.
+The same A–D labels follow proposals into Code. **Shared files** counts distinct
+paths touched by two or more alternatives. Git supplies the line counts.
+
+- **Git checked** means the patch applied cleanly in a dry run against the selected files.
+- **Syntax OK** means every changed file parsed. A fraction shows partial coverage.
+  A syntax error identifies the first affected file and line when available.
+- Review reconstructs the patch in a temporary directory from the selected bytes.
+  It parses up to eight changed JS, MJS, CJS or JSON files, stopping at the first
+  error. Plain JS can use either module or CommonJS syntax. No generated code runs.
+  Unsupported files, unavailable parsers and older proposals can be unchecked.
+- **Apply to branch** adopts one proposal after checking the branch and inputs again.
+  A syntax warning changes the button label so you can still choose to apply it.
+  Alternatives never merge automatically.
+- **Check branch** runs your command on the current branch. To test a proposal,
+  apply it first. The displayed result is the last branch check and can become
+  stale after an external edit. Neither a dry run nor parsing proves correctness.
 
 ## Review workflows
 
@@ -320,6 +334,13 @@ path. Each case has the same deadline and 25-call ceiling. The report keeps
 individual assertions, response text, time, call counts and available token counts.
 Each role must successfully read the requested file. Failed reads and directory
 listings do not count. The comparison also checks the 250-word response limit.
+
+Smoke v2 adds evidence checks for both invoice items, empty model lists, separate
+chat and tool steps, and blanket classifications of non-200 responses as unreachable.
+The code review checks up to eight fenced JavaScript snippets with Node's parser,
+including alternative fixes. It never executes them. The fixture checks are
+heuristics. Read `contentChecks` and the answer before judging correctness.
+Keep comparisons on the same grader version or re-score the saved answers.
 A missing token count is unknown. Spending can vary within the same ceiling.
 Use one round for diagnostics. Repeat before drawing conclusions about quality.
 
@@ -332,4 +353,5 @@ Use one round for diagnostics. Repeat before drawing conclusions about quality.
 | History, pause and delegation | `public/conclave-threads.js`, `src/conclave-threads.mjs` |
 | Worker dispatch and synthesis | `src/runtime-subagents-conclave.mjs`, `src/conclave-engine.mjs` |
 | Checked copies and adoption | `src/conclave-contract.mjs`, `src/crew.mjs`, `public/services-hub.js` |
-| Parallel proposals and review | `src/worktree-projects.mjs`, `public/desktop.js` |
+| Parallel proposals and review | `src/worktree-projects.mjs`, `src/syntax-diagnostics.mjs`, `public/desktop.js` |
+| Live task smoke and content checks | `bench/smoke-conclave-tasks.mjs`, `bench/conclave-content.mjs` |

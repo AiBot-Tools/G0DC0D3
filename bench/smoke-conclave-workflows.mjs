@@ -474,27 +474,66 @@ try {
   const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture',
     '-c', 'user.email=fixture@example.invalid', ...args], { cwd: repo, stdio: 'pipe' });
   git('init', '-b', 'main');
-  await fs.writeFile(path.join(repo, 'title.txt'), 'Hello\n');
-  git('add', 'title.txt');
+  const original = "export const title = 'Hello';\n";
+  await fs.writeFile(path.join(repo, 'title.mjs'), original);
+  git('add', 'title.mjs');
   git('commit', '-m', 'fixture');
   for (const model of models.slice(0, 2)) {
     model.protocol = 'openai-chat';
     model.maxOutputTokensCeiling = 16000;
-    model.proposePatch = async () => `diff --git a/title.txt b/title.txt\n--- a/title.txt\n+++ b/title.txt\n@@ -1 +1 @@\n-Hello\n+Hello ${model.label}\n`;
+    const prefix = model.label === 'Neon' ? 'name || null ?? ' : '';
+    model.proposePatch = async () => `diff --git a/title.mjs b/title.mjs\n--- a/title.mjs\n+++ b/title.mjs\n@@ -1 +1 @@\n-${original}+export const title = ${prefix}'Hello ${model.label}';\n`;
   }
   const chat = await app.runtime.createTask({ workspace: repo, workspaceKind: 'conversation', objective: 'Compare title variants', providers: models.slice(0, 2).map(m => m.id) });
   const wt = await app.runtime.worktrees.attach(chat.id, repo);
-  const build = await app.runtime.worktrees.build(wt.id, { objective: 'Revise the title', files: ['title.txt'], providerIds: ['local:neon', 'local:astra'] });
+  const build = await app.runtime.worktrees.build(wt.id, { objective: 'Revise the title', files: ['title.mjs'], providerIds: ['local:neon', 'local:astra'] });
   assert.ok(build.candidates.every(c => c.patch), JSON.stringify(build.candidates));
   await ev(`(async () => { await G0DApp.refresh(); await selectTask('${chat.id}'); G0DConclave.open({ lens: 'stage' }); return true; })()`);
   await waitFor(`document.querySelectorAll('#conclave-diff-actions [data-diff-review]').length === 2`);
+  assert.deepEqual(await ev(`[...document.querySelectorAll('#conclave-diff-actions [data-diff-review]')].map(b => b.textContent)`),
+    ['Review A · Syntax error', 'Review B · Syntax OK']);
+  assert.equal(await ev(`document.getElementById('conclave-stat-conflicts').textContent`), '1');
+  assert.match(await ev(`[...document.querySelectorAll('.code-receipt')].map(el => el.textContent).join(' ')`), /1 with syntax errors/);
+  await capture('patch-stage');
   await pool.act(sid, { action: 'click', selector: '#conclave-diff-actions [data-diff-review]:last-child', waitMs: 80 });
   await waitFor(`document.querySelector('#tree-dialog').open && document.querySelector('#tree-patch').textContent.includes('Hello Astra')`);
   assert.equal(await ev(`document.querySelector('#tree-candidates').value`), build.candidates[1].id);
-  assert.equal(await fs.readFile(path.join(wt.root, 'title.txt'), 'utf8'), 'Hello\n');
-  assert.equal(await fs.readFile(path.join(repo, 'title.txt'), 'utf8'), 'Hello\n');
+  const selectPatch = index => ev(`(() => {
+    const picker = document.getElementById('tree-candidates');
+    picker.selectedIndex = ${index};
+    picker.dispatchEvent(new Event('change'));
+    return document.getElementById('tree-evidence').textContent;
+  })()`);
+  assert.match(await selectPatch(1), /Git check passed · Syntax OK · Tests not run/);
+  assert.match(await selectPatch(0), /Syntax error in title.mjs at line 1 · Tests not run/);
+  assert.match(await ev(`document.getElementById('tree-apply').textContent`), /despite syntax error/);
+  await capture('patch-review');
+  for (const width of [320, 390, 768, 1440]) {
+    await session.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
+    if (width === 390) await capture('patch-phone');
+    const fit = await ev(`['tree-review', 'tree-evidence', 'tree-apply', 'tree-patch'].map(id => {
+      const el = document.getElementById(id);
+      const box = el.getBoundingClientRect();
+      return { id, left: box.left, right: box.right, height: box.height };
+    })`);
+    assert.equal(await ev(`(() => {
+      const panel = document.getElementById('tree-review');
+      return panel.scrollHeight <= panel.clientHeight + 1 &&
+        document.getElementById('tree-apply').getBoundingClientRect().bottom <= panel.getBoundingClientRect().bottom + 1;
+    })()`), true, `Apply must be in the review panel at ${width}px`);
+    assert.ok(fit.every(box => box.height > 0 && box.left >= -1 && box.right <= width + 1), JSON.stringify({ width, fit }));
+  }
+  assert.match(await selectPatch(1), /Syntax OK/);
+  assert.equal(await fs.readFile(path.join(wt.root, 'title.mjs'), 'utf8'), original);
+  assert.equal(await fs.readFile(path.join(repo, 'title.mjs'), 'utf8'), original);
+  await pool.act(sid, { action: 'click', selector: '#tree-apply', waitMs: 80 });
+  await waitFor(`document.querySelector('#tree-evidence').textContent.includes('Applied · Syntax OK · Branch unchecked')`);
+  assert.equal(await fs.readFile(path.join(wt.root, 'title.mjs'), 'utf8'), "export const title = 'Hello Astra';\n");
+  assert.equal(await fs.readFile(path.join(repo, 'title.mjs'), 'utf8'), original);
+  await selectPatch(0);
+  assert.equal(await ev(`document.querySelector('#tree-apply').disabled`), true);
   assert.deepEqual(await ev(`workflowErrors`), []);
-  console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, follow-up, reuse, retry, worker pause, resume, delegation, persistent threads, direct steering receipts, coding crew handoff and review, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
+  console.log('PASS: all four presets launch, sidebar, mixed routes, returning lead, follow-up, reuse, retry, worker pause, resume, delegation, persistent threads, direct steering receipts, coding crew handoff and review, patch syntax and explicit application, isolated assignments, capability badges, keyboard + pointer arrangement, fixed payload, custom mode, 390px layouts, backend completion, zero CSP/rejection errors.');
 } finally {
   await pool.closeAll();
   await app.close();

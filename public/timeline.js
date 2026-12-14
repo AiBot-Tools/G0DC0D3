@@ -629,7 +629,8 @@ function renderTimeline(events, total, task) {
     } else if (event.type.startsWith('code.')) {
       flush();
       const data = event.data;
-      const summary = { 'code.attached': 'Attached ' + data.repository, 'code.build': data.valid + ' of ' + data.total + ' patches ready · ' + (data.objective || ''),
+      const summary = { 'code.attached': 'Attached ' + data.repository, 'code.build': data.valid + ' of ' + data.total + ' passed Git checks' +
+        (data.syntaxErrors ? ' · ' + data.syntaxErrors + ' with syntax errors' : '') + ' · ' + (data.objective || ''),
         'code.applied': 'Applied ' + data.provider + ' patch', 'code.checked': (data.cancelled ? 'Check cancelled' : data.timedOut ? 'Check timed out' : 'Check exited ' + data.exitCode) + ' · ' + (data.command || ''), 'code.removed': 'Worktree removed' };
       messages.push('<div class="code-receipt"><span class="brand-mark" aria-hidden="true"></span><strong class="wordmark" role="img" aria-label="GodCode">GODCODƎ</strong><span>' + escapeHTML(summary[event.type] || event.type) + '</span></div>');
     } else if (event.type === 'model.response' && !event.data?.superseded && typeof assistantText === 'string' && assistantText.trim()) {

@@ -2760,9 +2760,8 @@ async function createTask(event) {
   if (createBusy) return;
   const providerIds = orderedProviders($$('#create-providers input:checked').map(input => input.value), $('#create-preferred').value);
   if (!providerIds.length) { errorIn('#create-error', new Error('Select at least one available provider.')); return; }
-  const liveProviders = providerIds.some(id => providerById(id)?.kind !== 'scripted');
   const workflow = $('#create-workflow')?.value;
-  const request = { providerIds, persona: $('#create-persona').value, policy: { ...RecoveryUI.policy(null, liveProviders), mode: $('#create-mode').value, returnToPrimary: $('#create-return').value === 'yes' } };
+  const request = { providerIds, persona: $('#create-persona').value, policy: { ...RecoveryUI.policy(null), mode: $('#create-mode').value, returnToPrimary: $('#create-return').value === 'yes' } };
   if (workflow) request.workflow = workflow;
   if (createSource === 'project') {
     const sourceInput = $('#create-source-path').value.trim();

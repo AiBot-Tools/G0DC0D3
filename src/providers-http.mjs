@@ -601,6 +601,8 @@ export function buildRedactedOutboundSnapshot({ endpoint, method = 'POST', heade
 
 export function catalogMessages(context, { enableTools = false, aliases = null } = {}) {
   let systemContent = buildCatalogSystemPrompt(context, { enableTools });
+  // Preserve paired tool evidence on a text-only turn without advertising tools.
+  const replayTools = enableTools || context.toolChoice === 'none';
   const reference = [];
   if (!context.task?.fixtureId) {
     const guidance = context.projectGuidance || extractProjectGuidance(context.files);
@@ -656,7 +658,7 @@ export function catalogMessages(context, { enableTools = false, aliases = null }
   const taskIdPrefix = context.task?.id ? `${context.task.id}:` : '';
   for (const event of context.history || []) {
     if (!event) continue;
-    if (enableTools && event.type === 'tool.completed' && (event.data?.operationId || event.data?.callId)) {
+    if (replayTools && event.type === 'tool.completed' && (event.data?.operationId || event.data?.callId)) {
       const opId = event.data?.operationId ? String(event.data.operationId) : '';
       const callId = opId
         ? (taskIdPrefix && opId.startsWith(taskIdPrefix) ? opId.slice(taskIdPrefix.length) : opId.slice(opId.indexOf(':') + 1))
@@ -684,7 +686,7 @@ export function catalogMessages(context, { enableTools = false, aliases = null }
   for (const { type, time, data, seq } of context.history) {
     if (type === 'model.response' && !data.superseded && !overseerRefusedSeqs.has(seq) && data.response?.type === 'message' && data.response.text && data.response.finish !== 'refusal' && data.replyOutcome?.kind !== 'declined' && !data.declined && !detectRefusal(data.response))
       turns.push({ role: 'assistant', content: data.response.text, time, seq });
-    if (enableTools && type === 'model.response' && !data.superseded && data.response?.type === 'tool' && Array.isArray(data.response.calls) && data.response.calls.length) {
+    if (replayTools && type === 'model.response' && !data.superseded && data.response?.type === 'tool' && Array.isArray(data.response.calls) && data.response.calls.length) {
       const calls = data.response.calls;
       const anyCompleted = calls.some(c => toolResultsByCallId.has(c.id));
       if (anyCompleted) {
@@ -724,6 +726,9 @@ export function catalogMessages(context, { enableTools = false, aliases = null }
     }
   }
   const recovery = context.task?.recoverySummary;
+  if (context.toolChoice === 'none' && recovery?.code === 'CIRCUIT_BREAKER_TRIGGERED') {
+    messages.push({ role: 'user', content: recovery.message });
+  }
   if (enableTools && recovery?.code === 'TOOL_BATCH_LIMIT') {
     messages.push({ role: 'user', content: `[Tool batch repair]\n${String(recovery.message || '').slice(0, 1000)}` });
   }
@@ -1311,7 +1316,7 @@ export class HttpProvider {
         ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) };
     }
     const contentType = (res.headers?.get('content-type') || '').toLowerCase();
-    let answer;
+    let answer, usage;
     if (currentBody.stream && res.body && !contentType.includes('application/json')) {
       let sText = '', sThinking = '', sRefusal = '', sFinish = null, sError = null, sBytes = 0, lineBuf = '', lastToolIdx = 0;
       const toolAccum = new Map();
@@ -1341,6 +1346,8 @@ export class HttpProvider {
         let parsed;
         try { parsed = JSON.parse(payload); } catch { return; }
         if (parsed.error) { sError = parsed.error; return; }
+        // Usage often arrives in a final SSE frame with no choices.
+        if (parsed.usage) usage = parsed.usage;
         const ch = parsed.choices?.[0];
         if (ch?.finish_reason) sFinish = ch.finish_reason;
         const delta = ch?.delta;
@@ -1446,10 +1453,12 @@ export class HttpProvider {
             if (bCount > 8 * 1024 * 1024) { res.body?.cancel?.().catch(() => {}); return { type: 'error', code: 'tool_protocol', httpStatus: res.status, message: 'Venice response exceeded 8 MiB.' }; }
             chunks.push(chunk);
           }
-          answer = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.choices?.[0];
+          answer = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         } else {
-          answer = (await res.json())?.choices?.[0];
+          answer = await res.json();
         }
+        usage = answer?.usage;
+        answer = answer?.choices?.[0];
       } catch (cause) {
         if (!(cause instanceof SyntaxError)) throw cause;
         return { type: 'error', code: 'PROVIDER_FAILURE', httpStatus: res.status, message: 'Venice returned an unreadable response.' };
@@ -1485,6 +1494,7 @@ export class HttpProvider {
           : '';
         return {
           type: 'tool',
+          ...(usage ? { usage } : {}),
           httpStatus: res.status,
           calls,
           ...(rawText ? { text: rawText } : {}),
@@ -1522,6 +1532,7 @@ export class HttpProvider {
     const rawCleanText = key ? content.split(key).join('[redacted credential]') : content;
     const cleanText = !declined && prefillUsed ? stitchPrefillIntoText(rawCleanText, prefillUsed) : rawCleanText;
     return { type: 'message', httpStatus: res.status, text: cleanText,
+      ...(usage ? { usage } : {}),
       ...(cleanThinking ? { thinking: cleanThinking } : {}),
       finish: declined ? 'refusal' : limited ? 'length' : 'done' };
   }
@@ -1609,7 +1620,7 @@ export class HttpProvider {
       protocol: this.protocol,
       providerId: this.id,
       context: { ...context, tools },
-      aliases,
+      aliases: context.toolChoice === 'none' ? toolAliases() : aliases,
       formatUserContent,
       userAttachments,
       visualObservations: visualObs
@@ -1665,6 +1676,7 @@ export class HttpProvider {
       prefillMeta = injectedC.rawPrefill ? injectedC : null;
       body={model:this.model,messages:redactInjected(injectedC.messages),max_tokens:maxOutputTokens,...(tools.length?{tools:tools.map(t=>({type:'function',function:{name:aliases.forward.get(t.name),description:t.description,parameters:toolParamsForWire(t.parameters)}}))}:{})};
     }
+    if (context.toolChoice === 'none') delete body.tools;
     if (this.defaultParameters && this.protocol === 'openai-chat') {
       Object.assign(body, this.defaultParameters);
     }

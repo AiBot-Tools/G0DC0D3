@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
+import { waitFor } from './helpers/wait-for.mjs';
 
 test('Conclave parallel agent.spawn fan-out runs concurrently, detects file overlaps, streams SSE events, and supports steer API', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-conclave-unit-'));
@@ -134,7 +135,10 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
   const sid = 'conclave-ui';
 
   try {
-    await pool.open(sid, { url: root + '/', viewport: { width: 1440, height: 900 }, waitMs: 1100 }, { privacy: { localOnly: false } });
+    await pool.open(sid, { url: root + '/', viewport: { width: 1440, height: 900 }, waitMs: 250 }, { privacy: { localOnly: false } });
+    await waitFor(async () => (await pool.evaluate(sid, {
+      expression: `Boolean(window.G0DConclave && window.G0DApp && !refreshing && document.querySelector('#connection.online'))`,
+    })).result === 'true', 'Conclave UI and initial app refresh', 30000);
     await pool.evaluate(sid, {
       expression: `(() => {
         window.__CONCLAVE_ERRORS = [];

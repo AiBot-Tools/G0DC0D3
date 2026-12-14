@@ -935,11 +935,6 @@
 
     const visible = cands.slice(0, 4);
     const maxLines = Math.max(1, ...visible.map(c => (c.additions || 0) + (c.deletions || 0)));
-    const readyTimes = visible.filter(c => (c.status === 'ready' || c.status === 'applied') && c.elapsedMs > 0).map(c => c.elapsedMs);
-    const fastestMs = readyTimes.length > 1 ? Math.min(...readyTimes) : null;
-    const readyTotals = visible.filter(c => c.status === 'ready' || c.status === 'applied').map(c => (c.additions || 0) + (c.deletions || 0));
-    const tightestTotal = readyTotals.length > 1 ? Math.min(...readyTotals) : null;
-
     const laneStep = Math.min(112, Math.max(76, (h - 150) / Math.max(1, visible.length)));
     const totalBlockH = laneStep * visible.length;
     const startY = Math.max(64, (h - 90 - totalBlockH) / 2 + 24);
@@ -950,9 +945,6 @@
       const failed = c.status === 'failed';
       const isApplied = c.status === 'applied';
       const totalChg = (c.additions || 0) + (c.deletions || 0);
-      const isFastest = done && fastestMs !== null && c.elapsedMs === fastestMs;
-      const isTightest = done && tightestTotal !== null && totalChg === tightestTotal && totalChg < maxLines;
-
       ctx.save();
       // Subtle lane card backdrop
       ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.025)';
@@ -965,13 +957,14 @@
       ctx.fillStyle = pal.text;
       ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
       ctx.textAlign = 'left';
-      const badge = isApplied ? ' · ADOPTED' : isTightest ? ' · SURGICAL' : isFastest ? ' · FASTEST' : '';
-      ctx.fillText(`${c.slot} · ${shortModel(c.label)}${badge}`, leftX, ly - 14);
+      const statTxt = done ? `+${c.additions} / -${c.deletions} · ${fmtMs(c.elapsedMs)}` : failed ? 'FAILED' : 'GENERATING PATCH…';
+      const badge = c.syntax?.issue ? ' · SYNTAX ERROR' : isApplied ? ' · APPLIED' : '';
+      ctx.fillStyle = c.syntax?.issue ? pal.coral : pal.text;
+      ctx.fillText(`${c.slot} · ${shortModel(c.label)}${badge}`, leftX, ly - 14, Math.max(60, trackW - ctx.measureText(statTxt).width - 12));
 
-      ctx.fillStyle = isApplied ? pal.gold : done ? pal.sage : pal.muted;
+      ctx.fillStyle = isApplied ? pal.gold : pal.muted;
       ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
       ctx.textAlign = 'right';
-      const statTxt = done ? `+${c.additions} / -${c.deletions} · ${fmtMs(c.elapsedMs)}` : failed ? 'FAILED' : 'GENERATING PATCH…';
       ctx.fillText(statTxt, leftX + trackW, ly - 14);
 
       // Track rail
@@ -1004,7 +997,7 @@
         ctx.fillStyle = pal.muted;
         ctx.font = '500 9.5px ui-monospace, SFMono-Regular, monospace';
         ctx.textAlign = 'left';
-        ctx.fillText(`Files: ${c.files.slice(0, 3).map(f => f.split('/').pop()).join(' · ')}`, leftX, ly + 26);
+        ctx.fillText(`Files: ${c.files.slice(0, 3).map(f => f.split('/').pop()).join(' · ')}`, leftX, ly + 26, trackW);
       }
       ctx.restore();
     });
