@@ -1,5 +1,5 @@
 /* Single-owner observation-based progress tracker and recovery decision controller. */
-import { sha256, stableJson } from './broker.mjs';
+import { READ_ONLY_TOOLS, sha256, stableJson } from './broker.mjs';
 
 const VOLATILE_OBS_KEYS = new Set([
   'durationMs', 'timestamp', 'time', 'startedAt', 'endedAt', 'updatedAt',
@@ -27,9 +27,28 @@ function stripVolatileFields(value, depth = 0) {
   return out;
 }
 
+// Use returned evidence, not changing search terms, call IDs or browser refs.
+// Empty results can be informative, but cannot sustain a run indefinitely.
+function inspectionEvidence(name, result) {
+  if (!result?.ok || result.skipped || result.error) return null;
+  if (name === 'repo.read' && result.content?.trim()) {
+    return [result.path, result.offset, result.content];
+  }
+  if (name === 'web.fetch') return result.content?.trim() || null;
+  if (name === 'browser.open' || name === 'browser.act' || name === 'browser.snapshot') return result.text?.trim() || null;
+  if (name === 'git.diff') return result.diff?.trim() || null;
+  if (name === 'git.log') return result.log?.trim() || null;
+  if (!READ_ONLY_TOOLS.has(name)) return null;
+  const rows = result.matches ?? result.files ?? result.results ?? result.memories ?? result.conversations;
+  if (Array.isArray(rows) && rows.length) return rows;
+  if (result.symbols?.length || result.references?.length) return [result.symbols, result.references];
+  return null;
+}
+
 /** Compute a stable observation digest for one executed tool call and its result. */
-export function hashToolObservation(call, result) {
+export function hashToolObservation(call, result, evidence = inspectionEvidence(call?.name, result)) {
   const name = String(call?.name || 'unknown');
+  if (evidence !== null) return `${name}:${sha256(stableJson(stripVolatileFields(evidence))).slice(0, 20)}`;
   const args = stripVolatileFields(call?.args || {});
   const obs = stripVolatileFields(result || {});
   return `${name}:${sha256(stableJson([name, args, obs])).slice(0, 20)}`;
@@ -38,10 +57,12 @@ export function hashToolObservation(call, result) {
 /** Create or normalize persisted per-task progress state. */
 export function normalizeProgressState(raw) {
   const s = raw && typeof raw === 'object' ? raw : {};
+  const noArtifactTurns = Number.isInteger(s.noArtifactTurns) && s.noArtifactTurns >= 0 ? s.noArtifactTurns : 0;
   return {
     seenObservationHashes: Array.isArray(s.seenObservationHashes) ? s.seenObservationHashes.slice(-MAX_OBSERVATION_HASHES) : [],
     noNewObservationTurns: Number.isInteger(s.noNewObservationTurns) && s.noNewObservationTurns >= 0 ? s.noNewObservationTurns : 0,
-    noArtifactTurns: Number.isInteger(s.noArtifactTurns) && s.noArtifactTurns >= 0 ? s.noArtifactTurns : 0,
+    noArtifactTurns,
+    noEvidenceTurns: Number.isInteger(s.noEvidenceTurns) && s.noEvidenceTurns >= 0 ? s.noEvidenceTurns : noArtifactTurns,
     identicalSignatureTurns: Number.isInteger(s.identicalSignatureTurns) && s.identicalSignatureTurns >= 0 ? s.identicalSignatureTurns : 0,
     lastActionSignature: typeof s.lastActionSignature === 'string' ? s.lastActionSignature : null,
     coachCount: Number.isInteger(s.coachCount) && s.coachCount >= 0 ? s.coachCount : 0,
@@ -59,8 +80,7 @@ export function normalizeProgressState(raw) {
  * Evaluate a completed tool turn strictly from observable evidence:
  * - workspace snapshot changes (artifact progress)
  * - newly satisfied completion requirements / passing checks
- * - novel tool observations (distinct normalized call+result hashes)
- * Zero command-name heuristics or tool allowlists.
+ * - novel tool observations, including substantive inspection results
  */
 export function evaluateTurnProgress(rawState, {
   calls = [],
@@ -83,6 +103,7 @@ export function evaluateTurnProgress(rawState, {
   const newObsHashes = [];
   let nonBookkeepingCount = 0;
   let explicitArtifactWrite = false;
+  let hasFreshEvidence = false;
 
   const obsByCallId = new Map();
   for (const obs of observations) {
@@ -91,12 +112,15 @@ export function evaluateTurnProgress(rawState, {
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i];
     const name = String(call?.name || '');
-    const obs = (call?.id && obsByCallId.has(call.id)) ? obsByCallId.get(call.id) : observations[i];
-    if (ARTIFACT_WRITE_TOOLS.has(name) && obs?.result?.ok === true) explicitArtifactWrite = true;
+    const obs = obsByCallId.size ? obsByCallId.get(call?.id) : observations[i];
+    if (!obs?.result || obs.result.skipped || obs.result.ok === false || obs.result.error) continue;
+    if (ARTIFACT_WRITE_TOOLS.has(name) && obs.result.ok === true) explicitArtifactWrite = true;
     if (BOOKKEEPING_TOOLS.has(name)) continue;
     nonBookkeepingCount += 1;
-    const obsHash = obs?.hash || hashToolObservation(call, obs?.result);
+    const evidence = inspectionEvidence(name, obs.result);
+    const obsHash = hashToolObservation(call, obs.result, evidence);
     if (!seen.has(obsHash)) {
+      if (evidence !== null) hasFreshEvidence = true;
       seen.add(obsHash);
       newObsHashes.push(obsHash);
     }
@@ -122,6 +146,7 @@ export function evaluateTurnProgress(rawState, {
       ...next,
       noNewObservationTurns: 0,
       noArtifactTurns: 0,
+      noEvidenceTurns: 0,
       identicalSignatureTurns: 0,
       lastActionSignature: null,
       coachCount: 0,
@@ -136,7 +161,13 @@ export function evaluateTurnProgress(rawState, {
     next.identicalSignatureTurns = prev.lastActionSignature === actionSignature ? prev.identicalSignatureTurns + 1 : 1;
     next.lastActionSignature = actionSignature;
     next.noArtifactTurns = explicitArtifactWrite ? 0 : prev.noArtifactTurns + 1;
-    if (explicitArtifactWrite) next.noArtifactCoachCount = 0;
+    // Preserve the real no-write streak for verification probes and telemetry.
+    next.noEvidenceTurns = explicitArtifactWrite || hasFreshEvidence ? 0 : prev.noEvidenceTurns + 1;
+    if (explicitArtifactWrite || hasFreshEvidence) next.noArtifactCoachCount = 0;
+    if (hasFreshEvidence) {
+      next.coachCount = 0;
+      next.lastCoachedAtCall = null;
+    }
     if (hasNewObservation) {
       next.noNewObservationTurns = 0;
       next.lastProgressKind = 'observation';
@@ -155,6 +186,7 @@ export function evaluateTurnProgress(rawState, {
     hasNewObservation,
     newObservationCount: newObsHashes.length,
     nonBookkeepingCount,
+    hasFreshEvidence,
     madeArtifactProgress,
     madeAnyProgress,
   };
@@ -263,25 +295,25 @@ export function decideTurnAction({
     };
   }
 
-  // 3. Bounded research-loop guard: prevent runaway 100+ call inspection/browser loops with zero file writes or replies.
+  // 3. Bound empty or cosmetic inspections even when arguments keep changing.
   if (!isFixture && callsSinceSwitch >= 2) {
     const isReadOnlyMode = task?.workspaceMode === 'live_ro';
     const stopLimit = isReadOnlyMode ? 48 : 32;
-    if (state.noArtifactTurns >= stopLimit && state.noArtifactCoachCount >= 2) {
+    if (state.noEvidenceTurns >= stopLimit && state.noArtifactCoachCount >= 2) {
       return {
         action: 'stop',
         code: 'NO_PROGRESS',
-        reason: `Stopped after ${state.noArtifactTurns} consecutive inspection turns with no workspace changes or reply to the user.`,
+        reason: `Stopped after ${state.noEvidenceTurns} consecutive inspection turns without new evidence or deliverables.`,
         compactReason: 'stall_no_artifacts',
         nextState: { ...state, noNewObservationTurns: 0, identicalSignatureTurns: 0 },
       };
     }
-    if (state.noArtifactTurns >= 24 && state.noArtifactCoachCount === 1) {
+    if (state.noEvidenceTurns >= 24 && state.noArtifactCoachCount === 1) {
       if (!autoRecoverAllowed) {
         return {
           action: 'stop',
           code: 'NO_PROGRESS',
-          reason: `Stopped after ${state.noArtifactTurns} consecutive inspection turns with no workspace changes or reply to the user.`,
+          reason: `Stopped after ${state.noEvidenceTurns} consecutive inspection turns without new evidence or deliverables.`,
           compactReason: 'stall_no_artifacts',
           nextState: { ...state, noNewObservationTurns: 0, identicalSignatureTurns: 0 },
         };
@@ -292,7 +324,7 @@ export function decideTurnAction({
       return {
         action,
         code: 'NO_PROGRESS',
-        reason: `Still inspecting without writing any files or replying after ${state.noArtifactTurns} consecutive turns.`,
+        reason: `Still inspecting without new evidence or deliverables after ${state.noEvidenceTurns} consecutive turns.`,
         compactReason: 'stall_no_artifacts',
         nextState: {
           ...state,
@@ -303,7 +335,7 @@ export function decideTurnAction({
         },
       };
     }
-    if (state.noArtifactTurns >= 14 && state.noArtifactCoachCount === 0) {
+    if (state.noEvidenceTurns >= 14 && state.noArtifactCoachCount === 0) {
       const unresolved = completionLedger?.nextUnresolvedStep
         ? ` Next unresolved requirement: ${completionLedger.nextUnresolvedStep}.`
         : '';
@@ -313,8 +345,8 @@ export function decideTurnAction({
       return {
         action: 'coach',
         code: 'NO_ARTIFACT_COACH',
-        reason: `${state.noArtifactTurns} consecutive tool turns without workspace changes or user reply; steering toward action.`,
-        guidance: `You have executed ${state.noArtifactTurns} consecutive inspection/research turns without writing any files or replying to the user.${unresolved} ${directive}`,
+        reason: `${state.noEvidenceTurns} consecutive tool turns without new evidence or deliverables.`,
+        guidance: `You have executed ${state.noEvidenceTurns} consecutive inspection turns without new evidence or deliverables.${unresolved} ${directive}`,
         nextState: {
           ...state,
           noArtifactCoachCount: 1,

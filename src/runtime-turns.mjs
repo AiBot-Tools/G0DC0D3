@@ -27,7 +27,7 @@ import { agentSampling } from './provider-sampling.mjs';
 import { assertToolCallBatch, MAX_TOOL_CALLS_PER_RESPONSE } from './tool-batch.mjs';
 import { validateTool } from './tool-schema.mjs';
 import { normalizeQuestions } from './questions.mjs';
-import { evaluateTurnProgress, decideTurnAction, hashToolObservation } from './recovery-controller.mjs';
+import { evaluateTurnProgress, decideTurnAction } from './recovery-controller.mjs';
 import { computeCompletionLedger } from './completion-ledger.mjs';
 
 function mergeTokenUsage(baseUsage, nextUsage) {
@@ -152,6 +152,7 @@ export class RuntimeTurnsMixin {
     const unknown = await this.broker.reconcileTask(id);
     if (unknown.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Inspect unresolved operation effects before continuing.' });
     let lastTurnProvider = null;
+    let repeatedText = null;
     let observedWorkspace = task.lastSnapshotHash;
     while (this._current(id, epoch, controller.signal)) {
       task = this.getTask(id);
@@ -690,6 +691,17 @@ export class RuntimeTurnsMixin {
           this.store.appendEvent(id, 'text.extracted', { count: extracted.length, paths: extracted.map(f => f.path) });
         }
       }
+      // A provider may ask for another turn with no tool calls. Apply the existing
+      // stall policy only to consecutive identical, unfinished text responses.
+      if (response.type === 'message' && response.finish === 'continue') {
+        const key = sha256(stableJson([task.providerId, task.contractVersion, snapshot.snapshotHash, response.text?.trim()]));
+        repeatedText = { key, count: repeatedText?.key === key ? repeatedText.count + 1 : 1 };
+        if (repeatedText.count >= task.policy.maxNoProgressTurns && task.calls < task.policy.maxCalls) {
+          repeatedText = null;
+          await this._recover(id, epoch, { code: 'NO_PROGRESS', message: 'The provider kept returning the same unfinished reply without taking action.' });
+          continue;
+        }
+      } else repeatedText = null;
       if (response.type === 'tool') {
         try { assertToolCallBatch(response.calls); }
         catch (error) { await this._recover(id, epoch, normalizeProviderErrorIncident(error)); continue; }
@@ -721,7 +733,7 @@ export class RuntimeTurnsMixin {
         const turnObservations = [];
         let turnCheckPassed = false;
         const trackResult = (call, result) => {
-          turnObservations.push({ call, result, hash: hashToolObservation(call, result) });
+          turnObservations.push({ callId: call.id, result });
           if (call.name === 'ui.open' && result?.ok) {
             this._emitStream(id, { type: 'ui.open', target: result.target, path: result.path || null, line: result.line || null, url: result.url || null, title: result.title || result.opened || '' });
           } else if (call.name === 'artifact.render' && result?.ok && result.openedInViewer) {
@@ -1385,7 +1397,7 @@ export class RuntimeTurnsMixin {
             current.stallTurns = decision.nextState.identicalSignatureTurns;
             current.noWriteTurns = decision.nextState.noArtifactTurns;
             current.repeatedReadTurns = decision.nextState.noNewObservationTurns;
-            if (progressEval.madeArtifactProgress && current.routing) {
+            if (current.routing && (progressEval.madeArtifactProgress || (progressEval.hasFreshEvidence && current.routing.readLoopNudgedAtCall))) {
               delete current.routing.readLoopNudgedAtCall;
               delete current.routing.noWriteNudgedAtCall;
               delete current.routing.overseerGuidance;

@@ -8,6 +8,7 @@ import { createSubagentSession, driveSubagentSession } from '../src/subagents.mj
 import { HttpProvider } from '../src/providers-http.mjs';
 import { READ_ONLY_TOOLS } from '../src/broker.mjs';
 import { agentSampling } from '../src/provider-sampling.mjs';
+import { evaluateTurnProgress, decideTurnAction } from '../src/recovery-controller.mjs';
 import { ToolLoop, toolSignature } from '../src/tool-loop.mjs';
 
 const final = { type: 'message', finish: 'done', text: 'The report is ready.' };
@@ -16,11 +17,11 @@ const write = id => ({ id, name: 'repo.write', args: { path: 'notes.txt', conten
 const batch = (...calls) => ({ type: 'tool', calls });
 const scripted = (...responses) => ({ id: 'test-loop', async turn() { return responses.shift() || final; } });
 
-async function fixture(t, provider) {
+async function fixture(t, provider, { empty = false } = {}) {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-tool-loop-')));
   const workspace = path.join(dir, 'project');
   await fs.mkdir(workspace);
-  await fs.writeFile(path.join(workspace, 'notes.txt'), 'original');
+  if (!empty) await fs.writeFile(path.join(workspace, 'notes.txt'), 'original');
   const rt = new Runtime({ dataDir: path.join(dir, 'state'), providers: new Map([[provider.id, provider]]), startScheduler: false });
   t.after(async () => { await rt.close(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
   if (provider.id.startsWith('venice-catalog:')) rt.catalog = { list: async () => ({}), get: () => provider };
@@ -328,4 +329,74 @@ test('context pressure compaction preserves the pending text-only turn', async t
   assert.equal((await rt.run(task.id)).status, 'completed');
   assert.equal(reads.mock.callCount(), 1);
   assert.equal(turn.mock.calls[0].arguments[0].toolChoice, 'none');
+});
+
+test('new evidence clears research coaching without falsifying write counts or extending a call budget', () => {
+  const prev = { noArtifactTurns: 49, noEvidenceTurns: 48, noArtifactCoachCount: 2, coachCount: 1 };
+  for (const [name, result] of [
+    ['repo.read', { path: 'a', content: 'first' }],
+    ['repo.search', { matches: [{ path: 'file', line: 1 }] }],
+    ['web.search', { results: [{ url: 'https://example.org' }] }],
+    ['web.fetch', { content: 'new article' }],
+    ['browser.snapshot', { text: 'new snapshot' }],
+  ]) {
+    const calls = [{ name, id: 'seen' }];
+    const observations = [{ callId: 'seen', result: { ok: true, ...result } }];
+    const { state } = evaluateTurnProgress(prev, { calls, observations });
+    assert.equal(state.noArtifactTurns, 50, name);
+    assert.equal(state.noEvidenceTurns, 0, name);
+    assert.equal(state.noArtifactCoachCount, 0);
+    assert.equal(state.coachCount, 0);
+    const opts = { progressState: state, callsSinceSwitch: 50 };
+    assert.equal(decideTurnAction(opts).action, 'continue');
+    assert.equal(decideTurnAction({ ...opts, task: { calls: 50, policy: { maxCalls: 50 } } }).code, 'CALL_BUDGET');
+    const replay = evaluateTurnProgress(state, { calls: [{ ...calls[0], args: { query: 'cosmetic change' } }],
+      observations: [{ callId: 'seen', result: { ...observations[0].result, timestamp: 102, requestId: 'other' } }] });
+    assert.equal(replay.hasFreshEvidence, false, name);
+    assert.equal(replay.state.noEvidenceTurns, 1);
+  }
+});
+
+test('empty searches remain bounded even when queries change on every turn', () => {
+  for (const [workspaceMode, limit] of [['copy', 32], ['live_ro', 48]]) {
+    let state;
+    const actions = [];
+    for (let i = 1; i <= limit; i++) {
+      const calls = [{ id: 'q', name: 'web.search', args: { query: 'query ' + i } }];
+      const observations = [{ callId: 'q', result: { ok: true, query: 'query ' + i, results: [] } }];
+      const progress = evaluateTurnProgress(state, { calls, observations });
+      const decision = decideTurnAction({ task: { workspaceMode, calls: i }, progressState: progress.state, callsSinceSwitch: i });
+      if (decision.action !== 'continue') actions.push([i, decision.action]);
+      state = decision.nextState;
+    }
+    assert.deepEqual(actions, [[14, 'coach'], [24, 'change_strategy'], [limit, 'stop']]);
+  }
+});
+
+test('missing, skipped and failed calls get no progress credit in a sparse batch', () => {
+  const calls = [write('missing'), read('denied'), read('cached'), read('fresh')];
+  const observations = [
+    { callId: 'fresh', result: { ok: true, path: 'a', content: 'real result' } },
+    { callId: 'denied', result: { ok: false, error: { code: 'EXECUTION_DENIED' } } },
+    { callId: 'cached', result: { ok: true, skipped: true, content: 'cached' } },
+  ];
+  const progress = evaluateTurnProgress({ noArtifactTurns: 13 }, { calls, observations });
+  assert.equal(progress.newObservationCount, 1);
+  assert.equal(progress.state.noArtifactTurns, 14);
+  const failed = evaluateTurnProgress(progress.state, { calls, observations: observations.slice(1) });
+  assert.equal(failed.madeAnyProgress, false);
+  assert.equal(failed.state.noEvidenceTurns, 1);
+});
+
+test('an identical unfinished text loop triggers recovery, distinct text or tools reset the streak', async t => {
+  const partial = { type: 'message', finish: 'continue', text: 'Still working.' };
+  const { rt, task } = await fixture(t, scripted(...Array(6).fill(partial), final), { empty: true });
+  const done = await rt.run(task.id);
+  assert.equal(done.status, 'completed');
+  assert.equal(done.recoveries, 1);
+  const next = await fixture(t, scripted(...Array(4).fill(partial), batch({ id: 'a', name: 'repo.list', args: {} }), ...Array(4).fill(partial),
+    { ...partial, text: 'Found the answer.' }, final), { empty: true });
+  const ok = await next.rt.run(next.task.id);
+  assert.equal(ok.status, 'completed');
+  assert.equal(ok.recoveries, 0);
 });
