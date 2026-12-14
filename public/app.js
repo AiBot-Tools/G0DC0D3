@@ -945,15 +945,14 @@ function renderComposer() {
     : task?.workspaceKind === 'conversation'
       ? (task.codeWorkspace ? 'Open GodCode or switch repository' : 'Attach a repository to this chat')
       : task ? 'Project locations, recent repos, and worktrees' : 'Choose a recent project, browse a folder, or drop one here';
-  setVisible('#composer-permissions', appMode === 'godcode' || Boolean(task?.codeWorkspace || task?.sourcePath));
+  setVisible('#composer-permissions', true);
   const permRulesNow = task && Array.isArray(task.permissionRules)
     ? task.permissionRules
     : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : []);
   const permPresetNow = typeof detectPermissionPreset === 'function' ? detectPermissionPreset(permRulesNow) : (permRulesNow.length ? 'custom' : 'permissive');
-  const shortPermLabel = { permissive: 'Autonomous', auto: 'AI Screened', acceptEdits: 'Auto-Edit', safe: 'Ask Shell', default: 'Ask All', dontAsk: 'Headless CI' }[permPresetNow] || `Custom (${permRulesNow.length})`;
-  const cmdSuffix = task ? (task.execution?.enabled && !task.planMode ? (task.execution.network && !state.privacy?.settings?.localOnly ? ' · Cmd+Net' : ' · Cmd') : '') : '';
-  setText('#composer-permissions-label', `${shortPermLabel}${cmdSuffix}`);
-  $('#composer-permissions').title = `Permission Gate: ${shortPermLabel} (Shift+Tab to cycle, click to configure)`;
+  const shortPermLabel = { permissive: 'Permissive', auto: 'AI Screened', acceptEdits: 'Accept Edits', safe: 'Strict', default: 'Ask First', dontAsk: 'Headless CI' }[permPresetNow] || `Custom (${permRulesNow.length})`;
+  setText('#composer-permissions-label', shortPermLabel);
+  $('#composer-permissions').title = `Permission Gate: ${shortPermLabel} (Shift+Tab to cycle, click to choose)`;
   $('#composer-model').title = race
     ? 'View the Conclave writers and judge'
     : pendingNextLabel
@@ -1428,19 +1427,30 @@ function renderApprovalBanner(task, loading = false) {
   }
   const onceBtn = $('#approval-once');
   if (onceBtn) {
-    onceBtn.textContent = isFolderGrant
+    const label = isFolderGrant
       ? `Grant ${approval.requestedAccess === 'rw' ? 'read/write' : 'read-only'} for session`
       : isCommandGrant
         ? 'Enable sandboxed commands for session'
         : 'Allow once';
+    onceBtn.innerHTML = `${escapeHTML(label)} <kbd class="approval-kbd" aria-hidden="true">↵</kbd>`;
   }
+  const moreBtn = $('#approval-more-btn');
+  const moreMenu = $('#approval-more-menu');
+  if (moreBtn) {
+    moreBtn.classList.toggle('hidden', isSessionGrant);
+    moreBtn.setAttribute('aria-expanded', 'false');
+    moreBtn.disabled = loading || approvalBusy || actionBusy || isCrewBusy(task);
+  }
+  if (moreMenu) moreMenu.classList.add('hidden');
   const alwaysBtn = $('#approval-always');
   if (alwaysBtn) alwaysBtn.classList.toggle('hidden', isSessionGrant);
+  const alwaysGlobalBtn = $('#approval-always-global');
+  if (alwaysGlobalBtn) alwaysGlobalBtn.classList.toggle('hidden', isSessionGrant);
   const patBtn = $('#approval-always-pattern');
   if (patBtn) {
     const suggested = approval.suggestedPattern;
     patBtn.classList.toggle('hidden', isSessionGrant || !suggested?.label);
-    if (suggested?.label) patBtn.textContent = `Allow "${suggested.label}"`;
+    if (suggested?.label) patBtn.textContent = `Allow "${suggested.label}" (this chat)`;
   }
   const targetText = approval.target || (approval.args && Object.keys(approval.args).length ? JSON.stringify(approval.args).slice(0, 220) : '');
   setText('#approval-target', targetText);
@@ -1452,17 +1462,34 @@ function renderApprovalBanner(task, loading = false) {
 
 async function resolveApprovalAction(task, decision) {
   if (!task || !task.pendingApproval || approvalBusy || actionBusy) return false;
-  if (!['once', 'always', 'always_pattern', 'deny'].includes(decision)) return false;
+  if (!['once', 'always', 'always_pattern', 'always_global', 'deny'].includes(decision)) return false;
   const isFolderGrant = task.pendingApproval.kind === 'folder_grant';
   const isCommandGrant = task.pendingApproval.kind === 'command_grant';
   const requestedAccess = task.pendingApproval.requestedAccess;
+  const saveGlobalRule = decision === 'always_global';
+  const apiDecision = saveGlobalRule ? 'always' : decision;
+  const pendingSnap = task.pendingApproval;
   approvalBusy = true;
   renderApprovalBanner(task, false);
   try {
+    if (saveGlobalRule && pendingSnap?.tool) {
+      try {
+        const cur = await api('/api/permissions');
+        const rules = Array.isArray(cur?.rules) ? cur.rules.slice() : [];
+        const pattern = pendingSnap.suggestedPattern?.pattern || (typeof pendingSnap.target === 'string' && pendingSnap.target.trim() ? pendingSnap.target.trim().slice(0, 180) : '*');
+        const dup = rules.some(r => r && r.action === 'allow' && r.tool === pendingSnap.tool && (r.pattern || '*') === pattern);
+        if (!dup) {
+          rules.unshift({ action: 'allow', tool: pendingSnap.tool, pattern, reason: 'Saved via Always allow (all chats)' });
+          const updated = await api('/api/permissions', { method: 'PATCH', body: JSON.stringify({ rules }) });
+          if (typeof state === 'object' && state) state.permissions = updated;
+          if (typeof globalPermissionsState !== 'undefined') globalPermissionsState = updated;
+        }
+      } catch {}
+    }
     const res = await api(`/api/tasks/${encodeURIComponent(task.id)}/approval`, {
       method: 'POST',
       body: JSON.stringify({
-        decision,
+        decision: apiDecision,
         approvalId: task.pendingApproval.id,
         argsHash: task.pendingApproval.argsHash,
         resume: true,

@@ -602,10 +602,12 @@ document.addEventListener('click', event => {
   if (epop && !epop.classList.contains('hidden') && !epop.contains(event.target) && !event.target.closest('#composer-effort')) closeEffortPopover();
   const cpop = $('#context-popover');
   if (cpop && !cpop.classList.contains('hidden') && !cpop.contains(event.target) && !event.target.closest('#composer-context-mode')) closeContextPopover();
+  const permpop = $('#permissions-popover');
+  if (permpop && !permpop.classList.contains('hidden') && !permpop.contains(event.target) && !event.target.closest('#composer-permissions')) closePermissionsPopover();
   const ppop = $('#project-popover');
   if (ppop && !ppop.classList.contains('hidden') && !ppop.contains(event.target) && !event.target.closest('#composer-project')) closeProjectPopover();
 });
-window.addEventListener('resize', () => { positionUltraPopover(); positionEffortPopover(); positionContextPopover(); positionProjectPopover(); });
+window.addEventListener('resize', () => { positionUltraPopover(); positionEffortPopover(); positionContextPopover(); positionPermissionsPopover(); positionProjectPopover(); });
 document.addEventListener('keydown', event => {
   if (event.isComposing) return;
   if (event.key === 'Escape' && $('#project-popover') && !$('#project-popover').classList.contains('hidden')) {
@@ -615,6 +617,15 @@ document.addEventListener('keydown', event => {
     event.stopImmediatePropagation();
     closeProjectPopover();
     $('#composer-project')?.focus();
+    return;
+  }
+  if (event.key === 'Escape' && $('#permissions-popover') && !$('#permissions-popover').classList.contains('hidden')) {
+    lastDialogCloseAt = Date.now();
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    closePermissionsPopover();
+    $('#composer-permissions')?.focus();
     return;
   }
   if (event.key === 'Escape' && $('#context-popover') && !$('#context-popover').classList.contains('hidden')) {

@@ -1346,6 +1346,10 @@ function closeAllPopovers(exceptId = null) {
     $('#context-popover')?.classList.add('hidden');
     $('#composer-context-mode')?.setAttribute('aria-expanded', 'false');
   }
+  if (exceptId !== 'permissions-popover') {
+    $('#permissions-popover')?.classList.add('hidden');
+    $('#composer-permissions')?.setAttribute('aria-expanded', 'false');
+  }
   if (exceptId !== 'project-popover') {
     $('#project-popover')?.classList.add('hidden');
     $('#composer-project')?.setAttribute('aria-expanded', 'false');

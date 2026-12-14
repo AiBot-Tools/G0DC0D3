@@ -1518,6 +1518,83 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   color: var(--red);
   box-shadow: 0 0 14px color-mix(in srgb, var(--red) 30%, transparent);
 }
+.approval-split-allow {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+.approval-split-allow .approval-split-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.approval-split-allow:has(.approval-split-caret.hidden) .approval-split-main {
+  border-radius: 8px;
+}
+.approval-split-allow .approval-split-caret {
+  min-width: 26px;
+  padding: 0 7px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 1px solid color-mix(in srgb, var(--bg) 28%, transparent);
+  font-size: .72rem;
+}
+.approval-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  min-width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg) 22%, transparent);
+  font: 600 .66rem/1 var(--mono);
+  opacity: .82;
+}
+.approval-more-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 224px;
+  max-width: min(320px, 85vw);
+  padding: 5px;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  background: var(--surface-solid, var(--panel));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .42);
+}
+.approval-more-menu.hidden { display: none; }
+.approval-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 .76rem/1.3 var(--font);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background .12s ease, color .12s ease;
+}
+.approval-menu-item:hover:not(:disabled),
+.approval-menu-item:focus-visible {
+  background: var(--panel-raised);
+  color: var(--text);
+  outline: none;
+}
+.approval-menu-item:disabled { opacity: .45; cursor: not-allowed; }
 /* ── Live Agent Todo Checklist Strip ───────────────────────── */
 .todo-strip { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft); overflow: hidden; animation: panelIn .16s ease-out; }
 .todo-strip-summary { display: flex; align-items: center; gap: 10px; padding: 7px 12px; list-style: none; cursor: pointer; font-size: .78rem; color: var(--text-secondary); user-select: none; }
@@ -1802,6 +1879,7 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
 .composer-options .composer-option#composer-model,
 .composer-options .composer-option#composer-project,
 .composer-options .composer-option#composer-effort,
+.composer-options .composer-option#composer-permissions,
 .composer-options .composer-option#composer-race {
   border-color: transparent;
   background: transparent;
@@ -1811,6 +1889,7 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
 .composer-options .composer-option#composer-model:hover,
 .composer-options .composer-option#composer-project:hover,
 .composer-options .composer-option#composer-effort:hover,
+.composer-options .composer-option#composer-permissions:hover,
 .composer-options .composer-option#composer-race:hover {
   background: var(--panel-raised);
   border-color: var(--line-subtle);

@@ -120,10 +120,29 @@ document.addEventListener('click', (event) => {
     }
     return;
   }
+  const approvalMoreBtn = event.target.closest('#approval-more-btn');
+  if (approvalMoreBtn) {
+    const menu = $('#approval-more-menu');
+    if (menu) {
+      const opening = menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', !opening);
+      approvalMoreBtn.setAttribute('aria-expanded', String(opening));
+    }
+    return;
+  }
   const approvalBtn = event.target.closest('[data-approval-decision]');
   if (approvalBtn && selectedData?.task) {
+    $('#approval-more-menu')?.classList.add('hidden');
+    $('#approval-more-btn')?.setAttribute('aria-expanded', 'false');
     resolveApprovalAction(selectedData.task, approvalBtn.dataset.approvalDecision);
     return;
+  }
+  if (!event.target.closest('#approval-split-allow')) {
+    const openMenu = $('#approval-more-menu');
+    if (openMenu && !openMenu.classList.contains('hidden')) {
+      openMenu.classList.add('hidden');
+      $('#approval-more-btn')?.setAttribute('aria-expanded', 'false');
+    }
   }
   const forkCp = event.target.closest('[data-fork-checkpoint]');
   if (forkCp && selectedData?.task) {
@@ -1408,7 +1427,10 @@ $('#composer-project').addEventListener('click', (event) => {
 });
 $('#project-new-task').addEventListener('click',()=>{ $('#project-dialog').close(); openCreate(undefined,{source:'project', objective:$('#composer-input').value,composerOrigin:selectedId || 'welcome'}); });
 $('#project-dialog').addEventListener('close',()=>$('#composer-project').focus());
-$('#composer-permissions').addEventListener('click',()=>openSettings('tools'));
+$('#composer-permissions')?.addEventListener('click', event => {
+  event.stopPropagation();
+  togglePermissionsPopover();
+});
 $('#composer-plan-mode')?.addEventListener('click',()=>togglePlanMode(selectedData?.task || null));
 $('#composer-context-mode')?.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -1433,7 +1455,7 @@ $('#composer-options-toggle')?.addEventListener('click', (event) => {
 document.addEventListener('click', (event) => {
   const shell = $('#composer-shell');
   if (!shell?.classList.contains('composer-options-open')) return;
-  if (event.target.closest('#composer-shell, #effort-popover, #context-popover, #ultra-popover, #project-popover, #model-picker, dialog[open]')) return;
+  if (event.target.closest('#composer-shell, #effort-popover, #context-popover, #permissions-popover, #ultra-popover, #project-popover, #model-picker, dialog[open]')) return;
   setComposerOptionsOpen(false);
 });
 function closeUltraPopover() {
@@ -1803,5 +1825,130 @@ $('#context-popover')?.addEventListener('click', async event => {
   const mode = btn.dataset.contextChoice;
   closeContextPopover();
   await setContextMode(selectedData?.task || null, mode);
+});
+
+const COMPOSER_PERM_CHOICES = [
+  { id: 'auto', icon: '✦', title: 'AI Screened', desc: 'Overseer auto-allows safe reads/builds and pauses only on risky actions.' },
+  { id: 'acceptEdits', icon: '✎', title: 'Accept Edits', desc: 'Workspace file edits run automatically; shell commands still ask.' },
+  { id: 'default', icon: '◎', title: 'Ask First', desc: 'Confirm writes and shell commands before execution.' },
+  { id: 'permissive', icon: '⚡', title: 'Permissive', desc: 'Auto-allow workspace tools without prompting.' },
+  { id: 'safe', icon: '⛨', title: 'Strict', desc: 'Confirm every write, edit, and shell command.' },
+];
+
+function closePermissionsPopover() {
+  const pop = $('#permissions-popover');
+  if (!pop || pop.classList.contains('hidden')) return;
+  pop.classList.add('hidden');
+  $('#composer-permissions')?.setAttribute('aria-expanded', 'false');
+  lastDialogCloseAt = Date.now();
+}
+
+function positionPermissionsPopover() {
+  const pop = $('#permissions-popover');
+  const btn = $('#composer-permissions');
+  if (!pop || !btn || pop.classList.contains('hidden')) return;
+  const rect = resolveAnchorRect(btn);
+  const popW = pop.offsetWidth || Math.min(356, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left));
+  const bottom = Math.max(12, Math.min(window.innerHeight - pop.offsetHeight - 12, window.innerHeight - rect.top + 8));
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.bottom = `${Math.round(bottom)}px`;
+}
+
+function renderPermissionsPopover() {
+  const pop = $('#permissions-popover');
+  if (!pop || pop.classList.contains('hidden')) return;
+  const task = selectedData?.task || null;
+  const rules = task && Array.isArray(task.permissionRules)
+    ? task.permissionRules
+    : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : []);
+  const current = typeof detectPermissionPreset === 'function' ? detectPermissionPreset(rules) : 'default';
+  const scopeLabel = task ? 'This conversation' : 'Default for new chats';
+  pop.innerHTML = `
+    <div class="ultra-popover-head">
+      <div><strong>Permission gate</strong><small>${escapeHTML(scopeLabel)}</small></div>
+      <button type="button" class="icon-button" data-close-permissions-popover aria-label="Close permission gate menu">×</button>
+    </div>
+    <div class="effort-pop-list" role="radiogroup" aria-label="Permission gate preset">
+      ${COMPOSER_PERM_CHOICES.map(c => `<button type="button" class="ultra-pop-card effort-pop-card${current === c.id ? ' active' : ''}" role="radio" aria-checked="${current === c.id}" data-perm-choice="${c.id}"><strong><span aria-hidden="true">${c.icon}</span><span>${c.title}</span></strong><span>${c.desc}</span></button>`).join('')}
+    </div>
+    <div class="ultra-popover-foot">
+      <button type="button" class="button button-quiet" data-perm-open-settings>Full rules →</button>
+    </div>`;
+  positionPermissionsPopover();
+}
+
+function togglePermissionsPopover(force) {
+  const pop = $('#permissions-popover');
+  if (!pop) return;
+  const open = typeof force === 'boolean' ? force : pop.classList.contains('hidden');
+  if (!open) { closePermissionsPopover(); return; }
+  closeAllPopovers('permissions-popover');
+  pop.classList.remove('hidden');
+  $('#composer-permissions')?.setAttribute('aria-expanded', 'true');
+  renderPermissionsPopover();
+}
+
+$('#permissions-popover')?.addEventListener('click', async event => {
+  if (event.target.closest('[data-close-permissions-popover]')) { closePermissionsPopover(); return; }
+  if (event.target.closest('[data-perm-open-settings]')) {
+    closePermissionsPopover();
+    if (typeof openSettings === 'function') openSettings('permissions');
+    return;
+  }
+  const btn = event.target.closest('[data-perm-choice]');
+  if (!btn) return;
+  const preset = btn.dataset.permChoice;
+  closePermissionsPopover();
+  const task = selectedData?.task || null;
+  try {
+    if (task) {
+      const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/permissions`, {
+        method: 'PATCH',
+        body: JSON.stringify({ preset }),
+      });
+      if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
+    } else {
+      const updated = await api('/api/permissions', {
+        method: 'PATCH',
+        body: JSON.stringify({ preset }),
+      });
+      state.permissions = updated;
+      if (typeof globalPermissionsState !== 'undefined') globalPermissionsState = updated;
+      if (typeof renderComposerModel === 'function') renderComposerModel();
+    }
+    const label = COMPOSER_PERM_CHOICES.find(c => c.id === preset)?.title || preset;
+    toast(`Permission gate: ${label}`);
+  } catch (err) {
+    toast(err?.message || 'Could not update permission gate');
+  }
+});
+
+// Press Enter to quick-allow ("Allow once") when an approval banner is active
+document.addEventListener('keydown', event => {
+  if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  const moreMenu = $('#approval-more-menu');
+  if (event.key === 'Escape' && moreMenu && !moreMenu.classList.contains('hidden')) {
+    moreMenu.classList.add('hidden');
+    $('#approval-more-btn')?.setAttribute('aria-expanded', 'false');
+    event.preventDefault();
+    return;
+  }
+  if (event.key !== 'Enter') return;
+  const banner = $('#approval-banner');
+  if (!banner || banner.classList.contains('hidden') || !selectedData?.task?.pendingApproval) return;
+  if (document.querySelector('dialog[open]')) return;
+  if (moreMenu && !moreMenu.classList.contains('hidden')) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== $('#approval-once')) {
+    const tag = active.tagName;
+    if (tag === 'TEXTAREA' && active.id === 'composer-input' && !active.value.trim()) {
+      // Allow Enter from an empty composer to quick-allow the pending approval
+    } else if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable || tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') {
+      return;
+    }
+  }
+  event.preventDefault();
+  resolveApprovalAction(selectedData.task, 'once');
 });
 
