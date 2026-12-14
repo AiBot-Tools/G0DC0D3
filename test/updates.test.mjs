@@ -19,6 +19,7 @@ import {
   sanitizeReleaseUrl,
 } from '../src/updates.mjs';
 import { createApp } from '../src/server.mjs';
+import { waitFor } from './helpers/wait-for.mjs';
 
 test('updates: parseSemver and compareSemver handle stable, prerelease, and v-prefixed versions', () => {
   assert.deepEqual(parseSemver('v0.3.1'), { major: 0, minor: 3, patch: 1, prerelease: '' });
@@ -351,4 +352,88 @@ test('stable updater ignores development tags even when release metadata disagre
     assert.equal(result.updateAvailable, false);
     assert.equal(result.downloadAsset, null);
   }
+});
+
+async function updateFixture(t, { onManifest = () => {}, onRedirect = null, version = () => '1.2.3', getPrivacy = () => ({}) } = {}) {
+  const dataDir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-update-prefs-'));
+  const name = 'G0DM0D3-1.2.3-macos-arm64.dmg';
+  const payload = Buffer.from('test data');
+  const hash = createHash('sha256').update(payload).digest('hex');
+  const requests = [];
+  const mgr = createUpdateManager({
+    dataDir, currentVersion: '1.2.2', initialDelayMs: 0, platform: 'darwin', arch: 'arm64', env: {}, getPrivacy,
+    fetchImpl: async (url, opts) => {
+      if (url.endsWith('/latest')) {
+        if (opts.headers['If-None-Match'] === '"cached"') return new Response(null, { status: 304 });
+        const assets = [name.replace('1.2.3', version()), 'SHA256SUMS.txt'].map(file => ({
+          name: file, browser_download_url: 'https://github.com/elder-plinius/G0DC0D3/releases/download/v' + version() + '/' + file,
+        }));
+        return Response.json({ tag_name: 'v' + version(), assets }, { headers: { etag: '"cached"' } });
+      }
+      requests.push(path.basename(url));
+      if (onRedirect && url.endsWith('.dmg')) {
+        onRedirect();
+        return new Response(null, { status: 302, headers: { location: 'https://objects.githubusercontent.com/installer' } });
+      }
+      if (url.endsWith('.txt')) {
+        await onManifest();
+        return new Response(hash + '  ' + name);
+      }
+      return new Response(payload);
+    },
+  });
+  t.after(async () => { mgr.close(); await fs.rm(dataDir, { recursive: true, force: true }); });
+  await mgr.start();
+  await mgr.check({ manual: true });
+  return { mgr, requests, name };
+}
+
+test('a cached release honors the current auto-download and skip preferences', async t => {
+  const { mgr, requests, name } = await updateFixture(t);
+  await mgr.updatePrefs({ autoDownload: false });
+  await mgr.check();
+  await mgr.updatePrefs({ autoDownload: true, skippedVersion: '1.2.3' });
+  await mgr.check();
+  assert.deepEqual(requests, []);
+  await mgr.updatePrefs({ skippedVersion: null });
+  await mgr.check();
+  await waitFor(() => mgr.getStatus().state === 'ready', 'background download after cached release check');
+  await mgr.check();
+  assert.deepEqual(requests, ['SHA256SUMS.txt', name]);
+});
+
+test('switching to Local-Only during checksum lookup prevents the installer request', async t => {
+  let localOnly = false;
+  const { mgr, requests } = await updateFixture(t, {
+    getPrivacy: () => ({ localOnly }), onManifest: () => { localOnly = true; },
+  });
+  await assert.rejects(mgr.download(), { code: 'PRIVACY_LOCAL_ONLY' });
+  assert.deepEqual(requests, ['SHA256SUMS.txt']);
+});
+
+test('switching to Local-Only on a redirect stops the next update request', async t => {
+  let localOnly = false;
+  const { mgr, requests, name } = await updateFixture(t, {
+    getPrivacy: () => ({ localOnly }), onRedirect: () => { localOnly = true; },
+  });
+  await assert.rejects(mgr.download(), { code: 'PRIVACY_LOCAL_ONLY' });
+  assert.deepEqual(requests, ['SHA256SUMS.txt', name]);
+});
+
+test('a release refresh cannot relabel an in-flight download as a newer installer', async t => {
+  let current = '1.2.3';
+  const { mgr } = await updateFixture(t, {
+    version: () => current,
+    onManifest: async () => {
+      current = '1.2.4';
+      await mgr.check({ manual: true });
+    },
+  });
+  const ready = await mgr.download();
+  assert.equal(ready.state, 'ready');
+  assert.equal(ready.latest.latestVersion, ready.stagedFile.version);
+  const fresh = await mgr.check({ manual: true });
+  assert.equal(fresh.latestVersion, '1.2.4');
+  assert.equal(fresh.manager.state, 'available');
+  assert.equal(fresh.manager.stagedFile, null);
 });

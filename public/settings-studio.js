@@ -1805,10 +1805,10 @@ function syncUpdatePill(status) {
   if (st === 'ready') {
     pill.classList.remove('hidden');
     pill.classList.add('is-ready');
-    label.textContent = status.canAutoInstall ? 'Restart to update' : 'Update ready';
+    label.textContent = 'Update ready';
     ver.textContent = tag;
     pill.title = status.canAutoInstall
-      ? `Click to install ${tag} and relaunch G0DM0D3`
+      ? `Install ${tag}. G0DM0D3 may restart or open the verified installer.`
       : `Click to open verified installer for ${tag}`;
   } else if (st === 'downloading' || st === 'verifying') {
     pill.classList.remove('hidden');
@@ -1886,7 +1886,7 @@ function renderUpdateStatus(status, errorMessage = '') {
     const verifiedBadge = status.stagedFile?.verifiedSha256 ? '<span class="update-status-date">SHA-256 verified</span>' : '';
     const installLabel = status.state === 'installing'
       ? 'Installing & restarting…'
-      : (status.canAutoInstall ? `Restart & Update to ${tag}` : `Open Installer (${status.stagedFile?.name || tag})`);
+      : (status.canAutoInstall ? `Install ${tag} (may restart)` : `Open Installer (${status.stagedFile?.name || tag})`);
     box.className = 'update-status-card is-available';
     box.innerHTML = `<div class="update-status-head"><span class="update-status-badge is-current">Ready to install</span><strong>v${escapeHTML(curVer)} → ${escapeHTML(tag)}</strong>${verifiedBadge}</div>${notesBlock}<div class="update-links"><button type="button" class="button button-primary" id="settings-install-update-btn"${status.state === 'installing' ? ' disabled' : ''}>${escapeHTML(installLabel)}</button><a class="button button-secondary" href="${escapeHTML(safeReleaseUrl)}" target="_blank" rel="noopener noreferrer">Release notes</a></div>`;
     $('#settings-install-update-btn')?.addEventListener('click', () => void installStagedUpdate());

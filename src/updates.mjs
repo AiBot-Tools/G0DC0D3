@@ -367,12 +367,15 @@ export async function detectAppBundlePath({ env = process.env, execPath = proces
   }
 }
 
-async function fetchAllowlistedDownload(startUrl, { fetchImpl = fetch, timeoutMs = 120000, signal = null } = {}) {
+async function fetchAllowlistedDownload(startUrl, { fetchImpl = fetch, timeoutMs = 120000, signal = null, isLocalOnly = () => false } = {}) {
   let current = sanitizeDownloadUrl(startUrl);
   if (!current) {
     throw Object.assign(new Error('Update download URL is not on an allowlisted GitHub Releases host.'), { status: 400, code: 'UPDATE_URL_DENIED' });
   }
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    // Recheck before each network hop, including redirects and the installer
+    // request following a potentially slow checksum lookup.
+    if (isLocalOnly()) throw Object.assign(new Error('Update downloads are disabled in Local-Only mode.'), { status: 403, code: 'PRIVACY_LOCAL_ONLY' });
     const combinedSignal = signal
       ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       : AbortSignal.timeout(timeoutMs);
@@ -558,15 +561,14 @@ export function createUpdateManager({
       if (manual) throw err;
       return getStatus();
     }
+    // Keep displayed metadata pinned to the installer until its operation ends.
+    if (activeDownloadPromise || installing) return { ...latest, manager: getStatus() };
     if (activeCheckPromise) return activeCheckPromise;
     activeCheckPromise = (async () => {
-      const prevState = state;
-      if (state !== 'downloading' && state !== 'verifying' && state !== 'installing') {
-        state = 'checking';
-      }
+      state = 'checking';
       error = null;
       try {
-        const res = await checkForUpdates({
+        const checked = await checkForUpdates({
           currentVersion: normalizedCurrent,
           privacy: getPrivacy?.(),
           fetchImpl,
@@ -574,28 +576,18 @@ export function createUpdateManager({
           arch,
           etag: manual ? null : lastEtag,
         });
-        lastCheckedAt = res.checkedAt || new Date().toISOString();
-        if (res.notModified && latest) {
-          if (res.etag) lastEtag = res.etag;
-          if (state === 'checking') {
-            if (prevState === 'idle' || prevState === 'error') {
-              state = latest.updateAvailable
-                ? (stagedFile && stagedFile.version === latest.latestVersion ? 'ready' : 'available')
-                : (latest.status === 'ahead' ? 'ahead' : 'up_to_date');
-            } else {
-              state = prevState;
-            }
-          }
-          return { ...latest, checkedAt: lastCheckedAt, manager: getStatus() };
-        }
-        if (res.etag) lastEtag = res.etag;
+        if (activeDownloadPromise || installing) return { ...latest, manager: getStatus() };
+        lastCheckedAt = checked.checkedAt || new Date().toISOString();
+        // A 304 reuses the release metadata, but preferences or download
+        // state may have changed since the previous check.
+        const res = checked.notModified && latest
+          ? { ...latest, checkedAt: lastCheckedAt, etag: checked.etag || lastEtag }
+          : checked;
+        lastEtag = res.etag || null;
         latest = res;
+        if (!res.updateAvailable || stagedFile?.version !== res.latestVersion) stagedFile = null;
         if (res.updateAvailable) {
-          if (stagedFile && stagedFile.version === res.latestVersion) {
-            state = 'ready';
-          } else if (state !== 'downloading' && state !== 'verifying' && state !== 'installing') {
-            state = 'available';
-          }
+          state = stagedFile ? 'ready' : 'available';
           // Auto-download in background if enabled and not skipped
           if (!manual && prefs.autoDownload && prefs.skippedVersion !== res.latestVersion && res.downloadAsset && res.checksumAsset && state === 'available' && updatesDir) {
             void download().catch(() => {});
@@ -639,6 +631,10 @@ export function createUpdateManager({
       const partPath = `${finalPath}.part`;
 
       error = null;
+      state = 'downloading';
+      progress = { bytesDownloaded: 0, totalBytes: Number(asset.size) || 0, percent: 0 };
+      const controller = new AbortController();
+      downloadAbort = controller;
       try {
         await fs.mkdir(versionDir, { recursive: true });
 
@@ -649,9 +645,10 @@ export function createUpdateManager({
         }
         let sumText;
         try {
-          const sumRes = await fetchAllowlistedDownload(checksumAsset.url, { fetchImpl, timeoutMs: 15000 });
+          const sumRes = await fetchAllowlistedDownload(checksumAsset.url, { fetchImpl, timeoutMs: 15000, signal: controller.signal, isLocalOnly });
           sumText = await readBoundedText(sumRes, MAX_CHECKSUM_BYTES);
-        } catch {
+        } catch (err) {
+          if (err?.code === 'PRIVACY_LOCAL_ONLY') throw err;
           throw Object.assign(new Error('Could not fetch release SHA256 checksum to verify download integrity.'), { status: 502, code: 'UPDATE_CHECKSUM_FETCH_FAILED' });
         }
         const expectedSha256 = parseChecksumForAsset(sumText, asset.name);
@@ -674,11 +671,7 @@ export function createUpdateManager({
           }
         } catch {}
 
-        state = 'downloading';
-        progress = { bytesDownloaded: 0, totalBytes: Number(asset.size) || 0, percent: 0 };
-        downloadAbort = new AbortController();
-
-        const res = await fetchAllowlistedDownload(asset.url, { fetchImpl, timeoutMs: 180000, signal: downloadAbort.signal });
+        const res = await fetchAllowlistedDownload(asset.url, { fetchImpl, timeoutMs: 180000, signal: controller.signal, isLocalOnly });
         const headerLen = Number(res.headers?.get?.('content-length')) || Number(asset.size) || 0;
         if (headerLen > MAX_DOWNLOAD_BYTES) {
           await res.body?.cancel?.().catch(() => {});

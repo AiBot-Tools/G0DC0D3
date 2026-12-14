@@ -34,13 +34,15 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
   await ev(`(() => {
     document.querySelectorAll('dialog[open]').forEach(d => d.close());
     window.__uiErrors = [];
-    window.addEventListener('error', e => __uiErrors.push(e.message));
+    window.addEventListener('error', e => __uiErrors.push(e.error?.stack || e.message));
     document.addEventListener('securitypolicyviolation', e => __uiErrors.push(e.violatedDirective));
     return true;
   })()`);
 
   await t.test('the composer can open and select a model before Settings mounts', async () => {
-    // The deferred settings.js creates this dialog after model-picker.js runs.
+    // The picker can be ready while later deferred scripts are still binding
+    // settings handlers. Finish startup before simulating an absent dialog.
+    await waitFor(() => ev("document.readyState === 'complete'"), 'deferred UI scripts', 30000);
     const result = await ev(`(async () => {
       const settings = document.querySelector('#settings-dialog');
       settings?.remove();
@@ -53,6 +55,23 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
       }
     })()`);
     assert.deepEqual(result, ['local:choice-002', false]);
+  });
+
+  await t.test('an unpublished Min p is distinct from an explicit zero', async () => {
+    const values = await ev(`(() => {
+      const container = document.createElement('div');
+      container.innerHTML = '<label><input name="min_p" type="number" step="any"></label>';
+      ModelParameterControls(container);
+      const input = container.querySelector('[name=min_p]');
+      const reset = container.querySelector('.parameter-default');
+      const before = input.placeholder;
+      input.value = '0';
+      input.dispatchEvent(new Event('input'));
+      const explicit = [input.value, reset.textContent];
+      reset.click();
+      return [before, ...explicit, input.value, reset.textContent];
+    })()`);
+    assert.deepEqual(values, ['Default', '0', 'Reset', '', 'Default']);
   });
 
   await t.test('141 models remain visible, scrollable and selectable', async () => {
@@ -144,6 +163,24 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.match((await response.json()).text, /Large PDF fixture/);
     const rejected = await fetch(base + '/api/attachments/extract', { method: 'POST', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' }, body: JSON.stringify({dataBase64:Buffer.alloc(20*1024*1024+1,32).toString('base64')}) });
     assert.equal(rejected.status, 413);
+  });
+
+  await t.test('live draft copy acknowledges the asynchronous clipboard result', async () => {
+    const result = await ev(`(async () => {
+      let copied;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copied = text; } } });
+      try {
+        openLiveDraftDock({ name: 'repo.write', preview: 'Fixture draft' });
+        const button = document.querySelector('[data-draft-copy]');
+        button.click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        return [copied, button.textContent];
+      } finally {
+        delete navigator.clipboard;
+        closeArtifactDock();
+      }
+    })()`);
+    assert.deepEqual(result, ['Fixture draft', 'Copied']);
   });
 
   await t.test('preview tabs switch, close and clear when leaving the chat', async () => {

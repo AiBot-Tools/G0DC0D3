@@ -38,7 +38,7 @@ window.ModelParameterControls = function(container) {
       const value=hasValue ? Number(number.value) : limit.default ?? initial;
       const invalid=hasValue && (!limit.supported || value<limit.min || value>limit.max);
       number.setCustomValidity(invalid ? !limit.supported ? 'Clear this override: it is not supported by the selected models.' : `Enter a value from ${limit.min} to ${limit.max}, or use Default.` : '');
-      const defaultVal = limit.default !== undefined ? limit.default : (name === 'seed' ? null : initial);
+      const defaultVal = limit.default ?? null;
       const defaultDisplay = defaultVal !== null ? `(Default) ${name === 'max_tokens' ? Number(defaultVal).toLocaleString() : defaultVal}` : 'Default';
       card.classList.toggle('parameter-overridden',hasValue); card.classList.toggle('parameter-invalid',invalid);
       reset.disabled=!hasValue; reset.textContent=hasValue?'Reset':defaultDisplay;
