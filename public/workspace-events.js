@@ -1901,6 +1901,11 @@ $('#permissions-popover')?.addEventListener('click', async event => {
   const preset = btn.dataset.permChoice;
   closePermissionsPopover();
   const task = selectedData?.task || null;
+  if (typeof applyPermissionPreset === 'function') {
+    await applyPermissionPreset(preset, task);
+    if (typeof renderComposer === 'function') renderComposer();
+    return;
+  }
   try {
     if (task) {
       const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/permissions`, {
@@ -1915,7 +1920,7 @@ $('#permissions-popover')?.addEventListener('click', async event => {
       });
       state.permissions = updated;
       if (typeof globalPermissionsState !== 'undefined') globalPermissionsState = updated;
-      if (typeof renderComposerModel === 'function') renderComposerModel();
+      if (typeof renderComposer === 'function') renderComposer();
     }
     const label = COMPOSER_PERM_CHOICES.find(c => c.id === preset)?.title || preset;
     toast(`Permission gate: ${label}`);
