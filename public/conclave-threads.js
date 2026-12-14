@@ -28,7 +28,7 @@
     el('sharing').textContent = crewWorker
       ? 'This model will receive the worker’s project context and history. Permissions, time and budget stay the same.'
       : 'Shares this report and your instruction. Only the recipient runs.';
-    if (crewWorker) el('control').classList.toggle('hidden', delegating || !el('control').dataset.action);
+    if (crewWorker) el('control').classList.toggle('hidden', delegating || !el('control').dataset.workerAction);
     if (el('steer-form').dataset.report === 'true') {
       const placeholder = delegating ? 'What should they check?' : 'Ask a follow-up…';
       el('steer-input').placeholder = placeholder;
@@ -44,7 +44,7 @@
       (delegating && (crewWorker || el('recipient').options.length > 1) ? el('recipient') : crewWorker ? el('delegate') : el('steer-input')).focus();
     });
     el('control').addEventListener('click', () => {
-      const action = el('control').dataset.action;
+      const action = el('control').dataset.workerAction;
       if (!action) return;
       if (crewWorker) void controlCrew(crewWorker, action);
       else void correct(action);
@@ -132,7 +132,7 @@
       : isTeam && active && worker.canPause ? 'pause' : item?.paused && (cs.canCorrect || cs.active) ? 'resume' : '';
     const control = el('control');
     control.classList.toggle('hidden', !action);
-    control.dataset.action = action;
+    control.dataset.workerAction = action;
     control.textContent = action === 'pause' ? 'Pause' : 'Resume';
     control.disabled = busy || (!crewWorker && action === 'resume' && !cs?.remainingCalls);
     const peers = crewWorker ? worker.targets : report?.ok && !report.paused ? cs.blackboard

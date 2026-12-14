@@ -82,6 +82,17 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.match(await ev('document.querySelector("#venice-count").textContent'), /141 models available/);
     assert.equal(await ev('pickerModels.length'), 80);
     assert.match(await ev('document.querySelector("#model-picker-count").textContent'), /141 models/);
+    // Scroll as soon as the results render, before the browser paints the next frame.
+    const moreVisible = await ev(`(async () => {
+      document.querySelector('#model-picker-search').dispatchEvent(new Event('input'));
+      const list = document.querySelector('#model-picker-results');
+      list.scrollTop = list.scrollHeight;
+      await new Promise(requestAnimationFrame);
+      const more = list.querySelector('[data-picker-more]').getBoundingClientRect();
+      const bounds = list.getBoundingClientRect();
+      return more.top >= bounds.top && more.bottom <= bounds.bottom;
+    })()`);
+    assert.ok(moreVisible, 'Initial selection must not scroll Show more out of view');
     await pool.act(sid, { action: 'click', selector: '[data-picker-more]' }, { privacy: { localOnly: false } });
     assert.equal(await ev('pickerModels.length'), 141);
     assert.equal(await ev('document.querySelector(".model-picker-option.highlighted").id === document.activeElement.id'), true);

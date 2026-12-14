@@ -924,9 +924,13 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
   const dlgs = JSON.parse((await uiPool.evaluate(sid, { expression: `[...document.querySelectorAll('dialog[open]')].map(d => d.id)` })).result);
   if (dlgs.length) await uiPool.act(sid, { action: 'press', key: 'Escape', waitMs: 150 }, { privacy: { localOnly: false } });
 
-  await waitForBrowserState(uiPool, sid, 'Boolean(window.G0DBrowserLive)', 'Live Browser module ready');
-  await uiPool.evaluate(sid, { expression: `window.G0DBrowserLive.syncTask({ id: ${JSON.stringify(task.id)} }); window.G0DBrowserLive.open(); true;` });
-  await new Promise(r => setTimeout(r, 450));
+  // Select the task in the app so a late workspace refresh cannot reset the
+  // dock to about:blank. Wait for the actual page and frame before inspecting it.
+  await waitForBrowserState(uiPool, sid, `Boolean(window.G0DBrowserLive && window.G0DApp &&
+    !refreshing && document.querySelector('#connection.online'))`, 'Live Browser app ready');
+  await uiPool.evaluate(sid, { expression: `selectTask(${JSON.stringify(task.id)}).then(() => { window.G0DBrowserLive.open(); return true; })` });
+  await waitForBrowserState(uiPool, sid, `Boolean(document.getElementById('bl-url-text')?.textContent === ${JSON.stringify(targetUrl)} &&
+    document.querySelector('#browser-live-canvas:not(.hidden)'))`, 'Live Browser target URL and visible canvas');
 
   const dockCheck = JSON.parse((await uiPool.evaluate(sid, {
     expression: `(() => ({
@@ -938,7 +942,7 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
     }))()`
   })).result);
   assert.equal(dockCheck.open, true);
-  assert.match(dockCheck.url, /127\.0\.0\.1/);
+  assert.equal(dockCheck.url, targetUrl);
   assert.equal(dockCheck.canvasVisible, true);
   assert.equal(dockCheck.inlineStyles, 0);
   assert.deepEqual(dockCheck.errors, []);

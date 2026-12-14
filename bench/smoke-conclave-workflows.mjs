@@ -39,7 +39,7 @@ const waitFor = async expression => {
     const stage = G0DConclave.getState()?.conclaveSession;
     const button = document.querySelector('#pi-control');
     return { status: stage?.status, phase: stage?.phase, revision: stage?.revision,
-      correct: stage?.canCorrect, active: stage?.active, action: button?.dataset.action,
+      correct: stage?.canCorrect, active: stage?.active, action: button?.dataset.workerAction,
       disabled: button?.disabled, chat: G0DApp.getSelectedData()?.task?.status,
       toast: document.querySelector('.toast')?.textContent, errors: window.workflowErrors };
   })()`);
@@ -343,13 +343,22 @@ try {
   assert.equal(firstReport, false, 'The specialist must be inside the blocked provider turn');
   const clickWorker = async selector => pool.act(sid, { action: 'click', selector, waitMs: 90 });
   await clickWorker('.crb-team button:nth-child(2)');
-  await waitFor(`document.querySelector('#pi-control').dataset.action === 'pause' && !document.querySelector('#pi-control').disabled`);
+  await waitFor(`document.querySelector('#pi-control').dataset.workerAction === 'pause' && !document.querySelector('#pi-control').disabled`);
+  // A worker click must never also dispatch the chat's Pause or Resume action.
+  const chatControls = [];
+  const trackChatControl = req => {
+    if (req.method === 'POST' && /^\/api\/tasks\/[^/]+\/(pause|resume)$/.test(req.url)) chatControls.push(req.url);
+  };
+  app.server.on('request', trackChatControl);
   await clickWorker('#pi-control');
-  await waitFor(`G0DConclave.getState()?.conclaveSession?.canCorrect && document.querySelector('#pi-control').dataset.action === 'resume' && !document.querySelector('#pi-control').disabled`);
+  assert.deepEqual(chatControls, [], 'Pausing a specialist also controlled the parent task');
+  await waitFor(`G0DConclave.getState()?.conclaveSession?.canCorrect && document.querySelector('#pi-control').dataset.workerAction === 'resume' && !document.querySelector('#pi-control').disabled`);
   assert.deepEqual(turns, ['neon', 'astra', 'fable']);
   await capture('worker-paused');
   await clickWorker('#pi-control');
   await waitFor(`G0DConclave.getState()?.conclaveSession?.revision === 1 && document.querySelector('#pi-delegate').getClientRects().length && document.querySelector('#pi-output').innerText.includes('12 items')`);
+  app.server.off('request', trackChatControl);
+  assert.deepEqual(chatControls, [], 'Resuming a specialist also controlled the parent task');
   assert.deepEqual(turns, ['neon', 'astra', 'fable', 'astra']);
   await clickWorker('#pi-delegate');
   assert.equal(await ev(`document.querySelector('#pi-recipient option:checked').textContent`), 'Specialist 2 · Fable');
@@ -440,7 +449,7 @@ try {
     await waitFor(`G0DConclave.getState()?.crew?.calls === 2 && document.querySelector('#crew-details summary')?.textContent.includes('2 / 12 calls')`);
     await capture('crew-steer');
     await clickWorker('#pi-control');
-    await waitFor(`document.querySelector('#pi-control').dataset.action === 'resume' && document.querySelector('#pi-delegate').getClientRects().length > 0`);
+    await waitFor(`document.querySelector('#pi-control').dataset.workerAction === 'resume' && document.querySelector('#pi-delegate').getClientRects().length > 0`);
     await clickWorker('#pi-delegate');
     await ev(`(() => { document.querySelector('#pi-recipient').value = 'local:fable'; return true; })()`);
     await capture('crew-delegate');

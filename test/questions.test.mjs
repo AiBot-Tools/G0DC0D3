@@ -223,8 +223,14 @@ test('Chromium: clickable single/multi choices, custom input, refresh, keyboard,
       }));
       return current;
     });
-    await pool.open(sid, { url: server.root, viewport: { width: 390, height: 844 }, waitMs: 300 }, { privacy: { localOnly: false } });
-    await waitFor(() => evaluate(`Boolean(window.G0DApp && !refreshing && document.querySelector('#connection.online'))`), 'question fixture mobile refresh', 30000);
+    // Resize the live tab like the Conclave narrow-layout smoke test. A second
+    // navigation races app startup on Windows and discards the error listeners.
+    await pool.sessions.get(sid).send('Emulation.setDeviceMetricsOverride', {
+      width: 390, height: 844, deviceScaleFactor: 1, mobile: false,
+    });
+    await evaluate('refresh().then(() => true)');
+    await waitFor(() => evaluate(`Boolean(innerWidth === 390 && innerHeight === 844 && window.G0DApp &&
+      !refreshing && document.querySelector('#connection.online'))`), 'question fixture mobile refresh', 30000);
     await evaluate(`selectTask(${JSON.stringify(longTask.id)}).then(() => true)`);
     await evaluate(`(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); return true; })()`);
     assert.equal(await evaluate(`document.querySelectorAll('#question-banner img').length`), 0);
@@ -232,6 +238,7 @@ test('Chromium: clickable single/multi choices, custom input, refresh, keyboard,
     assert.equal(await evaluate(`document.querySelector('#question-banner').scrollWidth <= document.querySelector('#question-banner').clientWidth + 1`), true);
     assert.equal(await evaluate(`document.querySelector('#question-submit-btn').getBoundingClientRect().bottom <= innerHeight`), true);
     await typeChoice('[data-question-id="long-3"] .question-other-input', 'Final custom choice');
+    assert.deepEqual(await evaluate('window.__choiceErrors'), []);
     if (process.env.G0D_CHOICES_SCREENSHOT) {
       await pool.screenshot(sid, {});
       await fs.writeFile(process.env.G0D_CHOICES_SCREENSHOT.replace('.png', '-mobile.png'), pool.sessions.get(sid).latestScreenshot);

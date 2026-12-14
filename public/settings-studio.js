@@ -640,7 +640,7 @@ $('#privacy-scope-save')?.addEventListener('click', () => {
 $('#privacy-burn-btn')?.addEventListener('click', async () => {
   const ok = await confirmModal({
     title: 'Clear Session?',
-    message: 'Clears outbound audit logs, local routing learning, learned refusal patterns, and closes all ephemeral browser profiles. Your saved chats remain intact.',
+    message: 'Clears outbound audit logs, local routing learning, learned refusal patterns, and closes all ephemeral browser profiles. Also stops app turns and clears their local links and cached replies. Saved Godmode chats and the other apps’ histories remain intact.',
     confirmLabel: 'Clear Session',
     danger: true,
   });
@@ -652,6 +652,7 @@ $('#privacy-burn-btn')?.addEventListener('click', async () => {
     const res = await api('/api/privacy/burn', { method: 'POST', body: JSON.stringify({ includeTasks: false }) });
     closeArtifactDock({ recordDismiss: false });
     window.G0DConclaveWorkflows?.reset();
+    window.G0DNativeApps?.reset();
     if (typeof clearHomeDashSession === 'function') clearHomeDashSession(false);
     if (res.privacy) renderPrivacySettings(res.privacy);
     if (res.overseer && typeof overseerData !== 'undefined') {
@@ -689,6 +690,7 @@ $('#privacy-shred-all-btn')?.addEventListener('click', async () => {
     const res = await api('/api/privacy/burn', { method: 'POST', body: JSON.stringify({ includeTasks: true }) });
     closeArtifactDock({ recordDismiss: false });
     window.G0DConclaveWorkflows?.reset();
+    window.G0DNativeApps?.reset();
     if (typeof clearHomeDashSession === 'function') clearHomeDashSession(true);
     if (res.privacy) renderPrivacySettings(res.privacy);
     if (res.overseer && typeof overseerData !== 'undefined') {
