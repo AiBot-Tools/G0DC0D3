@@ -178,7 +178,7 @@ try {
   await waitFor(`!document.querySelector('#na-offline').hidden`);
   const running = (await app.runtime.nativeSessions.view(task.id)).sessions.find(s => s.id === assistant);
   await app.runtime.nativeSessions.action(task.id, { action: 'stop', id: assistant, runId: running.runId });
-  await waitFor(`document.querySelector('#na-count').textContent === 'App chats' && document.querySelector('#na-offline').hidden`);
+  await waitFor(`document.querySelector('#na-count').textContent === 'Harness chats' && document.querySelector('#na-offline').hidden`);
   assert.equal(await ev(`window.appReads >= 2 && document.querySelector('#na-stop').hidden`), true);
   await click('na-history');
   await waitFor(`document.querySelectorAll('#na-results button').length === 8`);

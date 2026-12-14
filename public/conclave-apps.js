@@ -14,21 +14,21 @@
     reset();
     const view = current = { root, taskId, demo };
     if (!taskId || demo) {
-      root.textContent = demo ? 'Exit Preview to connect an installed app.' : 'Open a project or chat to use your installed apps.';
+      root.textContent = demo ? 'Exit Preview to connect a coding harness.' : 'Open a project or chat to use your local coding harnesses.';
       return;
     }
     const route = '/api/tasks/' + encodeURIComponent(taskId) + '/conclave/apps';
     const live = () => current === view && window.G0DApp?.getSelectedId() === taskId;
     root.innerHTML = `
-      <div class="na-row na-head"><strong id="na-count">App chats</strong>
+      <div class="na-row na-head"><strong id="na-count">Harness chats</strong>
         <button type="button" class="button button-quiet" id="na-history" aria-controls="na-archive" aria-expanded="false" hidden>History</button>
         <button type="button" class="button button-quiet" id="na-connect">Connections</button>
         <button type="button" class="button button-secondary" id="na-new" hidden>+ New</button></div>
       <div id="na-folder" class="na-note"></div>
       <div id="na-offline" class="na-row" hidden><span role="status">Updates paused. Reconnecting…</span>
         <button type="button" class="button button-quiet" id="na-retry">Retry now</button></div>
-      <section id="na-archive" hidden aria-label="App history in this folder">
-        <input type="search" id="na-search" aria-label="Filter app history" placeholder="Find a chat in this folder…">
+      <section id="na-archive" hidden aria-label="Harness history in this folder">
+        <input type="search" id="na-search" aria-label="Filter harness history" placeholder="Find a harness chat in this folder…">
         <div id="na-results"></div>
         <div id="na-preview" hidden></div>
       </section>
@@ -51,7 +51,7 @@
           <button type="button" class="button button-quiet" id="na-unqueue" hidden>Cancel queued message</button></div>
         <div id="na-input">
           <div class="na-row" id="na-source" hidden><strong></strong><button type="button" class="button button-quiet" id="na-cancel">Cancel</button></div>
-          <textarea id="na-prompt" rows="2" maxlength="16000" aria-label="Message to installed app" placeholder="Give this app a project task…"></textarea>
+          <textarea id="na-prompt" rows="2" maxlength="16000" aria-label="Message to coding harness" placeholder="Give this harness a project task…"></textarea>
           <div class="na-row"><button type="button" class="button button-quiet" id="na-mission">Use project brief</button>
             <button type="button" class="button button-quiet" id="na-import">Link Codex chat</button></div>
           <label id="na-review-label" class="na-note">Second opinion<select id="na-review"></select></label>
@@ -71,7 +71,7 @@
         </div>
         <small class="na-note">Last 40 messages and tool labels per chat. Unlink clears this copy only.</small>
       </form>
-      <button type="button" class="button button-quiet" id="na-reload">Reload apps</button>`;
+      <button type="button" class="button button-quiet" id="na-reload">Reload harnesses</button>`;
     const el = name => root.querySelector('#na-' + name);
     const drafts = new Map(), handoffs = new Map();
     let misses = 0, historySeq = 0, historyRows = [];
@@ -112,7 +112,7 @@
       const list = el('chats');
       const rows = [...state.sessions].sort((a, b) => Number(!!b.runId) - Number(!!a.runId));
       list.hidden = !rows.length;
-      el('count').textContent = misses ? 'Reconnecting…' : busy() ? busy() + ' running' : 'App chats';
+      el('count').textContent = misses ? 'Reconnecting…' : busy() ? busy() + ' running' : 'Harness chats';
       el('count').classList.toggle('is-live', !!busy() && !misses);
       el('new').hidden = !rows.length;
       el('history').hidden = !state.project;

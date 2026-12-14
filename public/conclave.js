@@ -181,7 +181,7 @@
         <div class="conclave-lenses" role="tablist" aria-label="Conclave views">
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-chamber" aria-controls="conclave-view-chamber" tabindex="-1" data-conclave-lens="chamber">Chamber<span class="chamber-dec-badge hidden" id="conclave-chamber-badge"></span></button>
           <button type="button" class="conclave-lens active" role="tab" aria-selected="true" id="conclave-tab-stage" aria-controls="conclave-view-stage" tabindex="0" data-conclave-lens="stage">Stage</button>
-          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-apps" aria-controls="conclave-view-apps" tabindex="-1" data-conclave-lens="apps">Apps</button>
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-apps" aria-controls="conclave-view-apps" tabindex="-1" data-conclave-lens="apps">Harnesses</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-cards" aria-controls="conclave-view-cards" tabindex="-1" data-conclave-lens="cards">Cards</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-timeline" aria-controls="conclave-view-timeline" tabindex="-1" data-conclave-lens="timeline">Timeline</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-roster" aria-controls="conclave-view-roster" tabindex="-1" data-conclave-lens="roster">Roster</button>

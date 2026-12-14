@@ -1039,7 +1039,7 @@ export class RuntimeOverseerOpsMixin {
     if (settings.mode === 'interject') {
       const events = this.store.getRecentEvents(taskId, 60);
       const toolErrors = events.filter(e => e.type === 'tool.completed' && (e.data?.result?.ok === false || e.data?.status === 'failed')).length;
-      const hadFriction = Number(task.recoveries || 0) >= 1 || toolErrors >= 2 || (task.followups || []).length >= 2;
+      const hadFriction = Number(task.recoveries || 0) >= 1 || toolErrors >= 2;
       if (hadFriction) {
         this.analyzeAdvisorNow({ focusTaskId: taskId, trigger: 'interject' }).catch(() => {});
         return;

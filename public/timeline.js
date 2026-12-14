@@ -713,10 +713,11 @@ function renderTimeline(events, total, task) {
       const advList = advState?.proposals || [];
       const liveProp = ad.proposalId ? advList.find(p => p && p.id === ad.proposalId) : null;
       const isApplied = liveProp?.status === 'applied';
+      const applyLabel = ad.kind === 'framework_idea' ? 'Copy brief' : 'Apply 1-click';
       const applyBtnHtml = isApplied
         ? '<span class="import-done-pill advisor-status-applied">Applied ✓</span>'
         : ad.proposalId && (!advState || liveProp)
-          ? `<button type="button" class="button button-primary svc-action-btn" data-advisor-apply-inline="${escapeHTML(ad.proposalId)}" ${advisorBusy ? 'disabled' : ''}>Apply 1-click</button>`
+          ? `<button type="button" class="button button-primary svc-action-btn" data-advisor-apply-inline="${escapeHTML(ad.proposalId)}" ${advisorBusy ? 'disabled' : ''}>${applyLabel}</button>`
           : '<span class="field-help">Dismissed</span>';
       messages.push(`<details class="overseer-receipt advisor-interject-receipt" data-disclosure="${escapeHTML(aKey)}" ${openDetails.has(aKey) ? 'open' : ''}><summary><span aria-hidden="true">✦</span><span class="overseer-receipt-title">Overseer Advisor · ${escapeHTML(ad.title)}</span><span>${escapeHTML(ad.kind || 'suggestion')} · ${escapeHTML(ad.impact || 'medium')}</span></summary><div class="overseer-receipt-body"><p class="overseer-receipt-guidance">${escapeHTML(ad.rationale || '')}</p><div class="advisor-interject-actions">${applyBtnHtml}<button type="button" class="button button-quiet svc-action-btn" data-advisor-open-panel>Review all in Settings →</button></div></div></details>`);
     } else if (['overseer.advised', 'overseer.audited', 'overseer.coached', 'overseer.judged', 'hypertuner.selected', 'providers.updated', 'permission.auto_approved', 'memory.auto_learned', 'routing.retry_scheduled', 'routing.strategy_changed', 'routing.profile_changed', 'routing.reframe_retry', 'model.switched', 'owner.refusal_reported', 'hook.blocked'].includes(event.type)) {

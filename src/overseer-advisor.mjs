@@ -211,7 +211,9 @@ export function collectAdvisorSignals({ store, runtime = null, focusTaskId = nul
       }
     }
 
-    if (retries >= 2 || refusals >= 1 || toolErrors >= 3) {
+    const windowedRetries = [...retryTriggers.values()].reduce((sum, n) => sum + n, 0);
+    const effectiveRetries = events.length >= 100 ? windowedRetries : Math.max(windowedRetries, retries);
+    if (effectiveRetries >= 2 || refusals >= 1 || toolErrors >= 3) {
       const recentTrace = retryTrace.slice(-6).map(r => ({
         attempt: r.attempt,
         trigger: r.trigger,
@@ -223,7 +225,7 @@ export function collectAdvisorSignals({ store, runtime = null, focusTaskId = nul
         title: String(task.title || task.id).slice(0, 80),
         providerId: task.providerId || null,
         status: task.status,
-        retries,
+        retries: effectiveRetries,
         refusals,
         toolErrors,
         retryTriggers: Object.fromEntries(retryTriggers),
