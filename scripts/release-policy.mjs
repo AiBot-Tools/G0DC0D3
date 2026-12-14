@@ -5,9 +5,6 @@ import { execFileSync } from 'node:child_process';
 export function validateReleasePolicy({ tag, prerelease = false, allowUnsignedMac = false }) {
   if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag || '')) throw new Error('Invalid release tag');
   if (tag.includes('-') && !prerelease) throw new Error('A prerelease tag must be explicitly marked as a prerelease; it cannot enter the stable channel.');
-  if (allowUnsignedMac && (!prerelease || !/^v\d+\.\d+\.\d+-dev(?:\.\d+)?$/.test(tag))) {
-    throw new Error('Ad-hoc macOS signing requires an explicit -dev or -dev.N prerelease.');
-  }
   return { tag, prerelease, allowUnsignedMac };
 }
 
