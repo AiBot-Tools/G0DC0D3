@@ -145,7 +145,7 @@
     };
     try {
       const savedW = Number(localStorage.getItem(BROWSER_WIDTH_KEY));
-      if (Number.isFinite(savedW) && savedW >= 360) applyBrowserDockWidth(savedW);
+      if (Number.isFinite(savedW) && savedW >= 360) document.documentElement.style.setProperty('--browser-dock-width', `${savedW}px`);
     } catch {}
     if (resizerEl) {
       let dragging = false;

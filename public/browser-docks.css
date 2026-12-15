@@ -1262,10 +1262,19 @@
   color: var(--amber, #fbbf24);
 }
 body.browser-open .app-shell {
-  grid-template-columns: var(--sidebar-split-width, 184px) minmax(320px, 1fr) var(--browser-dock-width, clamp(440px, 46vw, 720px));
+  /* Keep both panels usable when restoring a wider layout in a smaller window. */
+  --browser-sidebar: min(var(--sidebar-split-width, 184px), calc(100vw - 680px));
+  --browser-max: calc(100vw - var(--browser-sidebar) - 320px);
+  grid-template-columns: var(--browser-sidebar) minmax(320px, 1fr)
+    min(var(--browser-max), var(--browser-dock-width, clamp(440px, 46vw, 720px)));
+}
+body.browser-open .sidebar-splitter {
+  left: calc(var(--browser-sidebar) - 4px);
 }
 body.browser-open.sidebar-collapsed .app-shell {
-  grid-template-columns: minmax(340px, 1fr) var(--browser-dock-width, clamp(460px, 50vw, 760px));
+  --browser-max: calc(100vw - 340px);
+  grid-template-columns: minmax(340px, 1fr)
+    min(var(--browser-max), var(--browser-dock-width, var(--browser-default, clamp(460px, 50vw, 760px))));
 }
 body.browser-open.sidebar-collapsed :is(.app-header, .workspace) { grid-column: 1; }
 body.browser-open .inspector { display: none; }
@@ -1352,7 +1361,7 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
     box-shadow: 0 24px 68px rgba(0, 0, 0, .52);
     z-index: 75;
   }
-  #bl-expand { display: none; }
+  #bl-expand, .browser-dock-resizer { display: none; }
 }
 .bl-header {
   display: flex;
