@@ -18,9 +18,13 @@ const check = { name: 'Audit report', command: '@json report.json violationCount
 const good = '{"decisions":[],"violationCount":13}';
 const wrong = '{"decisions":[],"r8ViolationCount":13}';
 
-async function fixture(t) {
+async function fixture(t, close) {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-artifact-')));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    // Windows keeps state.sqlite locked until the runtime closes.
+    await close?.();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  });
   const workspace = path.join(dir, 'workspace');
   await fs.mkdir(workspace);
   return { workspace, checks: [check], contractVersion: 1, checksContractVersion: 1, execution: { enabled: false } };
@@ -74,7 +78,8 @@ test('missing, invalid, extra and mistyped results cannot pass or expose values'
 });
 
 async function runTask(t, { repair = false, policy = {}, catalog = true } = {}) {
-  const { workspace, checks } = await fixture(t);
+  let rt;
+  const { workspace, checks } = await fixture(t, () => rt?.close());
   const contexts = [];
   const provider = { id: catalog ? 'venice-catalog:fixture' : 'fixture', directChat: catalog, capabilities: { nativeToolReplay: !catalog, tools: true },
     async turn(context) {
@@ -85,9 +90,8 @@ async function runTask(t, { repair = false, policy = {}, catalog = true } = {}) 
       }] };
       return { type: 'message', text: 'The audit is complete.', finish: 'done' };
     } };
-  const rt = new Runtime({ dataDir: path.join(workspace, '..', 'state'), evaluator: evaluateTask, providers: new Map([[provider.id, provider]]) });
+  rt = new Runtime({ dataDir: path.join(workspace, '..', 'state'), evaluator: evaluateTask, providers: new Map([[provider.id, provider]]) });
   if (catalog) rt.catalog = { list: async () => ({}), get: id => id === provider.id ? provider : null };
-  t.after(() => rt.close());
   const task = await rt.createTask({ workspace, workspaceKind: 'conversation', objective: 'Save the audit in report.json.',
     providers: [provider.id], checks, permissionRules: [{ tool: 'repo.write', pattern: '*', action: 'allow' }],
     policy: { mode: 'adaptive', maxCalls: 10, maxAttempts: 4, learning: false, ...policy } });

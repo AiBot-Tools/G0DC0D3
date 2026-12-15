@@ -188,7 +188,9 @@ test('race watcher survives all lanes pausing and cancels the loser after a resu
       winnerId = ids[0];
       for (const id of ids) { app.runtime.resume(id); void app.runtime.run(id); }
       for (let n = 0; n < 600 && app.runtime.getTask(winnerId).status !== 'completed'; n++) await sleep(50);
-      assert.equal(app.runtime.getTask(winnerId).status, 'completed');
+      const winner = app.runtime.getTask(winnerId);
+      assert.equal(winner.status, 'completed', JSON.stringify({ status: winner.status, blocker: winner.blocker?.code,
+        incident: winner.lastIncident?.code, verification: winner.verification?.status, calls: winner.calls }));
       for (let n = 0; n < 600 && app.runtime.getTask(ids[1]).status !== 'cancelled'; n++) await sleep(50);
       assert.equal(app.runtime.getTask(ids[1]).status, 'cancelled');
     } finally { await app.close(); }
