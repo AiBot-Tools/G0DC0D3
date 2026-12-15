@@ -470,6 +470,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         var request = URLRequest(url: rootURL.appendingPathComponent("api/health"))
         request.timeoutInterval = 1.5
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        // Snapshot launcher state on the main thread. launchURL checks the session PID before use.
+        let ownsChild = runtimeProcess?.isRunning == true
         URLSession.shared.dataTask(with: request) { data, response, error in
             let result: Probe
             if error != nil { result = .absent }
@@ -480,7 +482,6 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                 let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.3"
                 let serverVer = json["version"] as? String ?? ""
                 let hasModernApi = json["veniceCatalog"] as? Bool == true && json["authRequired"] as? Bool == true && json["acp"] as? Bool == true
-                let ownsChild = (self.runtimeProcess?.isRunning == true)
                 if hasModernApi && (ownsChild || serverVer == bundleVer || serverVer.isEmpty) {
                     DispatchQueue.main.async { self.sessionRequired = true }
                     result = .healthy
@@ -726,9 +727,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
               token.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
             throw NSError(domain: "G0DC0D3", code: 5, userInfo: [NSLocalizedDescriptionKey: "The local session file is invalid. Restart the local runtime."])
         }
-        if let pid = runtimeProcess?.processIdentifier,
-           let filePid = record["pid"] as? Int,
-           Int32(filePid) != pid {
+        if let process = runtimeProcess,
+           !process.isRunning || (record["pid"] as? Int) != Int(process.processIdentifier) {
             throw NSError(domain: "G0DC0D3", code: 6, userInfo: [NSLocalizedDescriptionKey: "Waiting for the new local runtime session file."])
         }
         var components = URLComponents(url: rootURL, resolvingAgainstBaseURL: false)!
