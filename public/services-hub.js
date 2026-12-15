@@ -1043,6 +1043,7 @@ async function updateOverseerSettings(patch) {
   }
 }
 
+let lastHarnessPrivacy;
 function syncSecurityPostureChrome(privacyData = null) {
   if (privacyData) state.privacy = privacyData;
   if (selectedData?.task) renderSovereigntySummary(selectedData.task, selectedData.events || []);
@@ -1052,6 +1053,11 @@ function syncSecurityPostureChrome(privacyData = null) {
   const isAirgap = Boolean(s.localOnly);
   const isPrivate = Boolean(s.privateOnly);
   const restricted = isPrivate || isAirgap;
+  const harnessPrivacy = [isPrivate, isAirgap, Boolean(s.strictZdr)].join('/');
+  if (lastHarnessPrivacy !== harnessPrivacy) {
+    lastHarnessPrivacy = harnessPrivacy;
+    window.dispatchEvent(new Event('godmode:privacy-change'));
+  }
   const privateToggle = $('#net-pop-private');
   if (privateToggle) privateToggle.checked = isPrivate;
   const prof = isAirgap ? 'lockdown' : (s.securityProfile || (s.strictZdr && s.ephemeralSession ? 'hardened' : 'standard'));

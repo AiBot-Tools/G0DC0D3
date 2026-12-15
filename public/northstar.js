@@ -99,8 +99,8 @@
                   <select id="ns-beam"><option value="1">1 · Greedy Champion</option><option value="2">2 · Dual Beam</option><option value="3">3 · Top-3 Islands</option></select>
                 </label>
               </div>
-              <div class="setting-row"><label for="ns-sandbox-eval">Run eval &amp; guardrails in OS sandbox (<code>Seatbelt</code> / <code>bwrap</code> / <code>AppContainer</code>)<small>Recommended. Isolates agent-edited code from host files, SSH/cloud keys, and network. Uncheck only for native GPU training.</small></label><input type="checkbox" role="switch" class="toggle" id="ns-sandbox-eval" checked></div>
-              <div class="setting-row"><label for="ns-eval-network">Allow network during eval<small>Keep off for deterministic offline benchmarks; automatically blocked in Local-Only mode.</small></label><input type="checkbox" role="switch" class="toggle" id="ns-eval-network"></div>
+              <div class="setting-row"><label for="ns-sandbox-eval">Run eval &amp; guardrails in OS sandbox (<code>Seatbelt</code> / <code>bwrap</code> / <code>AppContainer</code>)<small>Recommended. Isolates agent-edited code from host files, SSH/cloud keys, and network. Private and Local Only always enforce isolation. Uncheck only for native GPU training.</small></label><input type="checkbox" role="switch" class="toggle" id="ns-sandbox-eval" checked></div>
+              <div class="setting-row"><label for="ns-eval-network">Allow network during eval<small>Keep off for deterministic offline benchmarks; blocked in Private and Local Only modes.</small></label><input type="checkbox" role="switch" class="toggle" id="ns-eval-network"></div>
               <div class="setting-row"><label for="ns-keep-awake">Keep machine awake while running<small>Prevents OS idle sleep (macOS <code>caffeinate -i</code> / Windows <code>SetThreadExecutionState</code>) during overnight or multi-day runs.</small></label><input type="checkbox" role="switch" class="toggle" id="ns-keep-awake" checked></div>
             </details>
             <div class="ns-form-actions">

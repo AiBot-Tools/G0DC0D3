@@ -56,6 +56,18 @@ try {
     return true;
   })()`);
   await waitFor(`document.querySelectorAll('#na-devices [data-status="ready"]').length === 3`);
+  // Keep the panel open across both transitions. No focus event or manual refresh.
+  if (await ev("Boolean(document.querySelector('#na-usage'))")) {
+    await click('na-usage');
+    await waitFor("Boolean(document.querySelector('#na-limits progress'))");
+  }
+  await click('header-airgap-pill');
+  await click('net-pop-private');
+  await waitFor("state.privacy.settings.privateOnly && !refreshing && document.querySelectorAll('#na-devices [data-status=restricted]').length === 3");
+  assert.equal(await ev("Boolean(document.querySelector('#na-devices [data-message], #na-limits progress, #na-plan:not([hidden])'))"), false);
+  await click('net-pop-private');
+  await waitFor("!state.privacy.settings.privateOnly && !refreshing && document.querySelectorAll('#na-devices [data-status=ready]').length === 3");
+  await click('header-airgap-pill');
   assert.equal(await ev(`document.querySelector('#na-form').hidden`), true);
   assert.deepEqual(await ev(`Array.from(document.querySelectorAll('#na-devices strong'), n => n.textContent)`),
     ['Codex', 'Claude Code', 'Antigravity']);

@@ -111,6 +111,14 @@
       void scan();
       if (taskId && !pending) void load();
     };
+    window.addEventListener('godmode:privacy-change', () => {
+      if (!live()) return;
+      el('confirm').checked = false;
+      // Close any open usage view through its toggle to invalidate in-flight results.
+      if (el('plan')?.hidden === false) el('usage')?.click();
+      el('devices').textContent = 'Checking access…';
+      reload();
+    }, { signal: view.listeners.signal });
     el('connect').onclick = async () => {
       el('connect').focus();
       await openSettings('models', { subtab: 'connections', scrollTo: '#model-connections' });

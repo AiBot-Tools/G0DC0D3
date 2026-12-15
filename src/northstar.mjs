@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { hasGit, gitInit, gitCommit, SAFE_GIT_FLAGS, neutralizeRepoGitConfigFlags } from './git.mjs';
 import { HARD_DENY_SHELL_RULES } from './permissions.mjs';
 import { runCommand } from './runner.mjs';
+import { networkLocked } from './privacy.mjs';
 import { isPathWithin, killProcessTree, nullDevicePath, pathsEqual, requireGitBinary, spawnWindowsKeepAwake, windowsProtectedSubtrees } from './win-native.mjs';
 
 const NULL_DEV = nullDevicePath();
@@ -304,9 +305,11 @@ export function normalizeNorthStarInput(input = {}) {
   };
 }
 
-export async function runShellCommand(command, cwd, { timeoutMs = 120_000, signal = null, sandbox = true, network = false, localOnly = false } = {}) {
+export async function runShellCommand(command, cwd, { timeoutMs = 120_000, signal = null, sandbox = true, network = false, localOnly = false, privacy = null } = {}) {
   const start = Date.now();
-  if (sandbox !== false) {
+  // Host evaluation cannot enforce a network lock, even if the run predates it.
+  const locked = localOnly || networkLocked(privacy);
+  if (locked || sandbox !== false) {
     // Default fail-closed OS sandbox (macOS Seatbelt / Linux bwrap) so agent-modified code executed
     // by evalCommand or guardrailCommand cannot access host secrets (~/.ssh, ~/.aws), outside files, or network.
     try {
@@ -317,12 +320,12 @@ export async function runShellCommand(command, cwd, { timeoutMs = 120_000, signa
           workspace: canonicalCwd,
           execution: {
             enabled: true,
-            network: Boolean(network) && !localOnly,
+            network: Boolean(network) && !locked,
             timeoutMs: boundedTimeout,
           },
         },
         { command, cwd: '.', timeoutMs: boundedTimeout },
-        { signal, maxTimeoutOverrideMs: 3_600_000 },
+        { signal, privacy, maxTimeoutOverrideMs: 3_600_000 },
       );
       return {
         exitCode: res.exitCode ?? -1,
@@ -988,16 +991,13 @@ export class NorthStarManager {
 
     // Step 0: Measure verified baseline if not recorded yet
     const cfgRoot = this._configRepoRoot(run);
-    const evalExecOpts = () => {
-      const localOnly = Boolean(this.runtime?.getPrivacy?.()?.settings?.localOnly);
-      return {
-        timeoutMs: run.evalTimeoutMs,
-        signal,
-        sandbox: run.sandboxEval !== false,
-        network: Boolean(run.allowEvalNetwork) && !localOnly,
-        localOnly,
-      };
-    };
+    const evalExecOpts = () => ({
+      timeoutMs: run.evalTimeoutMs,
+      signal,
+      sandbox: run.sandboxEval !== false,
+      network: Boolean(run.allowEvalNetwork),
+      privacy: this.runtime?.getPrivacy?.()?.settings,
+    });
     if (!Number.isFinite(run.baselineScore)) {
       const baseEval = await runShellCommand(run.evalCommand, run.worktreePath, evalExecOpts());
       if (signal.aborted) return;
