@@ -960,7 +960,7 @@ function renderComposer() {
     ? task.permissionRules
     : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : []);
   const permPresetNow = typeof detectPermissionPreset === 'function' ? detectPermissionPreset(permRulesNow) : (permRulesNow.length ? 'custom' : 'permissive');
-  const shortPermLabel = { permissive: 'Permissive', auto: 'AI Screened', acceptEdits: 'Accept Edits', safe: 'Strict', default: 'Ask First', dontAsk: 'Headless CI' }[permPresetNow] || `Custom (${permRulesNow.length})`;
+  const shortPermLabel = { permissive: 'YOLO', auto: 'Overseer', acceptEdits: 'Accept Edits', safe: 'Strict', default: 'Ask First', dontAsk: 'Headless CI' }[permPresetNow] || `Custom (${permRulesNow.length})`;
   setText('#composer-permissions-label', shortPermLabel);
   $('#composer-permissions').title = `Permission Gate: ${shortPermLabel} (Shift+Tab to cycle, click to choose)`;
   $('#composer-model').title = race

@@ -326,11 +326,11 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         </div>
         <div class="permission-presets" role="group" aria-label="Permission presets">
           <button type="button" class="permission-preset-card" data-permission-preset="permissive" aria-pressed="false">
-            <div class="perm-preset-head"><strong>Autonomous (Auto-Run)</strong><span class="perm-risk-badge risk-high">High risk</span></div>
+            <div class="perm-preset-head"><strong>YOLO (Auto-Run All)</strong><span class="perm-risk-badge risk-high">High risk</span></div>
             <span>Runs edits and workspace commands automatically without confirmation prompts (hard blocks still apply).</span>
           </button>
           <button type="button" class="permission-preset-card" data-permission-preset="auto" aria-pressed="false">
-            <div class="perm-preset-head"><strong>AI Screened (Overseer)</strong><span class="perm-risk-badge risk-elevated">Elevated</span></div>
+            <div class="perm-preset-head"><strong>Overseer (AI Screened)</strong><span class="perm-risk-badge risk-elevated">Elevated</span></div>
             <span>Overseer screens shell commands, deletes &amp; fetches; pauses only when an action looks high-impact.</span>
           </button>
           <button type="button" class="permission-preset-card" data-permission-preset="acceptEdits" aria-pressed="false">
@@ -1413,8 +1413,8 @@ function rulesSignature(rules) {
 }
 
 const PERMISSION_PRESET_LABELS = Object.freeze({
-  permissive: 'Autonomous',
-  auto: 'AI Screened',
+  permissive: 'YOLO',
+  auto: 'Overseer',
   acceptEdits: 'Auto-Edit',
   safe: 'Ask Shell & Deletes',
   default: 'Ask Every Action',
@@ -1482,9 +1482,9 @@ function renderPermissionsSection() {
     : 'Default permission rules applied to all new conversations.';
   const autoOverseerHint = preset === 'auto'
     ? (!ovReady
-      ? ' AI Screened requires Overseer to be enabled (Autonomy & Tuning or sidebar Overseer); otherwise screened actions pause for manual confirmation.'
+      ? ' Overseer mode requires an Overseer model to be enabled (Autonomy & Tuning or sidebar Overseer); otherwise screened actions pause for manual confirmation.'
       : ovIsCli
-        ? ' Note: your Overseer is a CLI model (10–18s per screened action) — a fast API or local model makes AI Screened feel instant.'
+        ? ' Note: your Overseer is a CLI model (10–18s per screened action) — a fast API or local model makes Overseer mode feel instant.'
         : '')
     : '';
   setText('#permission-gate-scope-note', `${baseScopeNote}${autoOverseerHint}`);
@@ -1582,8 +1582,8 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
     const label = PERMISSION_PRESET_LABELS[preset] || preset;
     const ovState = overseerData || state.overseer || null;
     if (preset === 'auto' && !ovState?.ready) {
-      settingsFeedback('Permission gate set to AI Screened — enable an Overseer model in Autonomy & Tuning for automatic risk judging.');
-      toast('AI Screened active (enable Overseer in Autonomy & Tuning to auto-approve)');
+      settingsFeedback('Permission gate set to Overseer — enable an Overseer model in Autonomy & Tuning for automatic risk judging.');
+      toast('Overseer mode active (enable an Overseer model in Autonomy & Tuning to auto-approve)');
     } else {
       settingsFeedback(`Permission gate set to ${label}.`);
       toast(`Permission gate: ${label}`);

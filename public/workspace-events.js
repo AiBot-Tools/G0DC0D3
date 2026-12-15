@@ -1843,11 +1843,11 @@ $('#context-popover')?.addEventListener('click', async event => {
 });
 
 const COMPOSER_PERM_CHOICES = [
-  { id: 'auto', icon: '✦', title: 'AI Screened', desc: 'Overseer auto-allows safe reads/builds and pauses only on risky actions.' },
+  { id: 'auto', icon: '✦', title: 'Overseer', desc: 'Overseer auto-allows safe reads, edits, tests & dev downloads; pauses on risky actions.' },
   { id: 'acceptEdits', icon: '✎', title: 'Accept Edits', desc: 'Workspace file edits run automatically; shell commands still ask.' },
   { id: 'default', icon: '◎', title: 'Ask First', desc: 'Confirm writes and shell commands before execution.' },
-  { id: 'permissive', icon: '⚡', title: 'Permissive', desc: 'Auto-allow workspace tools without prompting.' },
   { id: 'safe', icon: '⛨', title: 'Strict', desc: 'Confirm every write, edit, and shell command.' },
+  { id: 'permissive', icon: '⚡', title: 'YOLO', desc: 'Auto-allow everything without prompting (highest risk).' },
 ];
 
 function closePermissionsPopover() {
