@@ -17,6 +17,19 @@ import { killProcessTree, killProcessTreeSync } from './win-native.mjs';
 
 const fault = (code, message) => Object.assign(new Error(message), { code });
 
+// Chromium helpers can finish writing while the parent exits. Retry the
+// whole profile, including when a recursive removal races a new child entry.
+async function removeBrowserProfile(dir) {
+  for (const delay of [0, 50, 150, 350, 700, 1000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    try { await fs.rm(dir, { recursive: true, force: true }); } catch { /* verify below */ }
+    try { await fs.lstat(dir); } catch (err) {
+      if (err.code === 'ENOENT') return;
+    }
+  }
+  throw fault('BROWSER_PROFILE_CLEANUP_FAILED', 'Browser stopped, but removal of its temporary profile could not be verified.');
+}
+
 function buildWindowsChromiumCandidates(env = process.env) {
   const pf = env.ProgramFiles || 'C:\\Program Files';
   const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
@@ -398,7 +411,7 @@ class CdpSession {
     if (this.closed) {
       const dir = this.profileDir;
       this.profileDir = null;
-      if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      if (dir) await removeBrowserProfile(dir);
       throw fault('BROWSER_CLOSED', 'Contained browser session closed.');
     }
     // Full Chrome reads the profile preference; headless_shell reads the launch
@@ -1238,7 +1251,9 @@ class CdpSession {
         await new Promise(resolve => {
           let done = false;
           const finish = () => { if (done) return; done = true; clearTimeout(killT); clearTimeout(finalT); resolve(); };
-          const killT = setTimeout(() => { sendSig('SIGKILL'); }, 1500);
+          const killT = setTimeout(() => {
+            if (proc.exitCode === null && proc.signalCode === null) sendSig('SIGKILL');
+          }, 1500);
           killT.unref?.();
           const finalT = setTimeout(() => {
             if (proc.exitCode === null && proc.signalCode === null) {
@@ -1247,8 +1262,8 @@ class CdpSession {
             finish();
           }, 2500);
           finalT.unref?.();
+          // Wait for inherited stdio to drain, not only the parent exit.
           proc.once('close', finish);
-          proc.once('exit', finish);
         });
       }
       if (proc) {
@@ -1258,9 +1273,8 @@ class CdpSession {
       this.latestScreenshot = null;
       this.latestFrame = null;
       if (!preserveProfile && this.profileDir) {
-        const dir = this.profileDir;
+        await removeBrowserProfile(this.profileDir);
         this.profileDir = null;
-        await fs.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 }).catch(() => {});
       }
       if (!preserveProfile) {
         this._emit({ type: 'browser.closed', active: false });
@@ -1881,7 +1895,7 @@ export class BrowserPool {
           } catch {}
         }
       } catch (err) {
-        if (preservedProfileDir) await fs.rm(preservedProfileDir, { recursive: true, force: true }).catch(() => {});
+        if (preservedProfileDir) await removeBrowserProfile(preservedProfileDir);
         throw err;
       }
       return this.getStatus(taskId);
@@ -2001,10 +2015,10 @@ export class BrowserPool {
       try { (gateNow.reject || gateNow.resolve)?.(fault('BROWSER_CLOSED', 'Contained browser session closed during Human Takeover.')); } catch {}
     }
     const liveNow = this.sessions.get(taskId);
-    let liveClosePromise = null;
+    let liveClosePromise = null, closeError;
     if (liveNow) {
       this.sessions.delete(taskId);
-      liveClosePromise = liveNow.close().catch(() => {});
+      liveClosePromise = liveNow.close().catch(err => { closeError = err; });
     }
     return this._serialize(taskId, async () => {
       if (resetPreferences) {
@@ -2016,9 +2030,9 @@ export class BrowserPool {
       if (session) {
         this.sessions.delete(taskId);
         await session.close();
-        return { ok: true, closed: true };
       }
-      return { ok: true, closed: Boolean(liveNow) };
+      if (closeError) throw closeError;
+      return { ok: true, closed: Boolean(liveNow || session) };
     });
   }
 
