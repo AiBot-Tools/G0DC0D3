@@ -114,8 +114,8 @@
     window.addEventListener('godmode:privacy-change', () => {
       if (!live()) return;
       el('confirm').checked = false;
-      // Close any open usage view through its toggle to invalidate in-flight results.
-      if (el('plan')?.hidden === false) el('usage')?.click();
+      // Invalidate pending usage without sending an outside click to the privacy menu.
+      if (el('plan')?.hidden === false) el('usage')?.onclick?.();
       el('devices').textContent = 'Checking access…';
       reload();
     }, { signal: view.listeners.signal });

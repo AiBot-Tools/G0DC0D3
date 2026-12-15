@@ -65,6 +65,7 @@ try {
   await click('net-pop-private');
   await waitFor("state.privacy.settings.privateOnly && !refreshing && document.querySelectorAll('#na-devices [data-status=restricted]').length === 3");
   assert.equal(await ev("Boolean(document.querySelector('#na-devices [data-message], #na-limits progress, #na-plan:not([hidden])'))"), false);
+  assert.equal(await ev("document.querySelector('#net-pop-private').checkVisibility()"), true, 'Privacy menu stays open after clearing plan usage');
   await click('net-pop-private');
   await waitFor("!state.privacy.settings.privateOnly && !refreshing && document.querySelectorAll('#na-devices [data-status=ready]').length === 3");
   await click('header-airgap-pill');
