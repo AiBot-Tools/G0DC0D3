@@ -61,6 +61,7 @@
     if (!dock || dock.dataset.browserInit) return dock;
     dock.dataset.browserInit = '1';
     dock.innerHTML = `
+      <div class="browser-dock-resizer" id="browser-dock-resizer" role="separator" aria-orientation="vertical" aria-label="Resize browser panel" title="Drag to resize · Double-click to reset" tabindex="0"></div>
       <header class="bl-header">
         <div class="bl-title-wrap">
           <span class="bl-live-dot" id="bl-live-dot" aria-hidden="true"></span>
@@ -128,6 +129,53 @@
         renderConsole();
       }
     });
+
+    const resizerEl = dock.querySelector('#browser-dock-resizer');
+    const BROWSER_WIDTH_KEY = 'g0dc0d3.browserDockWidth';
+    const applyBrowserDockWidth = (px) => {
+      if (px == null) {
+        document.documentElement.style.removeProperty('--browser-dock-width');
+        try { localStorage.removeItem(BROWSER_WIDTH_KEY); } catch {}
+        return;
+      }
+      const maxW = Math.max(480, window.innerWidth - 360);
+      const clamped = Math.round(Math.max(360, Math.min(maxW, px)));
+      document.documentElement.style.setProperty('--browser-dock-width', `${clamped}px`);
+      try { localStorage.setItem(BROWSER_WIDTH_KEY, String(clamped)); } catch {}
+    };
+    try {
+      const savedW = Number(localStorage.getItem(BROWSER_WIDTH_KEY));
+      if (Number.isFinite(savedW) && savedW >= 360) applyBrowserDockWidth(savedW);
+    } catch {}
+    if (resizerEl) {
+      let dragging = false;
+      resizerEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        dragging = true;
+        resizerEl.classList.add('is-dragging');
+        resizerEl.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      });
+      resizerEl.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        applyBrowserDockWidth(window.innerWidth - e.clientX);
+      });
+      const stopDrag = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        resizerEl.classList.remove('is-dragging');
+        try { resizerEl.releasePointerCapture(e.pointerId); } catch {}
+      };
+      resizerEl.addEventListener('pointerup', stopDrag);
+      resizerEl.addEventListener('pointercancel', stopDrag);
+      resizerEl.addEventListener('dblclick', () => applyBrowserDockWidth(null));
+      resizerEl.addEventListener('keydown', (e) => {
+        const curW = dock.getBoundingClientRect().width || 560;
+        if (e.key === 'ArrowLeft') { e.preventDefault(); applyBrowserDockWidth(curW + 32); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); applyBrowserDockWidth(curW - 32); }
+        else if (e.key === 'Enter') { e.preventDefault(); applyBrowserDockWidth(null); }
+      });
+    }
 
     const canvasEl = dock.querySelector('#browser-live-canvas');
     canvasEl?.addEventListener('click', (e) => {
