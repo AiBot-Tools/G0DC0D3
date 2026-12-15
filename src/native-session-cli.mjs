@@ -181,6 +181,7 @@ async function readOutput(lines, context) {
   for await (const line of lines) {
     const msg = JSON.parse(line);
     if (msg.session_id) checkId(session, msg.session_id, context.onLinked);
+    if (msg.type === 'rate_limit_event') context.onRateLimit?.(msg.rate_limit_info);
     if (msg.type === 'assistant') {
       for (const block of msg.message?.content || []) {
         if (block.type === 'tool_use') event('tool', block.name);
@@ -197,10 +198,18 @@ async function readOutput(lines, context) {
 }
 
 export async function runNativeTurn(context) {
-  const { signal, cwd, provider, session, prompt, tools } = context;
+  const { provider, session, prompt, tools } = context;
+  return runNativeProcess(context, invocation(provider, session, tools), async (lines, stdin) => {
+    if (provider.kind === 'codex') return codex(lines, msg => stdin.write(JSON.stringify(msg) + '\n'), context);
+    stdin.end(provider.kind === 'antigravity-cli'
+      ? JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n' : prompt);
+    await readOutput(lines, context);
+  });
+}
+
+export async function runNativeProcess({ signal, cwd, provider }, { args, env }, handle) {
   signal.throwIfAborted();
   if (!nativeAvailable(provider)) throw new Error('Reconnect the CLI in Settings.');
-  const { args, env } = invocation(provider, session, tools);
   const target = resolveSpawnTarget(provider.binary, args, { env });
   const child = spawn(target.command, target.args, {
     cwd, env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: process.platform !== 'win32',
@@ -218,13 +227,9 @@ export async function runNativeTurn(context) {
   child.stdin.on('error', () => lines.close());
   signal.addEventListener('abort', terminate, { once: true });
   try {
-    if (provider.kind === 'codex') await codex(lines, msg => child.stdin.write(JSON.stringify(msg) + '\n'), context);
-    else {
-      child.stdin.end(provider.kind === 'antigravity-cli'
-        ? JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n' : prompt);
-      await readOutput(lines, context);
-    }
+    const result = await handle(lines, child.stdin);
     signal.throwIfAborted();
+    return result;
   } catch (error) {
     if (bytes > 8 * 1024 * 1024) throw new Error('The app response exceeded the session limit.');
     if (error instanceof SyntaxError || error instanceof TypeError) throw new Error('The CLI returned an unsupported response. Check its version.');

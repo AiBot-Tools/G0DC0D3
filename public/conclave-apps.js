@@ -5,6 +5,7 @@
   function reset() {
     if (!current) return;
     clearTimeout(current.timer);
+    clearTimeout(current.expiry);
     current.listeners.abort();
     current.root.replaceChildren();
     current = null;
@@ -22,9 +23,15 @@
     const live = () => current === view && (!taskId || window.G0DApp?.getSelectedId() === taskId);
     root.innerHTML = `
       <div class="na-row na-head"><strong id="na-count">Harness chats</strong>
+        <button type="button" class="button button-quiet" id="na-usage" aria-controls="na-plan" aria-expanded="false" title="Check plan limits with connected apps">Plan usage</button>
         <button type="button" class="button button-quiet" id="na-history" aria-controls="na-archive" aria-expanded="false" hidden>History</button>
         <button type="button" class="button button-quiet" id="na-connect">Connections</button>
         <button type="button" class="button button-secondary" id="na-new" hidden>+ New</button></div>
+      <section id="na-plan" class="na-note" aria-label="Plan usage" hidden>
+        <div class="na-row"><strong>Remaining allowance</strong><span id="na-checked"></span>
+          <button type="button" class="button button-quiet" id="na-refresh" aria-label="Refresh plan usage">Refresh</button></div>
+        <div id="na-limits" role="status"></div>
+      </section>
       <div id="na-hint" class="na-note">Choose an app to start a project chat. Open this panel with /harness.</div>
       <div id="na-inventory" aria-live="polite" aria-label="Local harnesses">
         <div id="na-devices" class="na-note">Checking local harnesses…</div>
@@ -87,7 +94,73 @@
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
     el('shortcut').textContent = (mac ? '⌘' : 'Ctrl + ') + 'Enter to send';
     el('send').setAttribute('aria-keyshortcuts', mac ? 'Meta+Enter' : 'Control+Enter');
-    let scanId = 0, pending = false, preferred;
+    let scanId = 0, pending = false, preferred, harnesses = [], usageRequest = 0;
+    const time = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    function hideUsage() {
+      usageRequest++;
+      clearTimeout(view.expiry);
+      el('usage').setAttribute('aria-expanded', 'false');
+      el('plan').hidden = true;
+      el('limits').replaceChildren();
+    }
+    function renderPlan({ id, name, status }, usage) {
+      const kind = id === 'codex-cli' ? 'codex' : id === 'claude-code' ? 'claude' : id;
+      const windows = status === 'ready' ? usage[kind] || [] : [];
+      const card = document.createElement('div');
+      const heading = document.createElement('strong');
+      heading.textContent = name;
+      card.append(heading);
+      if (!windows.some(w => w.period === 'Weekly')) {
+        const note = status !== 'ready' ? labels[status] : kind === 'claude'
+          ? 'Weekly limit not reported · Try /usage' : 'Weekly limit unavailable';
+        card.append(' · ' + note);
+      }
+      for (const w of windows) {
+        const line = document.createElement('div');
+        line.className = 'na-limit';
+        const label = [w.group, w.period].filter(Boolean).join(' · ');
+        const bar = document.createElement('progress');
+        bar.max = 100;
+        bar.value = w.remaining;
+        bar.setAttribute('aria-label', name + ' ' + label + ' remaining');
+        const value = document.createElement('b');
+        const pct = w.remaining;
+        value.textContent = (pct > 0 && pct < 1 ? '<1' : pct > 99 && pct < 100 ? '>99' : Math.round(pct)) + '% left';
+        const detail = document.createElement('span');
+        if (w.resetsAt) detail.textContent = 'Resets ' + new Date(w.resetsAt).toLocaleString([], {
+          month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        if (kind === 'claude') detail.append((detail.textContent ? ' · ' : '') + 'Reported at ' + time(w.checkedAt));
+        line.append(label, bar, value, detail);
+        card.append(line);
+      }
+      return card;
+    }
+    async function checkUsage() {
+      const request = ++usageRequest;
+      clearTimeout(view.expiry);
+      el('usage').setAttribute('aria-expanded', 'true');
+      el('plan').hidden = false;
+      el('refresh').disabled = true;
+      el('checked').textContent = '';
+      el('limits').textContent = 'Checking connected apps…';
+      try {
+        const { usage } = await api('/api/conclave/plan-usage', { method: 'POST', body: '{}', signal: view.listeners.signal });
+        if (!live() || request !== usageRequest) return;
+        el('checked').textContent = 'Checked ' + time(Date.now());
+        el('limits').replaceChildren(...harnesses.map(h => renderPlan(h, usage)));
+        const expires = Object.values(usage).flat().map(w => Math.min(w.checkedAt + 900000, w.resetsAt || Infinity));
+        if (expires.length) view.expiry = setTimeout(() => {
+          if (live() && request === usageRequest) el('limits').textContent = 'Refresh to check current limits.';
+        }, Math.max(0, Math.min(...expires) - Date.now()));
+      } catch {
+        if (live() && request === usageRequest) el('limits').textContent = 'Could not check plan usage. Try refreshing.';
+      } finally {
+        if (live() && request === usageRequest) el('refresh').disabled = false;
+      }
+    }
+    el('usage').disabled = true;
+    el('usage').onclick = () => el('plan').hidden ? checkUsage() : hideUsage();
+    el('refresh').onclick = checkUsage;
     const highlight = (id, disabled = false) => {
       for (const button of el('devices').querySelectorAll('[data-message]')) {
         button.disabled = disabled;
@@ -110,6 +183,9 @@
       try {
         const data = await api('/api/conclave/harnesses');
         if (!live() || request !== scanId) return;
+        if (data.harnesses.some((h, i) => h.status !== harnesses[i]?.status)) hideUsage();
+        harnesses = data.harnesses;
+        el('usage').disabled = false;
         el('devices').replaceChildren(...data.harnesses.map(({ id, name, status }) => {
           const row = document.createElement('div');
           row.className = 'na-row';
@@ -159,6 +235,7 @@
     };
     el('reload').onclick = async () => {
       if (el('reload').dataset.checking) return;
+      hideUsage();
       el('reload').dataset.checking = '1';
       el('reload').disabled = true;
       el('reload').textContent = 'Checking sign-ins…';
@@ -176,7 +253,7 @@
         }
       }
     };
-    document.getElementById('settings-dialog')?.addEventListener('close', reload, { signal: view.listeners.signal });
+    document.getElementById('settings-dialog')?.addEventListener('close', () => { hideUsage(); reload(); }, { signal: view.listeners.signal });
     window.addEventListener('focus', scan, { signal: view.listeners.signal });
     void scan();
     if (!taskId) {

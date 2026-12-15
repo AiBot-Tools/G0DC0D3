@@ -209,6 +209,19 @@
 #na-count { font-size: .94rem; }
 #na-count.is-live::before, #na-chats [data-active=true] small::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--signal); vertical-align: .14em; margin-right: 7px; }
 #na-count.is-live::before { width: 8px; height: 8px; box-shadow: 0 0 7px var(--signal-line); }
+#na-plan { border: 1px solid var(--line); border-radius: 12px; padding: 5px 12px 2px; background: var(--panel-raised); }
+#na-plan :is(strong,b) { color: var(--text); font-weight: 550; }
+#na-limits > div { padding: 8px 0; border-top: 1px solid var(--line); }
+#na-usage[aria-expanded="true"] { background: var(--panel-raised); color: var(--text); }
+.na-limit { display: grid; grid-template-columns: minmax(9em, 1fr) minmax(40px, 1fr) 5em 12em; gap: 8px; align-items: center; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.na-limit progress { width: 100%; height: 5px; accent-color: var(--violet); appearance: none; border: none; background: var(--line); border-radius: 4px; overflow: hidden; }
+.na-limit progress::-webkit-progress-bar { background: var(--line); }
+.na-limit progress::-webkit-progress-value { background: var(--violet); border-radius: 4px; }
+.na-limit b { text-align: right; white-space: nowrap; }
+@container (max-width: 520px) {
+  .na-limit { grid-template-columns: minmax(0, 1fr) minmax(32px, 24%) 5em; gap: 1px 6px; }
+  .na-limit span { grid-column: 1 / -1; font-size: .94em; }
+}
 #na-inventory { display: grid; gap: 7px; margin-bottom: 5px; }
 #na-devices { border: 1px solid var(--line); border-radius: 12px; background: var(--panel-raised); }
 #na-devices .na-row { padding: 9px 12px; }

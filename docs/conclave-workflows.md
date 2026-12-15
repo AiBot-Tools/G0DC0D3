@@ -21,6 +21,14 @@ the command palette (⌘K or Ctrl+K). To pick a particular app, use `/harness co
 `/harness claude` or `/harness antigravity`. These commands open a draft. They never
 send a prompt or start a CLI session.
 
+Choose **Plan usage** to check the weekly and five-hour limits reported by
+connected apps. **Refresh** checks again. Codex reports its own plan and
+Antigravity splits usage by model group. Claude Code shows recent limit
+reports from chats started here, when available. For a missing Claude balance,
+run `/usage` inside Claude Code. Percentages show remaining plan capacity.
+Reset times use your local time zone. No chat is sent to measure usage,
+and Godmode never saves these balances to disk.
+
 1. Connect a signed-in CLI in **Settings → Models → Connections**. Open a project
    or attach a repository to a chat. Check the folder displayed in Harnesses. A copy
    or worktree uses its own path, which may appear separately in the other app.

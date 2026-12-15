@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { codexLimits, claudeLimit, antigravityLimits } from '../src/harness-usage.mjs';
 import { Runtime } from '../src/runtime.mjs';
 import { fakeApps } from './helpers/native-cli-fixture.mjs';
 
@@ -311,4 +312,48 @@ test('a confirmed chat ID is recoverable before a turn finishes without auto-res
   const recovered = await apps.view(id, first.id);
   assert.equal(recovered.sessions[0].status, 'interrupted');
   assert.equal(recovered.running, null);
+});
+
+test('plan windows use provider units and reject unknown, expired or invalid limits', () => {
+  const primary = { usedPercent: 100, windowDurationMins: 300 };
+  const secondary = { usedPercent: 0, windowDurationMins: 10080, resetsAt: 2000000000 };
+  const windows = codexLimits({ rateLimitsByLimitId: { codex: { primary, secondary } } });
+  assert.deepEqual(windows.map(w => [w.period, w.remaining, w.resetsAt]), [['5h', 0, null], ['Weekly', 100, 2000000000000]]);
+  for (const change of [{ usedPercent: 102 }, { usedPercent: null }, { windowDurationMins: 1440 }, { resetsAt: 42 }])
+    assert.deepEqual(codexLimits({ rateLimits: { primary: { ...primary, ...change } } }), []);
+  assert.equal(claudeLimit({ rate_limit_type: 'seven_day_opus', utilization: 0.5 }).remaining, 50);
+  assert.equal(claudeLimit({ rateLimitType: 'five_hour', utilization: 0 }).period, '5h');
+  assert.equal(claudeLimit({ rateLimitType: 'seven_day', utilization: 50 }), null);
+  assert.equal(claudeLimit({ rateLimitType: 'seven_day' }), null);
+  assert.equal(claudeLimit({ rateLimitType: 'overage', utilization: 0.5 }), null);
+  const command = { name: 'usage', data: { groups: [{ name: 'private account', buckets: [
+    { window: 'weekly', remaining_fraction: 0 }, { window: 'weekly', remaining_fraction: 4 }, { window: 'daily', remaining_fraction: 1 },
+  ] }] } };
+  assert.deepEqual(antigravityLimits({ status: 'SUCCESS', command }), [{ period: 'Weekly', group: 'Group 1', remaining: 0, resetsAt: null }]);
+  assert.deepEqual(antigravityLimits({ status: 'FAILURE', command }), []);
+});
+
+test('plan checks coalesce, isolate subscriptions, never prompt Claude and respect privacy and burn', async t => {
+  const { rt, apps, act, settle, id } = await fixture(t);
+  const [a, b] = await Promise.all([apps.planUsage(), apps.planUsage()]);
+  assert.strictEqual(a, b);
+  assert.deepEqual(a.claude, []);
+  assert.equal(a.codex[0].remaining, 93);
+  assert.deepEqual(a['antigravity-cli'].map(w => w.remaining), [85, 20, 100]);
+  assert.equal(a['antigravity-cli'][2].resetsAt, null);
+  assert.deepEqual((await apps.view(id)).sessions, []);
+  const chat = await settle(await act({ providerId: 'claude-code' }));
+  const usage = await apps.planUsage();
+  assert.equal(usage.claude[0].remaining, 75);
+  assert.doesNotMatch(JSON.stringify([chat, usage]), /private account details/);
+  rt.providers.get('codex-cli').available = false;
+  assert.equal((await apps.planUsage()).codex, undefined);
+  const active = apps.planUsage();
+  rt.updatePrivacy({ localOnly: true });
+  assert.deepEqual(await active, {});
+  assert.deepEqual(await apps.planUsage(), {});
+  rt.updatePrivacy({ localOnly: false });
+  assert.deepEqual((await apps.planUsage()).claude, []);
+  await rt.burnSession();
+  assert.equal(apps.claudeUsage, null);
 });

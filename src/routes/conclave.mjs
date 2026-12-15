@@ -16,6 +16,11 @@ function decodeSlugParam(raw) {
 }
 
 export async function handleConclaveRoutes({ req, res, url, readBody, send, runtime, dataDir, loadSelected, publicTask, cliDiscovery, cliConnections }) {
+  if (req.method === 'POST' && url.pathname === '/api/conclave/plan-usage') {
+    await readBody(req, 1024);
+    send(res, 200, { usage: await runtime.nativeSessions.planUsage() });
+    return true;
+  }
   if (req.method === 'GET' && url.pathname === '/api/conclave/harnesses') {
     const installed = await localHarnessInstalls(cliDiscovery);
     const allowed = runtime._privacyFilteredProviders();

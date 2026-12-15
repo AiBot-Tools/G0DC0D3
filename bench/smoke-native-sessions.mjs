@@ -60,6 +60,18 @@ try {
   assert.deepEqual(await ev(`Array.from(document.querySelectorAll('#na-devices strong'), n => n.textContent)`),
     ['Codex', 'Claude Code', 'Antigravity']);
   assert.equal(await ev(`document.querySelector('#na-connect').checkVisibility()`), true);
+  assert.equal(await ev(`document.querySelector('#na-plan').hidden`), true);
+  await click('na-usage');
+  await waitFor(`document.querySelectorAll('#na-limits progress').length === 4`);
+  const limits = await ev(`document.querySelector('#na-limits').innerText`);
+  for (const text of ['93% left', '85% left', '20% left', '100% left', '5h', 'Resets', 'Claude & GPT', '/usage'])
+    assert.ok(limits.includes(text), text);
+  assert.equal(await ev(`document.querySelector('#na-plan').scrollWidth <= document.querySelector('#na-plan').clientWidth`), true);
+  await capture('plans');
+  await click('na-refresh');
+  await waitFor(`document.querySelectorAll('#na-limits progress').length === 4`);
+  await click('na-usage');
+  assert.equal(await ev(`document.querySelector('#na-limits').childElementCount`), 0);
   await ev(`(async () => {
     await selectTask('${task.id}');
     G0DConclave.open({ lens: 'apps' });
@@ -123,14 +135,18 @@ try {
     await waitFor(`document.querySelector('#na-log').textContent.includes('${label} reply') && document.querySelector('#na-stop').hidden`);
   }
   assert.match(await ev("document.querySelector('#na-ownership').textContent"), /Managed by CLI.*Only turns captured here/);
+  await click('na-usage');
+  await waitFor(`document.querySelector('#na-limits').innerText.includes('75% left')`);
   for (const width of [320, 390, 768]) {
     await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
-    assert.equal(await ev(`['#na-form','#conclave-view-apps','#na-log','#na-ownership'].every(s => {
+    assert.equal(await ev(`['#na-form','#conclave-view-apps','#na-log','#na-ownership','#na-plan'].every(s => {
       const n = document.querySelector(s);
       return n.clientWidth > 0 && n.scrollWidth <= n.clientWidth+1 && n.getBoundingClientRect().right <= innerWidth+1;
     })`), true, 'Apps fits at ' + width);
-    if (width === 390) await capture('apps-phone');
+    if (width === 390) await capture('plans-phone');
   }
+  await click('na-usage');
+  await capture('apps-phone');
   await switchTo(original);
   await click('na-sync');
   await waitFor(`document.querySelector('#na-log').textContent.includes('History from selected thread')`);
@@ -218,7 +234,7 @@ try {
   assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'Preserve a new handoff');
   assert.equal(await ev(`document.querySelector('#na-app').value`), 'claude-code');
   assert.deepEqual(await ev('appErrors'), []);
-  console.log('PASS · Message buttons, /harness, consent-gated shortcut, project brief, consent, Codex thread, tools, handoffs, three apps, history refresh, responsive layout, parallel turns, draft isolation, live delegation, steering, queue cancellation, independent stop, review return, draft restoration, folder history and automatic reconnect.');
+  console.log('PASS · Plan usage, Message buttons, /harness, consent-gated shortcut, project brief, consent, Codex thread, tools, handoffs, three apps, history refresh, responsive layout, parallel turns, draft isolation, live delegation, steering, queue cancellation, independent stop, review return, draft restoration, folder history and automatic reconnect.');
 } finally {
   await pool.closeAll();
   await app.close();

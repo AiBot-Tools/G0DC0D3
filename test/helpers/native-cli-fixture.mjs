@@ -21,6 +21,17 @@ async function cli() {
   assert.equal(process.env.TEST_SECRET, undefined);
   assert.equal(args.includes('--dangerously-skip-permissions'), false);
   assert.equal(args.join(' ').includes('fixture prompt'), false);
+  if (args[0] === '--version') return console.log('1.5.22');
+  if (args[0] === 'usage') {
+    assert.deepEqual(args, ['usage', '--json']);
+    return emit({ status: 'SUCCESS', num_turns: 0, command: { name: 'usage', data: { groups: [
+      { name: 'Gemini Models', buckets: [
+        { window: 'weekly', remaining_fraction: 0.85, reset_time: new Date(Date.now() + 86400000).toISOString() },
+        { window: '5h', remaining_fraction: 0.2 },
+      ] },
+      { name: 'Claude and GPT models', buckets: [{ window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }] },
+    ] } } });
+  }
   if (args[0] === 'login') return console.log('Logged in using ChatGPT');
   if (args[0] === 'auth') return emit({ loggedIn: true, authMethod: 'claude.ai' });
   if (args[0] === 'models') return console.log('fixture-1  Example');
@@ -30,6 +41,10 @@ async function cli() {
       const { id: request, method, params } = JSON.parse(line);
       const reply = result => emit({ id: request, result });
       if (method === 'initialize') reply({});
+      if (method === 'account/rateLimits/read') {
+        assert.ok(args.includes('mcp_servers={}'));
+        reply({ rateLimits: { primary: { usedPercent: 7, windowDurationMins: 10080 }, credits: 'private account details' } });
+      }
       if (method === 'thread/read') {
         const cwd = params.threadId.startsWith('ffffffff') ? process.env.HOME : process.cwd();
         reply({ thread: { id: params.threadId, cwd, turns: [{ items: [
@@ -86,6 +101,9 @@ async function cli() {
       assert.ok(!args.includes('--no-session-persistence'));
       const session_id = value('--resume') || value('--session-id');
       emit({ type: 'system', subtype: 'init', session_id });
+      emit({ type: 'rate_limit_event', session_id, rate_limit_info: {
+        rateLimitType: 'seven_day', utilization: 0.25, private: 'private account details',
+      } });
       if (input === 'hold' || input.includes('pause-review')) await wait(60000);
       if (input === 'slow') await wait(1700);
       emit({ type: 'assistant', session_id, message: { content: [{ type: 'tool_use', name: 'Read', input: 'private arguments' },
