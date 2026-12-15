@@ -226,7 +226,9 @@ const RecoveryUI = (() => {
       else if (['paused', 'waiting_input', 'blocked', 'failed', 'paused_budget'].includes(task.status)) {
         detail = task.status === 'paused' ? 'Paused' : task.blocker?.code === 'NO_ELIGIBLE_FALLBACK' ? 'No available fallback' : task.status === 'waiting_input' ? 'Waiting for you' : task.status === 'paused_budget' ? 'Call limit reached' : 'Stopped · needs attention';
       } else if (task.routing?.pendingRetry) {
-        detail = `Retry scheduled · ${Math.max(0, Math.ceil((task.routing.pendingRetry.retryAt - now) / 1000))}s`;
+        const { reason, retryAt } = task.routing.pendingRetry;
+        const label = ['rate_limit', 'VENICE_RATE_LIMIT'].includes(reason) ? 'Rate limited (429) · Retry in' : 'Retry scheduled ·';
+        detail = `${label} ${Math.max(0, Math.ceil((retryAt - now) / 1000))}s`;
       } else if (task.status === 'recovering') detail = `Recovery · attempt ${task.recoveries} of ${value.maxAttempts}`;
       else if (task.recoveries && task.status === 'running') detail = `Awaiting response · ${task.providerId}`;
       if (task.outcome && task.outcome.kind !== 'answered' && task.outcome.detail) detail = task.outcome.detail;

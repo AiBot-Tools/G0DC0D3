@@ -416,6 +416,7 @@
       </div>
       <div class="api-key-subblock">
         <h5>Cloud API key</h5>
+        <p class="field-help" id="api-key-local-only" hidden>Local Only is on. Cloud models stay blocked until you turn off Local endpoints only in Permissions &amp; Privacy. Use a local server below.</p>
         <p class="field-help">Supports Anthropic, OpenAI, xAI (Grok), Google Gemini, Meta AI (Muse / Llama), OpenRouter, Nous Portal, and Venice.</p>
         <form id="api-key-form" autocomplete="off"><div class="api-key-row"><select id="api-key-provider" class="api-key-provider" aria-label="API key provider"><option value="">Auto-detect</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="xai">xAI (Grok)</option><option value="gemini">Google Gemini</option><option value="meta">Meta AI (Muse / Llama)</option><option value="openrouter">OpenRouter</option><option value="nous">Nous Portal</option><option value="venice">Venice</option></select><input id="api-key-input" aria-label="Provider API key" type="password" placeholder="sk-ant-…, sk-…, xai-…, AIza…, LLM|…, sk-or-v1-…" autocomplete="off" spellcheck="false" maxlength="512"><button type="submit" class="button button-primary" id="api-key-submit">Connect</button></div><p class="form-feedback" id="api-key-feedback" role="status"></p></form>
       </div>

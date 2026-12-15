@@ -202,6 +202,7 @@ async function selectSettingsPane(pane, options = {}) {
     ]);
   }
   if (pane === 'models') {
+    $('#api-key-local-only').hidden = !state.privacy?.settings?.localOnly;
     if (options.subtab) selectModelsSubtab(options.subtab);
     else selectModelsSubtab(modelsSubtab);
     renderModelSettings();

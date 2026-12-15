@@ -1337,7 +1337,9 @@ function renderLocalScanResults() {
               : `<button type="button" class="button button-secondary local-add-discovered" data-add-discovered-idx="${idx}" ${localImportBusy ? 'disabled' : ''}>+ Add</button>`}
           </div>`;
         }).join('')
-      : `<div class="local-scan-empty">Server responded, but no model is currently loaded. Load a model in your local server (or pick a HuggingFace GGUF below) and click Scan again.</div>`);
+      : reachableStacks.some(s => s.authRequired)
+        ? '<div class="local-scan-empty">Enter the server’s API key below to check which models are loaded.</div>'
+        : '<div class="local-scan-empty">Server responded, but no model is currently loaded. Load a model in your local server (or pick a HuggingFace GGUF below) and click Scan again.</div>');
 }
 
 function formatRecommendedParamsBadge(params) {
@@ -1434,7 +1436,7 @@ async function submitLocalModel(override = null) {
         return ok;
       }
       if (foundModels.length > 1) {
-        if ($('#local-model-name')) $('#local-model-name').value = foundModels[0].model;
+        // Keep the optional ID blank so another detection queries the current catalog.
         setText(feedbackEl, `Detected ${foundModels.length} models on ${foundStacks[0]?.baseUrl || baseUrl} — click "+ Add" or "Import all" above.`);
         return true;
       }
@@ -1442,6 +1444,7 @@ async function submitLocalModel(override = null) {
       $('#local-model-feedback')?.classList.add('error');
       if (st?.authRequired) {
         setText(feedbackEl, `Server at ${st.baseUrl} requires authentication — enter your Bearer API key and retry.`);
+        $('#local-model-apikey')?.focus();
       } else if (st?.reachable) {
         setText(feedbackEl, `Connected to ${st.baseUrl}, but no model is loaded yet. Load a model in your server first, or type its ID.`);
       } else {
@@ -1550,6 +1553,7 @@ async function scanLocalServers({ quiet = false, onlyCustom = false } = {}) {
         setText(feedbackEl, `Found ${models.length} model${models.length === 1 ? '' : 's'} across ${reachable.map(s => s.name).join(', ')}.`);
       } else if (reachable.some(s => s.authRequired)) {
         setText(feedbackEl, `${reachable.find(s => s.authRequired).name} responded (auth required) — enter its Bearer API key and retry.`);
+        if (!quiet && effectiveOnlyCustom) $('#local-model-apikey')?.focus();
       } else if (reachable.length) {
         setText(feedbackEl, `${reachable.map(s => s.name).join(', ')} is running, but no model is loaded yet.`);
       } else if (!quiet) {

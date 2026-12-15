@@ -11,6 +11,7 @@
   let mode = 'guided';
   let crewSetup = null;
   let crewGeneration = 0;
+  let openingCrewProject = false;
   let specialistCount = 2;
   let loadError = '';
   let loading = false;
@@ -111,7 +112,15 @@
     const parallel = task?.id === crewSetup.taskId && task?.codeWorkspace?.id && window.openChatCode
       ? '<div class="cwf-alternatives"><span>Ask up to four models for patches in parallel. Review them before choosing one.</span><button type="button" class="button button-quiet" data-crew-compare>Compare patches</button></div>' : '';
     const refresh = '<button type="button" class="button button-quiet" data-crew-refresh>Refresh</button>';
-    if (reason) return `<div class="cwf-boundary" role="status">${esc(reason)} ${refresh}</div>${parallel}`;
+    if (reason) {
+      let action = refresh;
+      if (!crewSetup.taskId) {
+        action = '<button type="button" class="button button-primary" data-crew-project>Choose project and set checks</button>';
+      } else if (task && (!task.checks?.length || task.checksContractVersion !== task.contractVersion || !task.execution?.enabled)) {
+        action = '<button type="button" class="button button-secondary" data-crew-checks>Configure checks</button> ' + refresh;
+      }
+      return `<div class="cwf-boundary" role="status">${esc(reason)} ${action}</div>${parallel}`;
+    }
     const select = (role, name) => `<label class="cwf-role"><strong>${name}</strong>
       <select data-crew-model="${role}" aria-label="Model for ${name}"></select><small class="cwf-pinned" hidden></small></label>`;
     return `${modelFilter(crewSetup.models)}<div class="cwf-team cwf-crew">
@@ -201,8 +210,14 @@
     requestAnimationFrame(drawEdges);
   }
 
+  function needsConnection() {
+    return mode === 'guided' && !!preset && !loadError && !providers.length;
+  }
+
   function render() {
     if (!host) return;
+    const launch = document.getElementById('conclave-launch-btn');
+    if (launch && !launch.disabled) launch.textContent = needsConnection() ? 'Connect model' : 'Launch Conclave';
     const tabs = { guided: 'Guided', crew: 'Coding crew', custom: 'Custom team' };
     host.innerHTML = `<div class="cwf-tabs" role="group" aria-label="Conclave setup">${Object.entries(tabs).map(([id, name]) =>
       `<button type="button" data-workflow-mode="${id}" aria-pressed="${mode === id}">${name}</button>`).join('')}</div>`;
@@ -221,7 +236,7 @@
       <div class="cwf-graph" aria-label="Fixed workflow with movable role cards"></div>
       <p class="cwf-layout-hint">Drag handles or use arrow keys to arrange cards. Stage order stays fixed.</p>`}
       <p class="cwf-boundary">Read only. Your chat permissions and budget apply. Auto uses the chat route. Chosen models stay pinned. Local routes run one at a time.${preset.policy.maxRevisions ? ' The writer returns for one revision.' : ''}</p>
-      <div class="cwf-footer"><span class="cwf-status" role="status">${providers.length ? `${providers.length} connected model${providers.length === 1 ? '' : 's'} available` : 'Connect a model in Settings → Models to launch.'}</span>${!providers.length ? '<button type="button" class="button button-quiet" data-workflow-connect>Connect model</button>' : ''}<button type="button" class="button button-quiet" data-workflow-refresh>Refresh models</button></div>`;
+      <div class="cwf-footer"><span class="cwf-status" role="status">${providers.length ? `${providers.length} connected model${providers.length === 1 ? '' : 's'} available` : 'Connect a model in Settings → Models to launch.'}</span><button type="button" class="button button-quiet" data-workflow-refresh>Refresh models</button></div>`;
     if (isTeam()) { filterModels(); updateRoute(); }
     else renderGraph();
   }
@@ -265,8 +280,8 @@
     resizeObserver = new ResizeObserver(drawEdges);
     resizeObserver.observe(host);
     host.addEventListener('click', e => {
-      const mode = e.target.closest('[data-workflow-mode]');
-      if (mode) { setMode(mode.dataset.workflowMode); host.querySelector('[data-workflow-mode][aria-pressed="true"]')?.focus(); }
+      const modeButton = e.target.closest('[data-workflow-mode]');
+      if (modeButton) { setMode(modeButton.dataset.workflowMode); host.querySelector('[data-workflow-mode][aria-pressed="true"]')?.focus(); }
       if (e.target.closest('[data-crew-compare]')) {
         const task = window.G0DApp?.getSelectedData?.()?.task;
         if (task?.codeWorkspace?.id && task.id === crewSetup?.taskId) void window.openChatCode(task);
@@ -286,7 +301,19 @@
         render();
         host.querySelector('[data-team-match]')?.focus();
       }
-      if (e.target.closest('[data-workflow-connect]')) openSettings('models', { subtab: 'connections' });
+      if (e.target.closest('[data-crew-project]')) {
+        openCreate(undefined, { source: 'project', projectChat: true, objective: document.getElementById('conclave-mission-input')?.value });
+        openingCrewProject = true;
+        document.getElementById('create-dialog').addEventListener('close', () => {
+          if (!window.G0DApp?.getSelectedId?.()) openingCrewProject = false;
+        }, { once: true });
+      }
+      if (e.target.closest('[data-crew-checks]')) {
+        document.getElementById('settings-dialog').addEventListener('close', () => {
+          if (mode === 'crew') void loadCrew();
+        }, { once: true });
+        void openSettings('tools', { scrollTo: '#settings-execution-section' });
+      }
       if (e.target.closest('[data-workflow-refresh]')) void refresh();
       if (e.target.closest('[data-workflow-reset]') && preset) {
         positions = Object.fromEntries(preset.slots.map(s => [s.id, s.position]));
@@ -335,6 +362,8 @@
 
   window.G0DConclaveWorkflows = {
     mount,
+    needsConnection,
+    refresh,
     reuseTeam(specialists) {
       if (!host || !presets.some(p => p.id === 'lead-team')) return false;
       selectPreset('lead-team');
@@ -368,7 +397,8 @@
       presets = [];
       providers = [];
       preset = null;
-      if (host) { setMode('guided'); void refresh(); }
+      if (host) { setMode(openingCrewProject ? 'crew' : 'guided'); void refresh(); }
+      openingCrewProject = false;
     },
   };
 })();

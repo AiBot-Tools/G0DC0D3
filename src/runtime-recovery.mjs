@@ -1,4 +1,5 @@
 /* Extracted Runtime domain module: RuntimeRecoveryMixin */
+import { sameHttpAccount } from './providers-http.mjs';
 import { isCatalogModel } from './venice-catalog.mjs';
 import { sha256, stableJson } from './broker.mjs';
 import { diagnoseIncident, detectRefusal, isSafetyBlockError, rankCandidates, providerIdentity, candidateEligibility, requestProfile, providerTier, isLiberatedModel, liberatedModelRank } from './routing.mjs';
@@ -496,9 +497,20 @@ export class RuntimeRecoveryMixin {
     if (!diagnosis.route) return this._status(id, epoch, diagnosis.category === 'cancelled' ? 'paused' : 'blocked', incident);
     const providerKey = providerIdentity(task.providerId, this.providers.get(task.providerId));
     const failedStrategy = task.strategy, profile = requestProfile(task, this.providers.get(task.providerId));
+    const rateLimited = incident.httpStatus === 429 || incident.code === 'rate_limit';
     if (Number.isFinite(incident.retryAfterMs) && incident.retryAfterMs >= 0 && diagnosis.category === 'transport') {
       const retryAt = Math.min(Number.MAX_SAFE_INTEGER, Date.now() + incident.retryAfterMs);
-      task = this.store.recordProviderDelay(id, providerKey, retryAt);
+      const keys = [providerKey];
+      // A 429 can be model-specific. Let one sibling try. If two models on
+      // this account have overlapping Retry-After windows, spare the rest.
+      if (rateLimited && incident.retryAfterMs > 0) {
+        const source = this.providers.get(task.providerId);
+        const siblings = task.providers.filter(pid => pid !== task.providerId && sameHttpAccount(source, this.providers.get(pid)));
+        const shared = task.routing?.attempts?.some(a => a.rateLimited && siblings.includes(a.providerId)
+          && task.providerNotBefore?.[a.providerKey] > Date.now());
+        if (shared) for (const pid of siblings) keys.push(providerIdentity(pid, this.providers.get(pid)));
+      }
+      task = this.store.recordProviderDelay(id, keys, retryAt);
     }
     // Repeated failures in one contract are correlated evidence, not independent
     // samples. A loop cannot manufacture confidence by repeatedly declining.
@@ -576,7 +588,7 @@ export class RuntimeRecoveryMixin {
       current.routing ||= {};
       current.routing.attempts ||= [];
       if (!current.routing.attempts.some(item => item.fingerprint === fingerprint && item.providerKey === providerKey && item.strategy === current.strategy && stableJson(item.requestProfile || null) === stableJson(profile || null))) {
-        current.routing.attempts.push({ fingerprint, providerKey, providerId: current.providerId, strategy: current.strategy, ...(profile ? { requestProfile: profile } : {}), call: current.calls });
+        current.routing.attempts.push({ fingerprint, providerKey, ...(rateLimited ? { rateLimited } : {}), providerId: current.providerId, strategy: current.strategy, ...(profile ? { requestProfile: profile } : {}), call: current.calls });
         current.routing.attempts = current.routing.attempts.slice(-200);
       }
       current.recoveries += 1; current.status = 'recovering'; current.failures[fingerprint] = (current.failures[fingerprint] || 0) + 1;
@@ -871,6 +883,7 @@ export class RuntimeRecoveryMixin {
             providerId: task.providerId,
             diagnosis: diagnosis.category,
             triggerCode: incident?.code || diagnosis.category,
+            alternativesTried: Math.max(0, new Set(task.routing.attempts.filter(a => a.fingerprint === fingerprint).map(a => a.providerKey)).size - 1),
             backoffMs: Math.max(0, retryAt - Date.now()),
             changed: 'backoff_retry',
             retryAt,

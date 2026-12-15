@@ -364,6 +364,7 @@ function syncWorkspaceContext(taskOverride = undefined) {
     ? taskOverride
     : (selectedData?.task?.id === selectedId ? selectedData.task : null);
   const hasWorkspace = Boolean(activeTask ? isCodingWorkspaceTask(activeTask) : pendingProject?.path);
+  window.G0DNativeApps?.syncProject?.();
   const next = hasWorkspace ? 'godcode' : 'godmode';
   appMode = next;
   document.body.dataset.appMode = next;
@@ -392,7 +393,6 @@ function syncWorkspaceContext(taskOverride = undefined) {
   renderStarterSuggestions();
   syncAdaptiveCompactUI();
   if (!hasWorkspace) {
-    draftPlanMode = false;
     window.closeChatCode?.();
   }
   if (!selectedId) {
@@ -633,7 +633,8 @@ function newConversationProviders() {
     : null;
   const gemini4Neon = !godmodeOn ? RecoveryUI.findGemini4Neon(live, veniceConnection, catalogModels) : null;
   const preferred = (allowCatalog || liveIds.has(preferredProvider)) ? preferredProvider : null;
-  const defaultChoice = preferred || customChain[0] || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => !projectCopy || liveIds.has(id)) ?? null);
+  // Pins and list order rank fallbacks. Only choosing a model changes the primary.
+  const defaultChoice = preferred || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => !projectCopy || liveIds.has(id)) ?? null);
   const base = RecoveryUI.initialChatRoute(live, defaultChoice, veniceConnection, preferredVeniceBackup, catalogModels, { godmodeWaterfall: godmodeOn });
   if (!base.length || base[0]?.startsWith('venice-catalog:')) {
     if (godmodeOn && customChain.length && base.length) {
@@ -984,7 +985,7 @@ function renderComposer() {
     if (ultraOn) activeFlags.push('GODMODƎ On');
     const routerMode = state.router?.mode || ultraRouterData?.settings?.mode || '';
     if (race || ['auto_route', 'auto_arena'].includes(routerMode)) activeFlags.push('Ultra-Plinian');
-    if (planOn && appMode === 'godcode') activeFlags.push('Plan Mode');
+    if (planOn) activeFlags.push('Plan Mode');
     optToggle.classList.toggle('has-active-modes', activeFlags.length > 0);
     optToggle.title = activeFlags.length
       ? `Composer options (${activeFlags.join(' · ')})`
@@ -1134,6 +1135,7 @@ function renderPlanModeControl(task, loading = false) {
   const button = $('#composer-plan-mode');
   if (!button) return;
   const enabled = task ? Boolean(task.planMode) : draftPlanMode;
+  button.classList.toggle('godcode-only', !enabled);
   const active = task && (ACTIVE.has(task.status) || task.draining);
   const completedNonChat = Boolean(task && task.status === 'completed' && task.workspaceKind !== 'conversation');
   const terminalLocked = Boolean(task && (task.status === 'cancelled' || completedNonChat));

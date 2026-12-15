@@ -833,15 +833,20 @@ export class Store {
       return true;
     });
   }
-  recordProviderDelay(taskId, providerKey, retryAt) {
+  recordProviderDelay(taskId, providerKeys, retryAt) {
+    const keys = Array.isArray(providerKeys) ? providerKeys : [providerKeys];
     return this.transaction(() => {
       const task = this.requireTask(taskId);
       const targets = [task, ...(task.crewMember ? [this.requireTask(task.crewMember.parentId)] : [])];
       for (const target of targets) {
         target.providerNotBefore ||= {};
-        target.providerNotBefore[providerKey] = Math.max(target.providerNotBefore[providerKey] || 0, retryAt);
+        for (const providerKey of keys) {
+          target.providerNotBefore[providerKey] = Math.max(target.providerNotBefore[providerKey] || 0, retryAt);
+        }
         this._writeTask(target);
-        this._appendEvent(target.id, 'provider.wait_recorded', { providerKey, retryAt: target.providerNotBefore[providerKey], workerId: task.id });
+        for (const providerKey of keys) {
+          this._appendEvent(target.id, 'provider.wait_recorded', { providerKey, retryAt: target.providerNotBefore[providerKey], workerId: task.id });
+        }
       }
       return this.getTask(taskId);
     });

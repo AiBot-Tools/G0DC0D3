@@ -798,13 +798,19 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         if (body.sourcePath) {
           task = await createImportedTask(runtime, dataDir, body);
         } else if (body.workspaceKind === 'conversation' && Array.isArray(body.providerIds) && body.providerIds.length) {
-          const { workspaceKind: _wk, start: _st, autoRun: _ar, ...convBody } = body;
+          const { workspaceKind: _wk, start: _st, autoRun: _ar, projectChat: _pc, ...convBody } = body;
           task = await createConversationTask(runtime, dataDir, convBody);
         } else {
           task = await createFixtureTask(runtime, dataDir, body);
         }
         if(workflowName)runtime.store.updateTask(task.id,current=>{current.workflow=workflowName;return current;},'workflow.applied',{workflow:workflowName});
         if(body.autoRun !== false) run(task.id);
+        else if (body.projectChat === true) {
+          task = runtime.store.updateTask(task.id, current => {
+            current.status = 'waiting_input';
+            return current;
+          }, 'task.status', { status: 'waiting_input' });
+        }
         return send(res,201,{task:publicTask(task,runtime)});
       }
       if(req.method==='POST' && url.pathname==='/api/tasks/race') {

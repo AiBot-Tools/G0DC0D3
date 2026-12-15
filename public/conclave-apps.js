@@ -111,7 +111,17 @@
       void scan();
       if (taskId && !pending) void load();
     };
-    el('connect').onclick = () => openSettings('models', { subtab: 'connections' });
+    el('connect').onclick = async () => {
+      el('connect').focus();
+      await openSettings('models', { subtab: 'connections', scrollTo: '#model-connections' });
+      const panel = document.querySelector('#settings-dialog[open] #model-connections');
+      const action = panel?.querySelector('[data-sub-card]:not(.is-missing) [data-connect-cli]:enabled')
+        || panel?.querySelector('[data-refresh-connections]');
+      action?.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (document.activeElement === action) action.scrollIntoView({ block: 'center', behavior: 'instant' });
+      });
+    };
     el('reload').onclick = async () => {
       if (el('reload').dataset.checking) return;
       el('reload').dataset.checking = '1';
@@ -136,7 +146,28 @@
     void scan();
     if (!taskId) {
       el('count').textContent = 'Local harnesses';
-      el('folder').textContent = 'Open a project or attach a repository in a chat to start a harness session.';
+      const attach = el('attach');
+      view.updateProject = () => {
+        const project = pendingProject;
+        el('folder').textContent = project
+          ? `${project.name} · Start a project chat first. Nothing is sent until you start a harness.`
+          : 'Choose a project to start a harness chat.';
+        attach.textContent = project ? 'Start project chat' : 'Choose project';
+      };
+      view.updateProject();
+      attach.hidden = false;
+      attach.onclick = async () => {
+        const project = pendingProject;
+        if (!project) {
+          window.G0DConclave.close();
+          requestAnimationFrame(() => toggleProjectPopover(true));
+          return;
+        }
+        attach.disabled = true;
+        try { await startHarnessProject(project); }
+        catch (error) { if (live()) el('error').textContent = error.message; }
+        finally { if (live()) attach.disabled = false; }
+      };
       return;
     }
     const drafts = new Map(), handoffs = new Map();
@@ -567,5 +598,5 @@
     };
     void load();
   }
-  window.G0DNativeApps = { show, reset };
+  window.G0DNativeApps = { show, reset, syncProject: () => current?.updateProject?.() };
 })();

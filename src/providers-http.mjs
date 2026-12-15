@@ -392,6 +392,14 @@ async function fetchProviderResponse(url, options) {
 }
 
 const httpCredentials = new WeakMap();
+
+// Compare in memory only. Credentials and headers never enter routing receipts.
+export function sameHttpAccount(a, b) {
+  return a?.kind === 'http' && b?.kind === 'http' && Boolean(a.baseUrl)
+    && a.baseUrl === b.baseUrl && a.protocol === b.protocol && a.apiKeyEnv === b.apiKeyEnv
+    && httpCredentials.get(a) === httpCredentials.get(b)
+    && JSON.stringify(a.headers || {}) === JSON.stringify(b.headers || {});
+}
 const cliEnvironments = new WeakMap();
 
 async function readShortErrorDetail(response, secretKey = '') {

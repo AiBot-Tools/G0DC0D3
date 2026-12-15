@@ -771,15 +771,7 @@
         const inp = dock.querySelector('#chamber-socratic-input');
         const mission = String(inp?.value || '').trim();
         if (!mission) { inp?.focus(); return; }
-        launchMission = mission;
-        launchMode = chamberSocraticMode;
-        launchManualMode = true;
-        const mInp = document.getElementById('conclave-mission-input');
-        if (mInp) mInp.value = mission;
-        applyAutoRecommendation(mission);
-        void launchConclaveFromPad({ autoSend: true, useWorkflow: false });
-        chamberSocraticDrafts.delete(chamberDraftScope());
-        if (inp) inp.value = '';
+        void launchConclaveFromPad({ chamberMission: mission });
         return;
       }
     });
@@ -1458,11 +1450,15 @@
     return { agents: ['explore', 'analyst', 'strategist'], mode: 'parallel', reason: 'General long-form synthesis' };
   }
 
-  function applyAutoRecommendation(text) {
-    const rec = recommendTeam(text);
+  function recommendedAgents(rec) {
     const available = new Set((rosterData?.agents || []).map(a => a.slug));
     const filtered = available.size ? rec.agents.filter(s => available.has(s)) : rec.agents;
-    launchTeam = new Set(filtered.length ? filtered : ['explore', 'reviewer']);
+    return filtered.length ? filtered : ['explore', 'reviewer'];
+  }
+
+  function applyAutoRecommendation(text) {
+    const rec = recommendTeam(text);
+    launchTeam = new Set(recommendedAgents(rec));
     if (!launchManualMode) launchMode = rec.mode;
     launchReasonLabel = rec.reason;
     renderLaunchpadControls(rec.reason);
@@ -1606,10 +1602,16 @@
     }
   }
 
-  async function launchConclaveFromPad({ autoSend = true, useWorkflow = true } = {}) {
+  async function launchConclaveFromPad({ autoSend = true, chamberMission = '' } = {}) {
     if (launchInFlight) return;
+    if (!chamberMission && window.G0DConclaveWorkflows?.needsConnection?.()) {
+      document.getElementById('settings-dialog').addEventListener('close', () => {
+        void window.G0DConclaveWorkflows.refresh();
+      }, { once: true });
+      return window.openSettings('models', { subtab: 'connections' });
+    }
     const input = document.getElementById('conclave-mission-input');
-    const mission = (input?.value ?? launchMission ?? '').trim();
+    const mission = chamberMission || (input?.value ?? launchMission ?? '').trim();
     if (!mission) {
       if (typeof window.toast === 'function') window.toast('Describe your mission first (or click any starter chip above).');
       input?.focus();
@@ -1620,7 +1622,22 @@
     const socBtn = document.querySelector('#chamber-socratic-form button[type="submit"]');
     try {
       stopDemo();
-      const workflow = useWorkflow ? window.G0DConclaveWorkflows?.getInput() : null;
+      if (chamberMission) {
+        // Chamber has its own objective. Only consume that draft on acceptance.
+        const scope = chamberDraftScope();
+        if (socBtn) socBtn.disabled = true;
+        const agents = recommendedAgents(recommendTeam(mission));
+        const launched = await window.launchNativeConclave({ mission, agents, mode: chamberSocraticMode });
+        if (!launched) return;
+        if (chamberSocraticDrafts.get(scope)?.trim() === mission) chamberSocraticDrafts.delete(scope);
+        const field = document.getElementById('chamber-socratic-input');
+        if (scope === chamberDraftScope() && field?.value.trim() === mission) field.value = '';
+        if (isExpanded) toggleExpand();
+        forceShowLaunchpad = false;
+        renderAll();
+        return;
+      }
+      const workflow = window.G0DConclaveWorkflows?.getInput();
       if (workflow) {
         if (!autoSend || typeof window.launchNativeConclave !== 'function') throw new Error('Launch the workflow here to preserve its fixed stages.');
         if (btn) { btn.disabled = true; btn.textContent = 'Convening…'; }
@@ -1743,7 +1760,7 @@
       if (typeof window.toast === 'function') window.toast(err.message || 'Could not launch Conclave.');
     } finally {
       launchInFlight = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Launch Conclave'; }
+      if (btn && !chamberMission) { btn.disabled = false; btn.textContent = 'Launch Conclave'; }
       if (socBtn) socBtn.disabled = false;
     }
   }

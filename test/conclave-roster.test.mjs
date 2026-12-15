@@ -135,6 +135,16 @@ test('Conclave Roster API CRUD, live stats preview, custom agent.spawn hydration
     assert.ok(rosterCheck.harnesses >= 6);
     assert.equal(rosterCheck.inlineStyles, 0);
 
+    const session = pool.sessions.get('roster-ui');
+    for (const width of [320, 390]) {
+      await session.send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      await waitForBrowserState(pool, 'roster-ui', `window.innerWidth === ${width} &&
+        [...document.querySelectorAll('.roster-stat-grid strong')].every(score =>
+          score.getBoundingClientRect().right <= score.closest('.roster-card').getBoundingClientRect().right + 1)`,
+        'roster scores to fit at ' + width);
+    }
+    await session.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
     // Click Antigravity harness pill to open Builder pre-bound to Antigravity!
     await click('[data-roster-harness="antigravity"]', 350);
     const builderCheck = JSON.parse((await pool.evaluate('roster-ui', {

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
 import { openConclaveFixture } from './helpers/conclave-browser.mjs';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 
 test('Conclave parallel agent.spawn fan-out runs concurrently, detects file overlaps, streams SSE events, and supports steer API', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-conclave-unit-'));
@@ -272,4 +273,83 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
     await app.close();
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('first-use Conclave keeps both briefs until acceptance and offers setup actions', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-first-conclave-'));
+  const app = await createApp({ dataDir: dir, auth: false, providers: new Map(), startScheduler: false });
+  const pool = new BrowserPool(), sid = 'first-conclave';
+  t.after(async () => {
+    await pool.closeAll();
+    await app.close();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const click = await openConclaveFixture(app, pool, sid, await app.listen(0));
+  await click('#conclave-sidebar-btn', 0);
+  await waitForBrowserState(pool, sid, "document.querySelector('#conclave-launch-btn')?.textContent === 'Connect model'", 'connect action');
+  await click('#conclave-launch-btn', 0);
+  await waitForBrowserState(pool, sid, "document.querySelector('#settings-dialog').open", 'connection settings');
+  const run = expression => pool.evaluate(sid, { expression });
+  await run("document.querySelector('#settings-dialog').close(); true");
+  await click('[data-workflow-mode="crew"]', 0);
+  await waitForBrowserState(pool, sid, "Boolean(document.querySelector('[data-crew-project]'))", 'project setup action');
+  await click('[data-crew-project]', 0);
+  await waitForBrowserState(pool, sid, "document.querySelector('#create-dialog').open && document.querySelector('#create-checks').checkVisibility()", 'project checks');
+  await run("document.querySelector('#create-dialog').close(); true");
+  await click('[data-workflow-mode="guided"]', 0);
+  const result = await run(`(async () => {
+    const stage = document.querySelector('#conclave-mission-input');
+    stage.value = 'Keep this brief';
+    stage.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#conclave-tab-chamber').click();
+    const field = () => document.querySelector('#chamber-socratic-input');
+    field().value = 'Council question';
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+    const submit = () => document.querySelector('#chamber-socratic-form').requestSubmit();
+    submit();
+    await Promise.resolve();
+    document.querySelector('#conclave-tab-stage').click();
+    document.querySelector('#conclave-tab-chamber').click();
+    const drafts = [stage.value, field().value];
+    const sent = [];
+    window.launchNativeConclave = async ({ mission }) => { sent.push(mission); return true; };
+    submit();
+    await Promise.resolve();
+    return JSON.stringify({ drafts, sent, stage: stage.value, chamber: field().value });
+  })()`);
+  assert.deepEqual(JSON.parse(result.result), {
+    drafts: ['Keep this brief', 'Council question'], sent: ['Council question'], stage: 'Keep this brief', chamber: ''
+  });
+  assert.equal(app.runtime.listTasks().length, 0);
+});
+
+test('saving project checks refreshes Coding crew without starting it', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-crew-setup-'));
+  const provider = { id: 'test-crew', kind: 'api', model: 'Test', available: true, capabilities: { tools: true } };
+  const app = await createApp({ dataDir: dir, auth: false, providers: new Map([[provider.id, provider]]), startScheduler: false });
+  const pool = new BrowserPool(), sid = 'crew-setup';
+  t.after(async () => {
+    await pool.closeAll();
+    await app.close();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const click = await openConclaveFixture(app, pool, sid, await app.listen(0));
+  const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-crew-project-'));
+  t.after(() => fs.rm(workspace, { recursive: true, force: true }));
+  const task = await app.runtime.createTask({
+    workspace, objective: 'Review the project', providers: [provider.id], execution: { enabled: true },
+  });
+  const run = expression => pool.evaluate(sid, { expression });
+  await run(`(async () => { await selectTask(${JSON.stringify(task.id)}); return true; })()`);
+  await click('#conclave-sidebar-btn', 0);
+  await click('[data-workflow-mode="crew"]', 0);
+  await waitForBrowserState(pool, sid, "Boolean(document.querySelector('[data-crew-checks]'))", 'configure checks');
+  await click('[data-crew-checks]', 0);
+  await waitForBrowserState(pool, sid, "document.querySelector('#settings-checks')?.checkVisibility()", 'check settings');
+  await run("document.querySelector('#settings-checks').value = 'npm test'; document.querySelector('#checks-form').requestSubmit(); true");
+  await waitForBrowserState(pool, sid, "window.G0DApp.getSelectedData().task.checks?.length === 1", 'saved checks');
+  await run("document.querySelector('#settings-dialog').close(); true");
+  await waitForBrowserState(pool, sid, "Boolean(document.querySelector('[data-crew-launch]'))", 'start action after saving checks');
+  assert.equal(app.runtime.getTask(task.id).calls, 0);
+  assert.equal(app.runtime.crew.summary(task.id), null);
 });

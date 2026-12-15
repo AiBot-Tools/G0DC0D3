@@ -236,8 +236,13 @@ function humanizeToolStep(event) {
     return { verb: 'Strategy', target: String(data.strategy || data.reason || 'Adjusted recovery strategy').replace(/_/g, ' '), badge: 'route', badgeKind: 'recovery', isErr: false, isRecovery: true };
   }
   if (event?.type === 'routing.retry_scheduled') {
-    const secs = Number(data.delayMs || data.waitMs) > 0 ? `${Math.ceil(Number(data.delayMs || data.waitMs) / 1000)}s` : 'backoff';
-    return { verb: 'Waiting', target: String(data.reason || 'Provider cooldown backoff').replace(/_/g, ' '), badge: secs, badgeKind: 'recovery', isErr: false, isRecovery: true };
+    const delay = Number(data.backoffMs || data.retryAfterMs || data.delayMs || data.waitMs);
+    const secs = delay > 0 ? `${Math.ceil(delay / 1000)}s` : 'backoff';
+    const limited = ['rate_limit', 'VENICE_RATE_LIMIT'].includes(data.triggerCode);
+    const count = data.alternativesTried;
+    const tried = Number.isInteger(count) ? ` · ${count} fallback${count === 1 ? '' : 's'} tried` : '';
+    const reason = limited ? 'Rate limited (429)' + tried : String(data.reason || 'Provider cooldown').replace(/_/g, ' ');
+    return { verb: 'Waiting', target: reason, badge: secs, badgeKind: 'recovery', isErr: false, isRecovery: true };
   }
   if (event?.type === 'recovery.attempt') {
     const detail = String(data.strategy || data.reason || 'Retrying step').replace(/_/g, ' ');
@@ -836,7 +841,7 @@ function renderTimeline(events, total, task) {
         workerMap.set(wid, {
           id: wid,
           role: ev.data.role || 'explore',
-          providerId: ev.data.providerId || task.providerId || '',
+          providerId: ev.data.providerId || (ev.data.conclaveRunId ? '' : task.providerId) || '',
           prompt: String(ev.data.prompt || '').trim(),
           status: 'running',
           progress: 'Working…',
@@ -848,6 +853,7 @@ function renderTimeline(events, total, task) {
         const wid = String(ev.data.workerId || '');
         const w = workerMap.get(wid);
         if (w) {
+          if (ev.data.providerId) w.providerId = ev.data.providerId;
           w.progress = String(ev.data.message || ev.data.tool || ev.data.status || w.progress).slice(0, 140);
           if (Number.isFinite(ev.data.calls)) w.calls = ev.data.calls;
         }
@@ -884,7 +890,7 @@ function renderTimeline(events, total, task) {
         const wKey = `worker-pill-${w.id}`;
         const dotCls = w.status === 'running' ? 'is-running' : (w.status === 'err' ? 'is-err' : 'is-ok');
         const dotSym = w.status === 'running' ? '◐' : (w.status === 'err' ? '!' : '✓');
-        const provLabel = providerById(w.providerId)?.label || w.providerId || 'Auto';
+        const provLabel = w.providerId ? providerById(w.providerId)?.label || w.providerId : (w.status === 'running' ? 'Choosing model' : 'Auto');
         const peekBody = w.summary
           ? formatMessageBody(w.summary, true)
           : `<p class="inline-worker-prompt">${escapeHTML(w.prompt || 'Running parallel research…')}</p>`;
@@ -898,13 +904,13 @@ function renderTimeline(events, total, task) {
       : '';
     const existingElapsedEl = panel.querySelector('.live-work-elapsed[data-turn-started]');
     const turnAnchorTime = liveTurnAnchor(task, fullTurnEvents, existingElapsedEl);
-    const elapsedSec = Math.max(0, Math.floor((Date.now() - turnAnchorTime) / 1000));
-    const elapsedLabel = elapsedSec >= 60 ? `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s` : `${elapsedSec}s`;
+    const retryAt = Number(task.routing?.pendingRetry?.retryAt) || 0;
+    const elapsedLabel = liveClockLabel(turnAnchorTime, retryAt);
     const phaseKind = (phase === 'Thinking' || phase === 'Continuing output') ? 'thinking' : (phase === 'Responding' ? 'responding' : 'tool');
     const isDraftingLive = Boolean(streamTaskId === task.id && typeof streamDraftTool === 'object' && streamDraftTool?.name);
     const watchAttr = isDraftingLive ? ' data-watch-draft="1" title="Click to watch file being written in side view"' : '';
     const watchHintHtml = isDraftingLive ? '<span class="draft-watch-hint">· click to watch</span>' : '';
-    const liveCoreHtml = `<div class="live-work-head" data-phase="${phaseKind}"${watchAttr}><span class="spinner" aria-hidden="true"></span><span class="activity-label"><span class="activity-phase-text is-shimmer">${escapeHTML(phase)}</span>${watchHintHtml}${latestStepInline}</span><div class="live-rail-head-right">${recoveryChipHtml}${stepCountChip}<span class="live-work-elapsed" data-conversation-turn="${escapeHTML(`${task.id}:${task.contractVersion || 1}`)}" data-turn-started="${escapeHTML(String(turnAnchorTime))}">${escapeHTML(elapsedLabel)}</span><button type="button" class="button button-quiet live-viz-btn" data-open-visualizer="1" aria-label="Visualize live activity" title="Generate a live visual dashboard for what the agent is doing (/visualize)"><span aria-hidden="true">◈</span></button></div></div>${thoughtTickerHtml}${workersHtml}${planHtml}${trailHtml}`;
+    const liveCoreHtml = `<div class="live-work-head" data-phase="${phaseKind}"${watchAttr}><span class="spinner" aria-hidden="true"></span><span class="activity-label"><span class="activity-phase-text is-shimmer">${escapeHTML(phase)}</span>${watchHintHtml}${latestStepInline}</span><div class="live-rail-head-right">${recoveryChipHtml}${stepCountChip}<span class="live-work-elapsed" data-retry-at="${retryAt}" data-conversation-turn="${escapeHTML(`${task.id}:${task.contractVersion || 1}`)}" data-turn-started="${escapeHTML(String(turnAnchorTime))}">${escapeHTML(elapsedLabel)}</span><button type="button" class="button button-quiet live-viz-btn" data-open-visualizer="1" aria-label="Visualize live activity" title="Generate a live visual dashboard for what the agent is doing (/visualize)"><span aria-hidden="true">◈</span></button></div></div>${thoughtTickerHtml}${workersHtml}${planHtml}${trailHtml}`;
     messages.__liveCoreHtml = liveCoreHtml;
     messages.__liveActive = true;
   } else if (task.draining) {

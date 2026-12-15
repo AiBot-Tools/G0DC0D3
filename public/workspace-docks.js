@@ -1145,7 +1145,7 @@ function renderCommands() {
     { kind: 'action', title: 'New chat / task', detail: 'Start a fresh conversation', keywords: 'new chat conversation thread', run: newConversation },
     { kind: 'action', title: 'Attach folder / repository…', detail: 'Unlock coding tools, diffs, files & worktrees in this chat (⌘⇧G)', keywords: 'folder repo project attach godcode workspace /godcode', run: () => toggleProjectPopover() },
     { kind: 'action', title: 'Open Git Worktrees', detail: 'Compare multi-model patches on isolated branches', keywords: 'worktree git branch diff race godcode', run: () => { $('#open-worktrees')?.click(); } },
-    { kind: 'action', title: 'Explore a finished change', detail: 'Offline patch review demo', keywords: 'example demo patch review', run: openFinishedChange },
+    { kind: 'action', title: 'Explore a finished change', aliases: ['example diff', 'finished change'], detail: 'Offline patch review demo', keywords: 'example diff demo patch review', run: openFinishedChange },
     { kind: 'action', title: 'Open project', detail: 'Work in a local source copy', keywords: 'import folder workspace', run: () => openCreate(undefined, { source: 'project' }) },
     { kind: 'action', title: 'Prompt commands', detail: 'Create and edit ! shortcuts', keywords: 'prompts bang shortcuts', run: () => openSettings('prompts') },
     { kind: 'action', title: 'Scheduled Jobs & Crons', detail: 'Create, run, or pause recurring & timed automations (/schedules)', keywords: 'cron schedule recurring timer automation jobs launchd /cron /schedules', run: () => openSettings('schedules') },
@@ -1178,11 +1178,12 @@ function renderCommands() {
       { kind: 'action', title: 'Toggle Plan Mode', detail: draftPlanMode ? 'Start next chat in Build Mode' : 'Start next chat in read-only Plan Mode', keywords: 'plan build /plan /build', run: () => togglePlanMode(null) },
     ]),
     { kind: 'action', title: 'Forge Task Megaprompt (/forge)', detail: 'Synthesize a model-calibrated Megaprompt & acceptance rubric in the composer', keywords: 'forge megaprompt metaprompt metacognition ultra /forge', run: () => { const c = $('#composer-input'); if (c) { c.value = c.value.trim() ? `/forge ${c.value.trim()}` : '/forge '; c.focus(); } } },
+    { kind: 'action', title: 'Open The Conclave (Multi-Agent Stage)', aliases: ['conclave', 'multi-agent', 'multi agent'], detail: 'Visualize parallel subagents, Diff Races, and Conclave councils (/conclave)', keywords: 'conclave swarm multi agent subagent crew arena council stage /conclave /swarm', run: () => window.G0DConclave?.open() },
+    { kind: 'action', title: 'Open Harnesses', aliases: ['harness', 'harnesses'], detail: 'Connect local apps and manage native chats', keywords: 'harnesses cli codex claude antigravity', run: () => window.G0DConclave?.open({ lens: 'apps', fromSidebar: true }) },
     { kind: 'action', title: 'Forge Conclave Agent (Stats Builder)', detail: 'Build a custom specialist with live benchmark radar stats from any API or CLI harness', keywords: 'conclave agent builder stats radar roster codex claude hermes grok antigravity', run: () => { window.G0DConclave?.open({ lens: 'roster' }); window.G0DConclave?.openBuilder(null); } },
     { kind: 'action', title: 'Open Live Browser Mirror (/browser)', detail: 'Watch your agent navigate, click, and test apps live or pop out a real Chromium window', keywords: 'browser live watch screencast window headless non-headless chrome /browser', run: () => window.G0DBrowserLive?.open() },
     { kind: 'action', title: 'Toggle Visible Browser Window', detail: 'Switch the contained agent browser between headless mirror and a real visible Chromium window', keywords: 'browser window visible non-headless popout chrome watch', run: () => { window.G0DBrowserLive?.open(); window.G0DBrowserLive?.toggleWindowMode(); } },
     { kind: 'action', title: 'Open Live Sidecar Visualizer (/visualize)', detail: 'Generate an isolated interactive HTML/SVG dashboard tracking what the agent is doing live', keywords: 'visualize visualizer dashboard chart graph watch monitor /visualize', run: () => window.G0DVisualizer?.open(selectedId, { autoGenerate: true }) },
-    { kind: 'action', title: 'Open The Conclave (Multi-Agent Stage)', detail: 'Visualize parallel subagents, Diff Races, and Conclave councils (/conclave)', keywords: 'conclave swarm multi agent subagent crew arena council stage /conclave /swarm', run: () => window.G0DConclave?.open() },
     { kind: 'action', title: 'Open Models & Subscriptions', detail: 'CLI logins, API keys, and local models', keywords: 'claude codex gemini copilot ollama key provider /model', run: () => openSettings('models', { subtab: 'connections' }) },
     { kind: 'action', title: 'Configure HyperTuner (AutoTemp)', detail: 'Toggle Off / Passive / Active adaptive temperature & sampling profiles', keywords: 'hypertuner autotemp temperature sampling bayes top_p min_p', run: () => openSettings('hypertuner') },
     { kind: 'action', title: 'System Prompts & Tool Schemas', detail: 'Inspect and edit every system prompt & JSON tool schema (/system)', keywords: 'system prompt tool schema transparency edit override /system /schemas', run: () => openSettings('system', { subtab: 'prompts' }) },
@@ -1240,7 +1241,7 @@ function renderCommands() {
   const all = [...actions, ...themeActions, ...skills, ...tasks];
   if (query) {
     commandItems = all
-      .map(item => ({ item, score: Math.max(fuzzyScore(query, item.title) * 1.3, fuzzyScore(query, `${item.title} ${item.detail} ${item.keywords || ''}`)) }))
+      .map(item => ({ item, score: item.aliases?.includes(query) ? Infinity : Math.max(fuzzyScore(query, item.title) * 1.3, fuzzyScore(query, `${item.title} ${item.detail} ${item.keywords || ''}`)) }))
       .filter(entry => entry.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 30)
@@ -2027,6 +2028,12 @@ function updateLiveStreamSlot() {
   updateLatestButton();
 }
 
+function liveClockLabel(started, retryAt) {
+  if (retryAt > Date.now()) return `Retry in ${Math.ceil((retryAt - Date.now()) / 1000)}s`;
+  const sec = Math.max(0, Math.floor((Date.now() - started) / 1000));
+  return sec >= 60 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${sec}s`;
+}
+
 function syncLiveElapsedTimer(active) {
   if (active && !liveElapsedTimer) {
     liveElapsedTimer = setInterval(() => {
@@ -2034,8 +2041,7 @@ function syncLiveElapsedTimer(active) {
       if (!el) return;
       const started = Number(el.dataset.turnStarted || 0);
       if (!started) return;
-      const sec = Math.max(0, Math.floor((Date.now() - started) / 1000));
-      el.textContent = sec >= 60 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${sec}s`;
+      el.textContent = liveClockLabel(started, Number(el.dataset.retryAt));
     }, 1000);
   } else if (!active && liveElapsedTimer) {
     clearInterval(liveElapsedTimer);
@@ -2416,7 +2422,8 @@ function renderEmpty() {
   syncEnginePresence(null);
 }
 
-async function selectTask(id) {
+async function selectTask(id, { carryDraft = false } = {}) {
+  const moveDraft = carryDraft && !selectedId && composerScope === 'welcome';
   if (typeof closeAllPopovers === 'function') closeAllPopovers();
   rememberTaskScroll();
   window.G0DLoops?.close?.({ silent: true });
@@ -2430,9 +2437,13 @@ async function selectTask(id) {
     closeArtifactDock({ recordDismiss: false });
     window.G0DVisualizer?.onTaskChanged?.(id);
     composerAutocompleteState.hide?.();
-    if (typeof clearComposerAttachments === 'function') clearComposerAttachments();
+    if (!moveDraft && typeof clearComposerAttachments === 'function') clearComposerAttachments();
   }
   window.G0DDictation?.flushAndStop?.();
+  if (moveDraft) {
+    composerScope = id;
+    saveComposerDraft('welcome', '');
+  }
   captureComposerDraft();
   disconnectStream();
   welcomeRequested = false;
@@ -2670,7 +2681,7 @@ function setCreateSource(mode) {
   if (!state.executionAvailable) $('#create-execution').checked = false;
   $('#create-network').disabled = !$('#create-execution').checked;
   if (!$('#create-execution').checked) $('#create-network').checked = false;
-  setText('#create-footer-note', mode === 'fixture' ? '' : 'Running sends source context to selected models.');
+  setText('#create-footer-note', $('#create-form').dataset.projectChat === 'true' ? 'Review your crew before starting. No model will run yet.' : mode === 'fixture' ? '' : 'Running sends source context to selected models.');
   $('#create-scenario').disabled = mode === 'project';
   setVisible('#create-error', false);
   renderCreateProviders();
@@ -2729,6 +2740,8 @@ function openCreate(fixtureId, options = {}) {
   window.G0DDictation?.flushAndStop?.();
   captureComposerDraft();
   $('#create-form').reset();
+  $('#create-form').dataset.projectChat = String(options.projectChat === true);
+  setText('#create-submit', options.projectChat ? 'Prepare project' : 'Create task ↗');
   let createPrefs = {};
   try { createPrefs = JSON.parse(localStorage.getItem('g0dc0d3.defaults') || '{}'); $('#create-persona').value = createPrefs.persona || 'plinian'; } catch {}
   if ($('#create-execution')) $('#create-execution').checked = Boolean(state.executionAvailable && createPrefs.executionEnabled === true);
@@ -2767,6 +2780,10 @@ async function createTask(event) {
   if (!providerIds.length) { errorIn('#create-error', new Error('Select at least one available provider.')); return; }
   const workflow = $('#create-workflow')?.value;
   const request = { providerIds, persona: $('#create-persona').value, policy: { ...RecoveryUI.policy(null), mode: $('#create-mode').value, returnToPrimary: $('#create-return').value === 'yes' } };
+  if ($('#create-form').dataset.projectChat === 'true') {
+    request.projectChat = true;
+    request.autoRun = false;
+  }
   if (workflow) request.workflow = workflow;
   if (createSource === 'project') {
     const sourceInput = $('#create-source-path').value.trim();
@@ -2813,10 +2830,10 @@ async function createTask(event) {
     $('#create-dialog').close();
     state.tasks.unshift(task);
     await selectTask(task.id);
-    toast('Task created.');
+    toast(request.projectChat ? 'Project ready. Review your crew to start.' : 'Task created.');
     await refresh();
   } catch (error) { errorIn('#create-error', error); }
-  finally { createBusy = false; updateCreateAvailability(); renderComposer(); $('#create-submit').innerHTML = 'Create task <span aria-hidden="true">↗</span>'; }
+  finally { createBusy = false; updateCreateAvailability(); renderComposer(); setText('#create-submit', request.projectChat ? 'Prepare project' : 'Create task ↗'); }
 }
 
 async function taskAction(action) {
