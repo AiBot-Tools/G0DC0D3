@@ -345,10 +345,12 @@ test('saving project checks refreshes Coding crew without starting it', async t 
   await click('[data-workflow-mode="crew"]', 0);
   await waitForBrowserState(pool, sid, "Boolean(document.querySelector('[data-crew-checks]'))", 'configure checks');
   await click('[data-crew-checks]', 0);
-  await waitForBrowserState(pool, sid, "document.querySelector('#checks-form .verify-add')?.checkVisibility()", 'check settings');
+  await waitForBrowserState(pool, sid, "document.activeElement.matches('#checks-form .verify-add')", 'focus on Add check after crew settings load', 20000);
   await click('#checks-form .verify-add', 0);
+  await waitForBrowserState(pool, sid, "document.querySelector('#checks-form .verify-value')?.checkVisibility()", 'command editor');
   await run("document.querySelector('#checks-form .verify-value').value = 'npm test'; true");
   await click('#checks-form .verify-apply', 0);
+  await waitForBrowserState(pool, sid, "document.querySelector('#settings-checks').value === 'npm test'", 'command added');
   await click('#checks-form button[type=submit]', 0);
   await waitForBrowserState(pool, sid, "window.G0DApp.getSelectedData().task.checks?.length === 1", 'saved checks');
   await run("document.querySelector('#settings-dialog').close(); true");
@@ -378,7 +380,7 @@ test('Verification suggests local checks, keeps commands off and saves structure
   await wait("document.querySelectorAll('#create-form .check-chip').length === 2", 'project suggestions');
   await click('#create-form .check-chip:first-of-type', 0);
   assert.equal(await read("JSON.stringify([$('#create-checks').value,$('#create-execution').checked])"), '["npm test",false]');
-  await read(`(async () => { $('#create-dialog').close(); await selectTask('${task.id}'); await openSettings('tools',{scrollTo:'#settings-execution-section'}); return true; })()`);
+  await read(`(async () => { $('#create-dialog').close(); await selectTask('${task.id}'); await openSettings('tools',{scrollTo:'#checks-form'}); return true; })()`);
   const pick = selector => click('#checks-form ' + selector, 0);
   await wait("document.querySelectorAll('#checks-form .check-chip').length === 2", 'task suggestions');
   await pick('.check-chip:first-of-type');

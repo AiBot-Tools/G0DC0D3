@@ -313,7 +313,7 @@
         document.getElementById('settings-dialog').addEventListener('close', () => {
           if (mode === 'crew') void loadCrew();
         }, { once: true });
-        void openSettings('tools', { scrollTo: '#settings-execution-section' });
+        void openSettings('tools', { scrollTo: '#checks-form' });
       }
       if (e.target.closest('[data-workflow-refresh]')) void refresh();
       if (e.target.closest('[data-workflow-reset]') && preset) {

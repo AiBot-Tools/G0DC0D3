@@ -215,7 +215,14 @@ async function selectSettingsPane(pane, options = {}) {
   updateSettingsNavBadges();
   if (scrollTarget) {
     const targetEl = $(scrollTarget);
-    if (targetEl) {
+    if (targetEl && scrollTarget === '#checks-form') {
+      // The tool settings above Verification load asynchronously. Land directly
+      // on the editor once they're ready, without moving it under the pointer.
+      if (settingsPane !== pane || !$('#settings-dialog').open || targetEl.contains(document.activeElement)) return;
+      targetEl.scrollIntoView({ behavior: 'instant', block: 'center' });
+      const control = targetEl.querySelector('.verify-add:not([hidden]), textarea:not([hidden]), .verify-editor:not([hidden]) .verify-value');
+      control?.focus({ preventScroll: true });
+    } else if (targetEl) {
       requestAnimationFrame(() => targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
   } else {
