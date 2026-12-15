@@ -1005,6 +1005,15 @@ $('#model-controls').hidden = false;
     <button type="button" class="button button-quiet autopilot-twin-synth" id="settings-autopilot-synth-btn">✦ Synthesize Twin</button>
   </div>`;
 
+  for (const autonomyId of ['#ultra-router-section', '#race-options', '#overseer-section', '#model-groups-section']) {
+    const node = $(autonomyId);
+    if (node) {
+      node.removeAttribute('data-model-subtab');
+      node.classList.remove('model-subtab-hidden');
+      $('#settings-pane-autonomy')?.append(node);
+    }
+  }
+  $('#settings-pane-autonomy').append(atCard, apSettingsCard);
 
   $('#settings-autopilot-default-twin')?.addEventListener('change', async (event) => {
     const checked = Boolean(event.target.checked);
@@ -1050,16 +1059,6 @@ $('#model-controls').hidden = false;
     $('#settings-dialog')?.close();
     window.G0DLoops?.open?.('twin');
   });
-
-  for (const autonomyId of ['#ultra-router-section', '#race-options', '#overseer-section', '#model-groups-section']) {
-    const node = $(autonomyId);
-    if (node) {
-      node.removeAttribute('data-model-subtab');
-      node.classList.remove('model-subtab-hidden');
-      $('#settings-pane-autonomy')?.append(node);
-    }
-  }
-  $('#settings-pane-autonomy').append(atCard, apSettingsCard);
 }
 
 // Keep one instance of each editor, including its draft and event listeners.

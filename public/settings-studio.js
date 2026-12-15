@@ -84,6 +84,7 @@ function renderSettingsSearchResults(rawQuery) {
   const seen = new Set();
   // Search shortcuts without opening import discovery or starting a loop.
   for (const item of [
+    { tabId: 'models', tabLabel: 'Models & connections', subtab: 'connections', title: 'Connected apps', desc: 'Manage Codex, Claude Code and Antigravity connections', targetEl: $('#model-connections') },
     { tabId: 'import', tabLabel: 'Memory & instructions', title: 'Import history', desc: 'Migrate local chats from Claude Code, Codex, Antigravity, Gemini or a file' },
     { tabId: 'schedules', tabLabel: 'Loops', title: 'Open Loops', desc: 'Autopilot, Dreams, schedules, cron and North Star' },
   ]) {
