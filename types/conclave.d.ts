@@ -6,7 +6,7 @@ interface Window {
   G0DApp?: {
     getSelectedId?(): string | null;
     getSelectedData?(): { task?: {
-      id: string, codeWorkspace?: { id: string }, checks?: unknown[],
+      id: string, codeWorkspace?: { id: string }, checks?: { name: string, command: string }[],
       checksContractVersion?: number, contractVersion?: number, execution?: { enabled: boolean }
     } } | null;
   };
