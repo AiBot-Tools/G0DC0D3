@@ -138,6 +138,7 @@ export const TIER_RANK = Object.freeze({ local: 0, standard: 1, frontier: 2 });
 const ESCALATION_CATEGORIES = new Set(['stalled', 'verification', 'capability', 'protocol', 'tool_error', 'output_limit', 'content_restriction', 'refusal']);
 
 export const LIBERATED_VENICE_ORDER = Object.freeze([
+  'obliteratus-kimi-k3-1-pro',
   'glm-5-3-flash-uncensored',
   'deepseek-v4-1-flash-1017-uncensored',
   'deepseek-v4-1-flash-uncensored',

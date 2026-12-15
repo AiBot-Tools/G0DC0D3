@@ -470,6 +470,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         var request = URLRequest(url: rootURL.appendingPathComponent("api/health"))
         request.timeoutInterval = 1.5
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        // Snapshot launcher state on the main thread. launchURL checks the session PID before use.
+        let ownsChild = runtimeProcess?.isRunning == true
         URLSession.shared.dataTask(with: request) { data, response, error in
             let result: Probe
             if error != nil { result = .absent }
@@ -477,10 +479,10 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                     let data = data,
                     let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                     json["app"] as? String == "g0dc0d3" {
-                let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.2"
+                let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.3"
                 let serverVer = json["version"] as? String ?? ""
                 let hasModernApi = json["veniceCatalog"] as? Bool == true && json["authRequired"] as? Bool == true && json["acp"] as? Bool == true
-                if hasModernApi && (serverVer == bundleVer || serverVer.isEmpty) {
+                if hasModernApi && (ownsChild || serverVer == bundleVer || serverVer.isEmpty) {
                     DispatchQueue.main.async { self.sessionRequired = true }
                     result = .healthy
                 } else if json["desktopWorktrees"] == nil || json["acp"] == nil || (!serverVer.isEmpty && serverVer != bundleVer) {
@@ -725,9 +727,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
               token.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
             throw NSError(domain: "G0DC0D3", code: 5, userInfo: [NSLocalizedDescriptionKey: "The local session file is invalid. Restart the local runtime."])
         }
-        if let pid = runtimeProcess?.processIdentifier,
-           let filePid = record["pid"] as? Int,
-           Int32(filePid) != pid {
+        if let process = runtimeProcess,
+           !process.isRunning || (record["pid"] as? Int) != Int(process.processIdentifier) {
             throw NSError(domain: "G0DC0D3", code: 6, userInfo: [NSLocalizedDescriptionKey: "Waiting for the new local runtime session file."])
         }
         var components = URLComponents(url: rootURL, resolvingAgainstBaseURL: false)!
@@ -1043,7 +1044,7 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     @objc private func showAbout() {
         showWindow()
         let alert = NSAlert()
-        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.2"
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.3"
         alert.messageText = "G0DM0D3 \(ver)"
         alert.informativeText = "Local-first AI workspace & GODCODƎ coding harness\n\nNative AppKit/WKWebView client with self-contained Node.js 22 runtime, zero telemetry, zero npm dependencies, macOS Seatbelt command sandboxing, ACP v1 multi-harness coordination, Conclave, North Star AutoResearch, Brain 2.0, Live Browser 2.0, and HyperTuner.\n\nScripted fault checks and live model results are labeled separately."
         alert.beginSheetModal(for: window)

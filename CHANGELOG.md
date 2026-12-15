@@ -2,9 +2,12 @@
 
 All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
 
-## Unreleased
+## 0.4.3 (unreleased)
 
-- Resolve the release version and Apple signing requirements before running the test matrix. Reserve ad-hoc signing for explicit development prereleases.
+- Show local harnesses in Conclave before a project is attached. Keep session access separate from discovery.
+- Improve automatic model routing, reasoning effort labels, Conclave Race and artifact previews.
+- Keep project scripts and test runners under Overseer review in Auto. Remove blanket approval for ripgrep commands.
+- Resolve the version and Apple signing requirements before running release tests. Ad-hoc Mac builds require explicit opt-in and are not notarized.
 - Check long-form benchmarks against the original task, required paths and executable checks. Report independent judge scores separately from execution time.
 - Scan each local model folder independently, group large split GGUF files and make the full list searchable.
 

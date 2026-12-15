@@ -51,6 +51,16 @@ try {
     addEventListener('error', e => appErrors.push(e.message));
     document.addEventListener('securitypolicyviolation', e => appErrors.push(e.violatedDirective));
     document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    newConversation();
+    G0DConclave.open({ lens: 'apps' });
+    return true;
+  })()`);
+  await waitFor(`document.querySelectorAll('#na-devices [data-status="ready"]').length === 3`);
+  assert.equal(await ev(`document.querySelector('#na-form').hidden`), true);
+  assert.deepEqual(await ev(`Array.from(document.querySelectorAll('#na-devices strong'), n => n.textContent)`),
+    ['Codex', 'Claude Code', 'Antigravity']);
+  assert.equal(await ev(`document.querySelector('#na-connect').checkVisibility()`), true);
+  await ev(`(async () => {
     await selectTask('${task.id}');
     G0DConclave.open({ lens: 'apps' });
     return true;
@@ -178,7 +188,7 @@ try {
   await waitFor(`!document.querySelector('#na-offline').hidden`);
   const running = (await app.runtime.nativeSessions.view(task.id)).sessions.find(s => s.id === assistant);
   await app.runtime.nativeSessions.action(task.id, { action: 'stop', id: assistant, runId: running.runId });
-  await waitFor(`document.querySelector('#na-count').textContent === 'App chats' && document.querySelector('#na-offline').hidden`);
+  await waitFor(`document.querySelector('#na-count').textContent === 'Harness chats' && document.querySelector('#na-offline').hidden`);
   assert.equal(await ev(`window.appReads >= 2 && document.querySelector('#na-stop').hidden`), true);
   await click('na-history');
   await waitFor(`document.querySelectorAll('#na-results button').length === 8`);

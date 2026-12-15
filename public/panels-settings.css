@@ -1178,7 +1178,7 @@
 .api-check small { flex: 1 1 160px; color: var(--text-muted); overflow-wrap: anywhere; }
 .setup-heading h2 { margin: 3px 0 0; font-size: 1.25rem; }
 .setup-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 18px 24px; }
-.setup-body[hidden], #setup-back[hidden] { display: none; }
+.setup-body[hidden], .setup-actions [hidden] { display: none; }
 .setup-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; padding: 9px 0; border-top: 1px solid var(--line); }
 #setup-intro { margin-bottom: 12px; color: var(--text-muted); font-size: .86rem; }
 .setup-choice label { font-weight: 600; font-size: .88rem; cursor: pointer; }
@@ -1195,7 +1195,8 @@
 .setup-paths { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 12px 0 20px; }
 .setup-paths button { display: grid; gap: 4px; align-content: start; padding: 14px; text-align: left; font: inherit; font-size: .86rem; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
 .setup-paths small { color: var(--text-muted); line-height: 1.4; }
-.setup-paths button:is(:hover,:focus-visible) { border-color: var(--signal); background: var(--signal-surface); }
+.setup-paths button:disabled { color: var(--text-muted); cursor: not-allowed; border-style: dashed; }
+.setup-paths button:enabled:is(:hover,:focus-visible) { border-color: var(--signal); background: var(--signal-surface); }
 @media (max-width: 560px) {
   .setup-paths { grid-template-columns: 1fr; }
   .setup-paths button { padding: 10px 12px; gap: 2px; }

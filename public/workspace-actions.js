@@ -597,15 +597,17 @@ $('#project-popover')?.addEventListener('submit', async event => {
 
 document.addEventListener('click', event => {
   const pop = $('#ultra-popover');
-  if (pop && !pop.classList.contains('hidden') && !pop.contains(event.target) && !event.target.closest('#composer-race')) closeUltraPopover();
+  if (pop && !pop.classList.contains('hidden') && !pop.contains(event.target) && !event.target.closest('#composer-race, #conclave-race-btn')) closeUltraPopover();
   const epop = $('#effort-popover');
   if (epop && !epop.classList.contains('hidden') && !epop.contains(event.target) && !event.target.closest('#composer-effort')) closeEffortPopover();
   const cpop = $('#context-popover');
   if (cpop && !cpop.classList.contains('hidden') && !cpop.contains(event.target) && !event.target.closest('#composer-context-mode')) closeContextPopover();
+  const permpop = $('#permissions-popover');
+  if (permpop && !permpop.classList.contains('hidden') && !permpop.contains(event.target) && !event.target.closest('#composer-permissions')) closePermissionsPopover();
   const ppop = $('#project-popover');
   if (ppop && !ppop.classList.contains('hidden') && !ppop.contains(event.target) && !event.target.closest('#composer-project')) closeProjectPopover();
 });
-window.addEventListener('resize', () => { positionUltraPopover(); positionEffortPopover(); positionContextPopover(); positionProjectPopover(); });
+window.addEventListener('resize', () => { positionUltraPopover(); positionEffortPopover(); positionContextPopover(); positionPermissionsPopover(); positionProjectPopover(); });
 document.addEventListener('keydown', event => {
   if (event.isComposing) return;
   if (event.key === 'Escape' && $('#project-popover') && !$('#project-popover').classList.contains('hidden')) {
@@ -615,6 +617,15 @@ document.addEventListener('keydown', event => {
     event.stopImmediatePropagation();
     closeProjectPopover();
     $('#composer-project')?.focus();
+    return;
+  }
+  if (event.key === 'Escape' && $('#permissions-popover') && !$('#permissions-popover').classList.contains('hidden')) {
+    lastDialogCloseAt = Date.now();
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    closePermissionsPopover();
+    $('#composer-permissions')?.focus();
     return;
   }
   if (event.key === 'Escape' && $('#context-popover') && !$('#context-popover').classList.contains('hidden')) {
@@ -641,7 +652,7 @@ document.addEventListener('keydown', event => {
     event.stopPropagation();
     event.stopImmediatePropagation();
     closeUltraPopover();
-    $('#composer-race')?.focus();
+    ($('#conclave-race-btn')?.getClientRects().length ? $('#conclave-race-btn') : $('#ultra-mode-strip'))?.focus();
   }
 });
 $('#composer-connect').addEventListener('click', async () => {
@@ -1326,7 +1337,9 @@ function renderLocalScanResults() {
               : `<button type="button" class="button button-secondary local-add-discovered" data-add-discovered-idx="${idx}" ${localImportBusy ? 'disabled' : ''}>+ Add</button>`}
           </div>`;
         }).join('')
-      : `<div class="local-scan-empty">Server responded, but no model is currently loaded. Load a model in your local server (or pick a HuggingFace GGUF below) and click Scan again.</div>`);
+      : reachableStacks.some(s => s.authRequired)
+        ? '<div class="local-scan-empty">Enter the server’s API key below to check which models are loaded.</div>'
+        : '<div class="local-scan-empty">Server responded, but no model is currently loaded. Load a model in your local server (or pick a HuggingFace GGUF below) and click Scan again.</div>');
 }
 
 function formatRecommendedParamsBadge(params) {
@@ -1423,7 +1436,7 @@ async function submitLocalModel(override = null) {
         return ok;
       }
       if (foundModels.length > 1) {
-        if ($('#local-model-name')) $('#local-model-name').value = foundModels[0].model;
+        // Keep the optional ID blank so another detection queries the current catalog.
         setText(feedbackEl, `Detected ${foundModels.length} models on ${foundStacks[0]?.baseUrl || baseUrl} — click "+ Add" or "Import all" above.`);
         return true;
       }
@@ -1431,6 +1444,7 @@ async function submitLocalModel(override = null) {
       $('#local-model-feedback')?.classList.add('error');
       if (st?.authRequired) {
         setText(feedbackEl, `Server at ${st.baseUrl} requires authentication — enter your Bearer API key and retry.`);
+        $('#local-model-apikey')?.focus();
       } else if (st?.reachable) {
         setText(feedbackEl, `Connected to ${st.baseUrl}, but no model is loaded yet. Load a model in your server first, or type its ID.`);
       } else {
@@ -1539,6 +1553,7 @@ async function scanLocalServers({ quiet = false, onlyCustom = false } = {}) {
         setText(feedbackEl, `Found ${models.length} model${models.length === 1 ? '' : 's'} across ${reachable.map(s => s.name).join(', ')}.`);
       } else if (reachable.some(s => s.authRequired)) {
         setText(feedbackEl, `${reachable.find(s => s.authRequired).name} responded (auth required) — enter its Bearer API key and retry.`);
+        if (!quiet && effectiveOnlyCustom) $('#local-model-apikey')?.focus();
       } else if (reachable.length) {
         setText(feedbackEl, `${reachable.map(s => s.name).join(', ')} is running, but no model is loaded yet.`);
       } else if (!quiet) {

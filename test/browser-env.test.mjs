@@ -161,7 +161,19 @@ test('Contained headless Chromium agent browser runs open, snapshot, act (type/c
   assert.ok(shot2.bytes > 1000);
 
   // 6) browser.close kills Chromium & wipes ephemeral profile directory cleanly
-  const closed = await call('browser.close', {});
+  // Exercise both a transient cleanup error and a late profile write.
+  const remove = fs.rm;
+  let attempts = 0;
+  const mockRemove = t.mock.method(fs, 'rm', async (dir, options) => {
+    if (dir !== ephemeralProfileDir) return remove(dir, options);
+    if (++attempts === 1) throw Object.assign(new Error('Profile busy'), { code: 'EBUSY' });
+    await remove(dir, options);
+    if (attempts === 2) await fs.mkdir(dir);
+  });
+  let closed;
+  try { closed = await call('browser.close', {}); }
+  finally { mockRemove.mock.restore(); }
+  assert.ok(attempts >= 3);
   assert.equal(closed.ok, true);
   assert.equal(closed.closed, true);
   await assert.rejects(fs.access(ephemeralProfileDir), 'ephemeral browser profile dir must be deleted on close');
@@ -952,4 +964,12 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
     method: 'POST', headers, body: '{}'
   })).json();
   assert.equal(closeRes.active, false);
+});
+
+test('explicit browser close reports a profile cleanup failure', async t => {
+  const pool = new BrowserPool({ forceHeadless: true });
+  t.after(() => pool.closeAll());
+  const failure = Object.assign(new Error('Temporary profile cleanup failed'), { code: 'BROWSER_PROFILE_CLEANUP_FAILED' });
+  pool.sessions.set('cleanup-test', { close: async () => { throw failure; } });
+  await assert.rejects(pool.closeSession('cleanup-test'), { code: failure.code });
 });

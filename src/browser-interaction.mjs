@@ -56,16 +56,6 @@ export const DEEP_QUERY_HELPERS = `
     }
     return hits;
   }
-  function queryOneDeep(selector, root = document) {
-    const roots = collectRoots(root, []);
-    for (const r of roots) {
-      try {
-        const hit = r.querySelector(selector);
-        if (hit) return hit;
-      } catch {}
-    }
-    return null;
-  }
   function getTarget(ref, selector) {
     if (ref) {
       const el = globalThis.__g0dBrowserRefs?.refs.get(ref)?.deref();
@@ -108,7 +98,8 @@ export const SNAPSHOT_SCRIPT = `(({ maxChars, namespace, sequence, ref, selector
   const nodes = [...(root.matches?.(sel) ? [root] : []), ...queryAllDeep(sel, root)];
   const vh = window.innerHeight || 800;
   const vw = window.innerWidth || 1280;
-  const activeModal = queryOneDeep('dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])');
+  const activeModal = queryAllDeep('dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])')
+    .find(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
   const candidates = [];
   for (const el of nodes) {
     const style = window.getComputedStyle(el);
@@ -199,6 +190,7 @@ export const SNAPSHOT_SCRIPT = `(({ maxChars, namespace, sequence, ref, selector
     text: truncated ? bodyText.slice(0, maxChars) + '\\n[…truncated…]' : bodyText,
     truncated,
     elements,
+    dialogOpen: Boolean(activeModal),
     elementCount: candidates.length,
     elementsTruncated: candidates.length > elements.length,
     ...(target ? { scope: { ...(ref ? { ref } : { selector }) } } : {}),
@@ -234,7 +226,12 @@ export const TARGET_POINT_SCRIPT = `(async ({ ref, selector, editable, allowDisa
       for (let n = hit; n; n = n.parentElement || n.getRootNode?.().host) {
         if (n === el) { received = true; break; }
       }
-      if (received) return { x, y, w: r.width, h: r.height, tag: el.tagName.toLowerCase() };
+      if (received) {
+        // Do not infer a reversible dialog transition from a form submission.
+        const button = el.closest('button, input[type="button"]') || el.closest('[role="button"]');
+        const nonSubmitButton = Boolean(button && !(button.form && ['submit', 'image'].includes(button.type)));
+        return { x, y, w: r.width, h: r.height, tag: el.tagName.toLowerCase(), nonSubmitButton };
+      }
       failure = { error: 'BROWSER_ELEMENT_OCCLUDED', message: 'Another element covers this target; dismiss it or take a new snapshot.' };
     } else {
       failure = { error: visible ? 'BROWSER_ELEMENT_UNSTABLE' : 'BROWSER_ELEMENT_NOT_FOUND', message: visible ? 'Target is still moving; retry after the page settles.' : 'Target is not visible.' };

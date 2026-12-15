@@ -177,3 +177,17 @@ test('a follow-up summary arriving before its events never inherits the old repl
   const stableAnchor = { dataset: { turnStarted: String(Date.parse(boundary)), conversationTurn: 'chat:2' } };
   assert.equal(c.liveTurnAnchor(task, [{ time: '2026-01-01T00:10:02Z' }], stableAnchor), Date.parse(boundary));
 });
+
+test('duplicate receipts stay visible without claiming a successful click or edit', () => {
+  const c = { escapeHTML, pretty: JSON.stringify };
+  for (const name of ['humanizeToolStep', 'stepIndicator', 'conversationWork']) vm.runInNewContext(fn(timelineSource, name), c);
+  const events = ['browser.act', 'repo.write'].map((name, seq) => ({
+    seq, type: 'tool.completed', data: { name, args: { path: 'ghost.md' },
+      result: { ok: true, skipped: true, code: seq ? 'DEDUPED_IN_BATCH' : 'REPEAT_DETECTED' } },
+  }));
+  const html = c.conversationWork(events, new Set());
+  assert.match(html, /Skipped/);
+  assert.match(html, /Duplicate/);
+  assert.doesNotMatch(html, /✓|browser step|file edited|data-view-change/);
+  assert.equal(c.stepIndicator({})[1], '✓');
+});

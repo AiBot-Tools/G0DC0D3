@@ -311,7 +311,10 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
     assert.equal(hasMvpBadge, true);
 
     // Check Roster lens shows Formations strip, Lv.2 XP pill, and lets user save a custom formation
-    await click('[data-conclave-lens="roster"]', 400);
+    await click('[data-conclave-lens="roster"]', 0);
+    await waitForBrowserState(pool, sid,
+      "document.querySelectorAll('.roster-formations [data-formation-launch]').length >= 2",
+      'the saved formations to load');
     const rosterCheck = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => ({
         formations: document.querySelectorAll('.roster-formations [data-formation-launch]').length,
@@ -326,7 +329,10 @@ test('Conclave Power #5: Headless Chromium E2E — Replay 4x scrub, Formations U
     // Save a custom formation via UI
     await click('#roster-save-formation-toggle', 200);
     await pool.act(sid, { action: 'type', selector: '#rf-name', text: 'Ship Squad', waitMs: 150 }, { privacy: { localOnly: false } });
-    await click('#rf-save', 350);
+    await click('#rf-save', 0);
+    await waitForBrowserState(pool, sid,
+      `Boolean(document.querySelector('.roster-formations [data-formation-launch="ship-squad"]'))`,
+      'the newly saved Ship Squad formation');
     const formAfter = JSON.parse((await pool.evaluate(sid, {
       expression: `[...document.querySelectorAll('.roster-formations [data-formation-launch]')].map(el => el.dataset.formationLaunch)`
     })).result);

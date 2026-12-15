@@ -79,7 +79,22 @@ export class ToolLoop {
       message: 'Already attempted. Use the prior result. Do not fetch or execute identical arguments again.' };
   }
   afterEffect(call, result, previousHash) {
+    if (call.name === 'browser.act' && !result?.skipped) {
+      const row = this.recent.get(this.signature(call));
+      if (row && result?.error?.code === 'BROWSER_ELEMENT_OCCLUDED' && !result.error.actionDispatched) row.occluded = true;
+      if (row && result?.ok && result.dialogChanged) row.dialogOpen = result.dialogOpen;
+    }
     if (!result?.ok || result.skipped) return;
+    if ((call.name === 'browser.act' || call.name === 'browser.open' || call.name === 'browser.snapshot')
+        && typeof result.dialogOpen === 'boolean') {
+      // A shared control can keep its ref across openings. Expire a confirmed
+      // transition only after observing the opposite state. Leave the batch
+      // guard, submissions and ambiguous dispatches intact.
+      for (const [key, row] of this.recent) {
+        const reversed = row.dialogOpen !== undefined && row.dialogOpen !== result.dialogOpen;
+        if (reversed || (row.occluded && result.dialogChanged && !result.dialogOpen)) this.recent.delete(key);
+      }
+    }
     const edited = FILE_EDITS.has(call.name) && (result.deleted || result.to || result.sha256 !== previousHash);
     if (!edited && call.name !== 'process.run') return;
     for (const [key, row] of this.recent) {

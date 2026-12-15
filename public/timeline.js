@@ -1,6 +1,12 @@
 /* G0DC0D3 Timeline, Unified Calm Spine, Diff & Inspector Controller (split from app.js) */
 'use strict';
 
+function liveClockLabel(started, retryAt) {
+  if (retryAt > Date.now()) return `Retry in ${Math.ceil((retryAt - Date.now()) / 1000)}s`;
+  const sec = Math.max(0, Math.floor((Date.now() - started) / 1000));
+  return sec >= 60 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${sec}s`;
+}
+
 function workerErrorText(error) {
   if (typeof error === 'string') return error;
   return [error?.message, error?.code].find(value => typeof value === 'string' && value.trim()) || '';
@@ -202,6 +208,11 @@ function humanizeToolStep(event) {
   const durMs = Number(data.durationMs || res.durationMs || 0);
   const durBadge = durMs >= 1000 ? `${(durMs / 1000).toFixed(1)}s` : '';
 
+  if (res.skipped) {
+    const repeated = res.code === 'REPEAT_DETECTED' || res.code === 'DEDUPED_IN_BATCH';
+    const badge = repeated ? 'Duplicate' : res.code === 'PATCH_UNCHANGED' ? 'No change' : res.error?.code === 'CIRCUIT_BREAKER_TRIGGERED' ? 'Loop stopped' : '';
+    return { verb: 'Skipped', target: name, badge, badgeKind: 'muted', isSkipped: true, isErr };
+  }
   if (event?.type === 'evaluation.started') {
     return { verb: 'Verifying', target: 'workspace checks & tests', badge: '', badgeKind: 'accent', isErr: false };
   }
@@ -236,8 +247,13 @@ function humanizeToolStep(event) {
     return { verb: 'Strategy', target: String(data.strategy || data.reason || 'Adjusted recovery strategy').replace(/_/g, ' '), badge: 'route', badgeKind: 'recovery', isErr: false, isRecovery: true };
   }
   if (event?.type === 'routing.retry_scheduled') {
-    const secs = Number(data.delayMs || data.waitMs) > 0 ? `${Math.ceil(Number(data.delayMs || data.waitMs) / 1000)}s` : 'backoff';
-    return { verb: 'Waiting', target: String(data.reason || 'Provider cooldown backoff').replace(/_/g, ' '), badge: secs, badgeKind: 'recovery', isErr: false, isRecovery: true };
+    const delay = Number(data.backoffMs || data.retryAfterMs || data.delayMs || data.waitMs);
+    const secs = delay > 0 ? `${Math.ceil(delay / 1000)}s` : 'backoff';
+    const limited = ['rate_limit', 'VENICE_RATE_LIMIT'].includes(data.triggerCode);
+    const count = data.alternativesTried;
+    const tried = Number.isInteger(count) ? ` · ${count} fallback${count === 1 ? '' : 's'} tried` : '';
+    const reason = limited ? 'Rate limited (429)' + tried : String(data.reason || 'Provider cooldown').replace(/_/g, ' ');
+    return { verb: 'Waiting', target: reason, badge: secs, badgeKind: 'recovery', isErr: false, isRecovery: true };
   }
   if (event?.type === 'recovery.attempt') {
     const detail = String(data.strategy || data.reason || 'Retrying step').replace(/_/g, ' ');
@@ -398,6 +414,13 @@ function humanizeToolStep(event) {
   }
 }
 
+function stepIndicator(step, running = false) {
+  if (running) return ['is-running', '◐'];
+  if (step.isErr) return ['is-err', '!'];
+  if (step.isSkipped) return ['is-skipped', '–'];
+  return step.isRecovery ? ['is-recovery', '↻'] : ['is-ok', '✓'];
+}
+
 function conversationWork(events, openDetails) {
   if (!events.length) return '';
   const key = `work-${events[0].id ?? events[0].seq}`;
@@ -409,7 +432,7 @@ function conversationWork(events, openDetails) {
   ].includes(event.type));
   if (!stepEvents.length) return '';
 
-  const toolDone = events.filter(e => e.type === 'tool.completed');
+  const toolDone = events.filter(e => e.type === 'tool.completed' && !e.data?.result?.skipped);
   const checks = events.filter(e => e.type === 'evaluation.completed').length;
   const recoveryCount = stepEvents.filter(e => ['recovery.started', 'model.switched', 'routing.reframe_retry', 'owner.refusal_reported'].includes(e.type)).length;
   const writes = toolDone.filter(e => ['repo.write', 'repo.patch', 'git.commit'].includes(e.data?.name));
@@ -449,6 +472,7 @@ function conversationWork(events, openDetails) {
     const res = d.result || {};
     const rawKey = `raw-tool-${ev?.id ?? ev?.seq ?? toolName}`;
     const rawDisclosure = `<details class="live-rail-raw" data-disclosure="${escapeHTML(rawKey)}" ${openDetails.has(rawKey) ? 'open' : ''}><summary>Raw payload</summary><pre class="live-rail-peek" tabindex="0">${escapeHTML(pretty(d))}</pre></details>`;
+    if (res.skipped) return rawDisclosure;
     if (toolName === 'repo.read' && typeof res.content === 'string') {
       const filePath = String(res.path || args.path || 'file');
       const ext = filePath.includes('.') ? filePath.split('.').pop().toLowerCase() : '';
@@ -499,8 +523,7 @@ function conversationWork(events, openDetails) {
   const rowsHtml = stepEvents.map((event) => {
     const s = humanizeToolStep(event);
     const stepKey = `step-${event.id ?? event.seq}`;
-    const dotCls = s.isErr ? 'is-err' : (s.isRecovery ? 'is-recovery' : 'is-ok');
-    const dotSym = s.isErr ? '!' : (s.isRecovery ? '↻' : '✓');
+    const [dotCls, dotSym] = stepIndicator(s);
     return `<details class="live-rail-step ${dotCls}" data-disclosure="${escapeHTML(stepKey)}" ${openDetails.has(stepKey) ? 'open' : ''}><summary class="live-rail-row"><span class="live-rail-dot ${dotCls}" aria-hidden="true">${dotSym}</span><span class="live-rail-verb">${escapeHTML(s.verb)}</span><span class="live-rail-target" title="${escapeHTML(s.target)}">${escapeHTML(s.target)}</span>${s.badge ? `<span class="live-rail-badge kind-${escapeHTML(s.badgeKind)}">${escapeHTML(s.badge)}</span>` : ''}</summary>${formatToolPeek(event)}</details>`;
   }).join('');
 
@@ -713,10 +736,11 @@ function renderTimeline(events, total, task) {
       const advList = advState?.proposals || [];
       const liveProp = ad.proposalId ? advList.find(p => p && p.id === ad.proposalId) : null;
       const isApplied = liveProp?.status === 'applied';
+      const applyLabel = ad.kind === 'framework_idea' ? 'Copy brief' : 'Apply 1-click';
       const applyBtnHtml = isApplied
         ? '<span class="import-done-pill advisor-status-applied">Applied ✓</span>'
         : ad.proposalId && (!advState || liveProp)
-          ? `<button type="button" class="button button-primary svc-action-btn" data-advisor-apply-inline="${escapeHTML(ad.proposalId)}" ${advisorBusy ? 'disabled' : ''}>Apply 1-click</button>`
+          ? `<button type="button" class="button button-primary svc-action-btn" data-advisor-apply-inline="${escapeHTML(ad.proposalId)}" ${advisorBusy ? 'disabled' : ''}>${applyLabel}</button>`
           : '<span class="field-help">Dismissed</span>';
       messages.push(`<details class="overseer-receipt advisor-interject-receipt" data-disclosure="${escapeHTML(aKey)}" ${openDetails.has(aKey) ? 'open' : ''}><summary><span aria-hidden="true">✦</span><span class="overseer-receipt-title">Overseer Advisor · ${escapeHTML(ad.title)}</span><span>${escapeHTML(ad.kind || 'suggestion')} · ${escapeHTML(ad.impact || 'medium')}</span></summary><div class="overseer-receipt-body"><p class="overseer-receipt-guidance">${escapeHTML(ad.rationale || '')}</p><div class="advisor-interject-actions">${applyBtnHtml}<button type="button" class="button button-quiet svc-action-btn" data-advisor-open-panel>Review all in Settings →</button></div></div></details>`);
     } else if (['overseer.advised', 'overseer.audited', 'overseer.coached', 'overseer.judged', 'hypertuner.selected', 'providers.updated', 'permission.auto_approved', 'memory.auto_learned', 'routing.retry_scheduled', 'routing.strategy_changed', 'routing.profile_changed', 'routing.reframe_retry', 'model.switched', 'owner.refusal_reported', 'hook.blocked'].includes(event.type)) {
@@ -802,8 +826,7 @@ function renderTimeline(events, total, task) {
       const s = humanizeToolStep(ev);
       const isRun = ev.type.endsWith('.started') && ev.type !== 'recovery.started';
       const stepKey = `step-${ev.id ?? ev.seq}`;
-      const dotCls = isRun ? 'is-running' : (s.isErr ? 'is-err' : (s.isRecovery ? 'is-recovery' : 'is-ok'));
-      const dotSym = isRun ? '◐' : (s.isErr ? '!' : (s.isRecovery ? '↻' : '✓'));
+      const [dotCls, dotSym] = stepIndicator(s, isRun);
       return `<details class="live-rail-step ${dotCls}" data-disclosure="${escapeHTML(stepKey)}" ${openDetails.has(stepKey) ? 'open' : ''}><summary class="live-rail-row"><span class="live-rail-dot ${dotCls}" aria-hidden="true">${dotSym}</span><span class="live-rail-verb">${escapeHTML(s.verb)}</span><span class="live-rail-target" title="${escapeHTML(s.target)}">${escapeHTML(s.target)}</span>${s.badge ? `<span class="live-rail-badge kind-${escapeHTML(s.badgeKind)}">${escapeHTML(s.badge)}</span>` : ''}</summary><pre class="live-rail-peek" tabindex="0" role="region" aria-label="Step details">${escapeHTML(pretty(ev.data ?? {}))}</pre></details>`;
     };
     const liveRecoveryCount = combinedSteps.filter(e => ['recovery.started', 'model.switched', 'routing.reframe_retry', 'owner.refusal_reported'].includes(e.type)).length;
@@ -835,7 +858,7 @@ function renderTimeline(events, total, task) {
         workerMap.set(wid, {
           id: wid,
           role: ev.data.role || 'explore',
-          providerId: ev.data.providerId || task.providerId || '',
+          providerId: ev.data.providerId || (ev.data.conclaveRunId ? '' : task.providerId) || '',
           prompt: String(ev.data.prompt || '').trim(),
           status: 'running',
           progress: 'Working…',
@@ -847,6 +870,7 @@ function renderTimeline(events, total, task) {
         const wid = String(ev.data.workerId || '');
         const w = workerMap.get(wid);
         if (w) {
+          if (ev.data.providerId) w.providerId = ev.data.providerId;
           w.progress = String(ev.data.message || ev.data.tool || ev.data.status || w.progress).slice(0, 140);
           if (Number.isFinite(ev.data.calls)) w.calls = ev.data.calls;
         }
@@ -883,7 +907,7 @@ function renderTimeline(events, total, task) {
         const wKey = `worker-pill-${w.id}`;
         const dotCls = w.status === 'running' ? 'is-running' : (w.status === 'err' ? 'is-err' : 'is-ok');
         const dotSym = w.status === 'running' ? '◐' : (w.status === 'err' ? '!' : '✓');
-        const provLabel = providerById(w.providerId)?.label || w.providerId || 'Auto';
+        const provLabel = w.providerId ? providerById(w.providerId)?.label || w.providerId : (w.status === 'running' ? 'Choosing model' : 'Auto');
         const peekBody = w.summary
           ? formatMessageBody(w.summary, true)
           : `<p class="inline-worker-prompt">${escapeHTML(w.prompt || 'Running parallel research…')}</p>`;
@@ -897,13 +921,13 @@ function renderTimeline(events, total, task) {
       : '';
     const existingElapsedEl = panel.querySelector('.live-work-elapsed[data-turn-started]');
     const turnAnchorTime = liveTurnAnchor(task, fullTurnEvents, existingElapsedEl);
-    const elapsedSec = Math.max(0, Math.floor((Date.now() - turnAnchorTime) / 1000));
-    const elapsedLabel = elapsedSec >= 60 ? `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s` : `${elapsedSec}s`;
+    const retryAt = Number(task.routing?.pendingRetry?.retryAt) || 0;
+    const elapsedLabel = liveClockLabel(turnAnchorTime, retryAt);
     const phaseKind = (phase === 'Thinking' || phase === 'Continuing output') ? 'thinking' : (phase === 'Responding' ? 'responding' : 'tool');
     const isDraftingLive = Boolean(streamTaskId === task.id && typeof streamDraftTool === 'object' && streamDraftTool?.name);
     const watchAttr = isDraftingLive ? ' data-watch-draft="1" title="Click to watch file being written in side view"' : '';
     const watchHintHtml = isDraftingLive ? '<span class="draft-watch-hint">· click to watch</span>' : '';
-    const liveCoreHtml = `<div class="live-work-head" data-phase="${phaseKind}"${watchAttr}><span class="spinner" aria-hidden="true"></span><span class="activity-label"><span class="activity-phase-text is-shimmer">${escapeHTML(phase)}</span>${watchHintHtml}${latestStepInline}</span><div class="live-rail-head-right">${recoveryChipHtml}${stepCountChip}<span class="live-work-elapsed" data-conversation-turn="${escapeHTML(`${task.id}:${task.contractVersion || 1}`)}" data-turn-started="${escapeHTML(String(turnAnchorTime))}">${escapeHTML(elapsedLabel)}</span><button type="button" class="button button-quiet live-viz-btn" data-open-visualizer="1" aria-label="Visualize live activity" title="Generate a live visual dashboard for what the agent is doing (/visualize)"><span aria-hidden="true">◈</span></button></div></div>${thoughtTickerHtml}${workersHtml}${planHtml}${trailHtml}`;
+    const liveCoreHtml = `<div class="live-work-head" data-phase="${phaseKind}"${watchAttr}><span class="spinner" aria-hidden="true"></span><span class="activity-label"><span class="activity-phase-text is-shimmer">${escapeHTML(phase)}</span>${watchHintHtml}${latestStepInline}</span><div class="live-rail-head-right">${recoveryChipHtml}${stepCountChip}<span class="live-work-elapsed" data-retry-at="${retryAt}" data-conversation-turn="${escapeHTML(`${task.id}:${task.contractVersion || 1}`)}" data-turn-started="${escapeHTML(String(turnAnchorTime))}">${escapeHTML(elapsedLabel)}</span><button type="button" class="button button-quiet live-viz-btn" data-open-visualizer="1" aria-label="Visualize live activity" title="Generate a live visual dashboard for what the agent is doing (/visualize)"><span aria-hidden="true">◈</span></button></div></div>${thoughtTickerHtml}${workersHtml}${planHtml}${trailHtml}`;
     messages.__liveCoreHtml = liveCoreHtml;
     messages.__liveActive = true;
   } else if (task.draining) {
@@ -917,6 +941,40 @@ function renderTimeline(events, total, task) {
   }
   const lastReplyEvent = conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded && typeof (e.data?.response?.text || e.data?.text) === 'string');
   if (lastReplyEvent && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled') {
+    const turnToolEvents = conversationEvents.slice(activeTurnStartIdx).filter(e => e.type === 'tool.completed' && !e.data?.result?.skipped && e.data?.status !== 'failed' && e.data?.ok !== false && e.data?.result?.ok !== false);
+    const liveUrls = new Map();
+    const previewFiles = new Map();
+    const PREVIEW_EXT_RE = /\.(?:html?|svg|png|jpe?g|webp|md)$/i;
+    for (const ev of turnToolEvents) {
+      const name = ev.data?.name || '';
+      const args = ev.data?.args || {};
+      const res = ev.data?.result || {};
+      if (name === 'process.start' || name === 'process.logs' || name === 'browser.open') {
+        const candidates = [res.url, args.url, ...(String(res.stdout || '').match(/https?:\/\/(?:127\.0\.0\.1|localhost):\d+[^\s"'<>)]*/g) || [])].filter(Boolean);
+        for (const raw of candidates) {
+          try {
+            const u = new URL(String(raw));
+            if (['http:', 'https:'].includes(u.protocol) && ['127.0.0.1', 'localhost'].includes(u.hostname)
+                && u.port && !u.username && !u.password && u.origin !== location.origin) {
+              liveUrls.set(u.href, `:${u.port}${u.pathname && u.pathname !== '/' ? u.pathname : ''}`);
+            }
+          } catch {}
+        }
+      } else if (name === 'repo.write' || name === 'repo.patch') {
+        const p = String(args.path || res.path || '').trim();
+        if (p && PREVIEW_EXT_RE.test(p)) {
+          const base = p.split('/').pop() || p;
+          previewFiles.set(p, base);
+        }
+      }
+    }
+    const deliverableChips = [
+      ...[...liveUrls.entries()].slice(-2).map(([href, label]) => `<a class="button button-secondary turn-deliverable-pill" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer" title="Open local preview in browser">↗ Open preview · ${escapeHTML(label)}</a>`),
+      ...[...previewFiles.entries()].slice(-2).map(([filePath, base]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-workspace-file="${escapeHTML(filePath)}" title="Preview ${escapeHTML(filePath)} in side panel">↗ Preview ${escapeHTML(base)}</button>`),
+    ].slice(0, 3);
+    if (deliverableChips.length) {
+      messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="turn-deliverable-bar" role="group" aria-label="Try what was built">${deliverableChips.join('')}</div>`;
+    }
     const replyProv = lastReplyEvent.data?.providerId || task.providerId;
     const replyLabel = providerById(replyProv)?.label || replyProv || 'model';
     const showKeepRolling = task.status === 'waiting_input' && (task.blocker?.code === 'VENICE_OUTPUT_LIMIT' || task.outcome?.kind === 'partial');

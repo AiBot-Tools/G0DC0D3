@@ -38,8 +38,9 @@ function decodeText(bytes) {
   try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
   catch { return null; }
 }
-const protectedComponents = new Set(['.git', '.g0dc0d3', '.claude', '.opencode', 'node_modules']);
-const excluded = new Set([...protectedComponents, 'dist', 'build', 'target', 'coverage', '__pycache__', '.venv', 'venv', '.next', '.cache', '.pytest_cache']);
+const protectedComponents = new Set(['.git', '.g0dc0d3', '.claude', '.opencode']);
+const writeProtectedComponents = new Set([...protectedComponents, 'node_modules']);
+const excluded = new Set([...writeProtectedComponents, 'dist', 'build', 'target', 'coverage', '__pycache__', '.venv', 'venv', '.next', '.cache', '.pytest_cache']);
 const error = (code, message) => Object.assign(new Error(message), { code });
 const activeStates = new Set(['running', 'recovering', 'verifying']);
 export const READ_ONLY_TOOLS = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'git.diff', 'git.log', 'task.history', 'memory.search', 'memory.recall_chats', 'web.fetch', 'web.search', 'browser.snapshot', 'browser.screenshot', 'process.logs', 'mcp.list']);
@@ -295,9 +296,10 @@ export async function scopedPath(workspace, relative, { writing = false, withSta
   if (!cleaned || cleaned === '.') throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
   const components = cleaned.split('/').filter(part => part !== '.');
   if (!components.length) throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
+  const blocked = writing ? writeProtectedComponents : protectedComponents;
   const badPart = components.find(part => {
     const lower = part.toLowerCase();
-    return !part || part === '..' || protectedComponents.has(lower) || lower.startsWith('.g0d-write-');
+    return !part || part === '..' || blocked.has(lower) || lower.startsWith('.g0d-write-');
   });
   if (badPart !== undefined) throw error('PATH_DENIED', `Path component "${badPart}" is protected or traverses outside the workspace.`);
   const root = await fs.realpath(workspace);
@@ -402,6 +404,7 @@ export async function snapshotWorkspace(workspace, limits = {}) {
   const { maxFiles = 2500, maxFileBytes = 1024 * 1024, maxTotalBytes = 32 * 1024 * 1024, expectedRoot, strictSymlinks = false, strictLimits = false } = limits;
   const root = await fs.realpath(workspace);
   if (expectedRoot && !pathsEqual(root, path.resolve(expectedRoot))) throw error('WORKSPACE_CHANGED', 'Canonical task workspace was replaced or redirected.');
+  const searchPath = limits.searchPath || '';
   const files = [];
   let totalBytes = 0;
   let oversizedCount = 0;
@@ -418,8 +421,12 @@ export async function snapshotWorkspace(workspace, limits = {}) {
     if (!pathsEqual(await fs.realpath(directory), directory)) throw error('SNAPSHOT_CHANGED', 'A snapshot directory changed during enumeration.');
     for (const entry of entries) {
       const lowerName = entry.name.toLowerCase();
-      if (excluded.has(lowerName) || lowerName.startsWith('.g0d-write-')) continue;
       const name = relative ? relative + '/' + entry.name : entry.name;
+      // Only enter dependency trees explicitly named by a validated search path.
+      const onPath = searchPath && (searchPath === name || searchPath.startsWith(name + '/'));
+      if (searchPath && !onPath && !name.startsWith(searchPath + '/')) continue;
+      if (lowerName.startsWith('.g0d-write-')) continue;
+      if (lowerName === 'node_modules' ? !onPath : excluded.has(lowerName)) continue;
       if (entry.isSymbolicLink()) {
         if (strictSymlinks) throw error('SNAPSHOT_UNSUPPORTED', `Cannot certify symbolic link: ${name}`);
         continue;
@@ -758,7 +765,7 @@ export class Broker {
       const targetScope = await resolveTaskTargetRoot(task, call.args.path || '', { writing: false, dataDir: this.store?.dataDir });
       const searchScope = targetScope.relPath ? await scopedSearchPath(targetScope.root, targetScope.relPath) : null;
       const globMatcher = call.args.glob ? compileGlob(call.args.glob) : null;
-      const snapshot = await snapshotWorkspace(targetScope.root, { expectedRoot: targetScope.root });
+      const snapshot = await snapshotWorkspace(targetScope.root, { expectedRoot: targetScope.root, searchPath: searchScope?.normalized });
       const prefix = targetScope.isArtifacts ? '@artifacts/' : (targetScope.isExtra ? `@extra/${targetScope.grant.alias}/` : '');
       const files = snapshot.files.filter(file => file.content !== null
         && (!searchScope || !searchScope.normalized || (searchScope.isDir ? (file.path === searchScope.normalized || file.path.startsWith(searchScope.normalized + '/')) : file.path === searchScope.normalized))
@@ -1114,23 +1121,31 @@ export class Broker {
         }
         operation.preHash = preHash;
         operation.postHash = sha256(content);
-        // Preparation failures are known failures: no target rename has been
-        // attempted yet. Persist the intended hashes before preparing the file.
-        this.store.putOperation(operation);
-        this.assertCurrent(taskId, epoch, signal);
-        const recheckScope = await resolveTaskTargetRoot(this.store.requireTask(taskId), call.args.path, { writing: true, dataDir: this.store?.dataDir });
-        this.assertCurrent(taskId, epoch, signal);
-        if (this.store.requireTask(taskId).verification) this.store.updateTask(taskId, current => { current.verification = null; return current; });
-        operation.status = 'dispatching';
-        this.store.putOperation(operation);
-        await applyFileEffect(recheckScope, { op: 'write', data: Buffer.from(content).toString('base64'), mode: previousMode, expectedHash: preHash }, { signal });
-        operation.effectObserved = true;
-        if (this.faultInjector) await this.faultInjector('after_effect', { taskId, operation });
-        const diagnostics = await checkSyntaxDiagnostics(call.args.path, content).catch(() => null);
-        result = { ok: true, path: call.args.path, sha256: operation.postHash, bytes: Buffer.byteLength(content), ...(diagnostics?.length ? { diagnostics } : {}) };
+        if (call.name === 'repo.patch' && operation.postHash === preHash) {
+          // A matched patch may still leave every byte unchanged. Preserve the
+          // current verification and tell the model why there is no new evidence.
+          result = { ok: true, skipped: true, code: 'PATCH_UNCHANGED', path: call.args.path,
+            sha256: preHash, bytes: previous.length,
+            message: 'Patch left the file unchanged. Compare the requested result with the current text before proposing a different edit.' };
+        } else {
+          // Preparation failures are known failures: no target rename has been
+          // attempted yet. Persist the intended hashes before preparing the file.
+          this.store.putOperation(operation);
+          this.assertCurrent(taskId, epoch, signal);
+          const recheckScope = await resolveTaskTargetRoot(this.store.requireTask(taskId), call.args.path, { writing: true, dataDir: this.store?.dataDir });
+          this.assertCurrent(taskId, epoch, signal);
+          if (this.store.requireTask(taskId).verification) this.store.updateTask(taskId, current => { current.verification = null; return current; });
+          operation.status = 'dispatching';
+          this.store.putOperation(operation);
+          await applyFileEffect(recheckScope, { op: 'write', data: Buffer.from(content).toString('base64'), mode: previousMode, expectedHash: preHash }, { signal });
+          operation.effectObserved = true;
+          if (this.faultInjector) await this.faultInjector('after_effect', { taskId, operation });
+          const diagnostics = await checkSyntaxDiagnostics(call.args.path, content).catch(() => null);
+          result = { ok: true, path: call.args.path, sha256: operation.postHash, bytes: Buffer.byteLength(content), ...(diagnostics?.length ? { diagnostics } : {}) };
+        }
       } else if (call.name === 'repo.delete') {
         const targetScope = await resolveTaskTargetRoot(task, call.args.path, { writing: true, dataDir: this.store?.dataDir });
-        const inspected = await scopedPath(targetScope.root, targetScope.relPath, { withStat: true });
+        const inspected = await scopedPath(targetScope.root, targetScope.relPath, { writing: true, withStat: true });
         const previous = await readBoundedFile(inspected.target, MAX_TEXT_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: inspected.stat });
         const preHash = sha256(previous);
         const effectiveExpectedHash = Object.hasOwn(call.args, 'expectedHash') ? call.args.expectedHash : expectedHash;
@@ -1140,7 +1155,7 @@ export class Broker {
         this.store.putOperation(operation);
         this.assertCurrent(taskId, epoch, signal);
         const recheckScope = await resolveTaskTargetRoot(this.store.requireTask(taskId), call.args.path, { writing: true, dataDir: this.store?.dataDir });
-        const beforeDelete = await scopedPath(recheckScope.root, recheckScope.relPath, { withStat: true });
+        const beforeDelete = await scopedPath(recheckScope.root, recheckScope.relPath, { writing: true, withStat: true });
         const immediatelyBefore = await readBoundedFile(beforeDelete.target, MAX_TEXT_FILE_BYTES, 'READ_LIMIT', { expectedIdentity: beforeDelete.stat });
         if (sha256(immediatelyBefore) !== preHash) throw error('PREIMAGE_MISMATCH', 'File changed during delete preparation.');
         this.assertCurrent(taskId, epoch, signal);
@@ -1160,7 +1175,7 @@ export class Broker {
         if (fromScope.root !== toScope.root) {
           throw Object.assign(new Error('Cannot move files across different workspace roots.'), { code: 'CROSS_ROOT_MOVE_DENIED', boundaryCategory: 'workspace_scope' });
         }
-        const src = await scopedPath(fromScope.root, fromScope.relPath, { withStat: true });
+        const src = await scopedPath(fromScope.root, fromScope.relPath, { writing: true, withStat: true });
         const dst = await scopedPath(toScope.root, toScope.relPath, { writing: true, withStat: true });
         const isCaseOnlyRename = Boolean(
           dst.stat && src.stat
@@ -1182,7 +1197,7 @@ export class Broker {
         const latestTask = this.store.requireTask(taskId);
         const recheckFrom = await resolveTaskTargetRoot(latestTask, call.args.from, { writing: true, dataDir: this.store?.dataDir });
         const recheckTo = await resolveTaskTargetRoot(latestTask, call.args.to, { writing: true, dataDir: this.store?.dataDir });
-        const srcBefore = await scopedPath(recheckFrom.root, recheckFrom.relPath, { withStat: true });
+        const srcBefore = await scopedPath(recheckFrom.root, recheckFrom.relPath, { writing: true, withStat: true });
         const dstBefore = await scopedPath(recheckTo.root, recheckTo.relPath, { writing: true, withStat: true });
         const sameInodeBefore = Boolean(
           isCaseOnlyRename

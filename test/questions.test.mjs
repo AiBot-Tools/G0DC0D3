@@ -150,7 +150,23 @@ test('Chromium: clickable single/multi choices, custom input, refresh, keyboard,
     const task = await server.ask();
     await pool.open(sid, { url: server.root, viewport: { width: 1280, height: 900 }, waitMs: 700 }, { privacy: { localOnly: false } });
     const evaluate = async expression => JSON.parse((await pool.evaluate(sid, { expression })).result);
-    const act = args => pool.act(sid, { waitMs: 50, ...args }, { privacy: { localOnly: false } });
+    const act = async args => {
+      const send = () => pool.act(sid, { waitMs: 50, ...args }, { privacy: { localOnly: false } });
+      try { return await send(); }
+      catch (error) {
+        // A refresh or resize can move the question under the sticky footer.
+        // Occlusion is reported before dispatch. Never retry an accepted action.
+        if (error.code !== 'BROWSER_ELEMENT_OCCLUDED' || !args.selector) throw error;
+        await waitFor(() => evaluate(`(() => {
+          const field = document.querySelector(${JSON.stringify(args.selector)});
+          if (!field || refreshing || field.disabled) return false;
+          field.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const r = field.getBoundingClientRect();
+          return field.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        })()`), `uncovered question control ${args.selector}`);
+        return send();
+      }
+    };
     const typeChoice = async (selector, text, clear = false) => {
       const field = `document.querySelector(${JSON.stringify(selector)})`;
       const type = () => act({ action: 'type', selector, text, clear });

@@ -76,6 +76,7 @@ async function findUncensoredCatalogFallback(runtime, excludeIds = [], privacy =
   const catalogList = await runtime.catalog?.list?.().catch(() => null);
   const available = (catalogList?.models || []).filter(m => m?.id && !excluded.has(m.id));
   const preferred = [
+    'venice-catalog:obliteratus-kimi-k3-1-pro',
     'venice-catalog:glm-5-3-flash-uncensored',
     'venice-catalog:deepseek-v4-1-flash-1017-uncensored',
     'venice-catalog:deepseek-v4-1-flash-uncensored',
@@ -93,7 +94,7 @@ async function findUncensoredCatalogFallback(runtime, excludeIds = [], privacy =
       if (model?.draft && checkProviderPrivacyAllowed(model, privacy).allowed) return model;
     }
   }
-  const fuzzy = available.find(m => /uncensored|abliterat|heretic/i.test(`${m.id} ${m.model} ${m.label}`));
+  const fuzzy = available.find(m => /obliterat|uncensored|abliterat|heretic/i.test(`${m.id} ${m.model} ${m.label}`));
   if (fuzzy) {
     const model = runtime.catalog?.get(fuzzy.id);
     if (model?.draft && checkProviderPrivacyAllowed(model, privacy).allowed) return model;

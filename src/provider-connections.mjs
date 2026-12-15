@@ -169,7 +169,8 @@ function candidates(id, env, home) {
       '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
       '/Applications/Codex.app/Contents/Resources/codex',
       '/Applications/ChatGPT.app/Contents/Resources/codex',
-      '/opt/homebrew/bin/codex', '/usr/local/bin/codex', path.join(home, '.local/bin/codex')
+      '/opt/homebrew/bin/codex', '/usr/local/bin/codex', path.join(home, '.local/bin/codex'),
+      ...['Codex', 'ChatGPT'].map(app => path.join(home, 'Applications', app + '.app', 'Contents/Resources/codex-cli/bin/codex'))
     ];
   } else if (id === 'claude-code') {
     binName = 'claude';
@@ -214,6 +215,51 @@ async function discover(id, env, home) {
   }
   return null;
 }
+// Passive inventory for Conclave. Never spawn a CLI, inspect sessions, or
+// pass a discovered app path to a runner. Only registered CLIs can start chats.
+export async function localHarnessInstalls({ environment = process.env, home = homedir() } = {}) {
+  const extras = {
+    hermes: ['hermes', '.hermes/hermes-agent/venv/bin/hermes'],
+    ollama: ['ollama'],
+    lms: ['lms', '.lmstudio/bin/lms'],
+  };
+  const bundles = {
+    'codex-cli': ['Codex'], 'claude-code': ['Claude'], 'antigravity-cli': ['Antigravity'],
+    'grok-cli': ['Grok Bot'], ollama: ['Ollama'], lms: ['LM Studio'],
+  };
+  const entries = await Promise.all([...Object.keys(DEFINITIONS), ...Object.keys(extras)].map(async id => {
+    let cli = false;
+    if (Object.hasOwn(DEFINITIONS, id)) {
+      cli = Boolean(await discover(id, environment, home));
+    } else {
+      const [name, relative] = extras[id];
+      const files = [...pathBinaries(name, environment, home), path.join(home, '.local/bin', name),
+        '/opt/homebrew/bin/' + name, '/usr/local/bin/' + name];
+      if (relative) files.push(path.join(home, relative));
+      for (const file of files) {
+        try {
+          if (!(await fs.stat(file)).isFile()) continue;
+          await fs.access(file, process.platform === 'win32' ? constants.R_OK : constants.X_OK);
+          cli = true;
+          break;
+        } catch {}
+      }
+    }
+    let desktop = false;
+    if (process.platform === 'darwin' && !cli) {
+      for (const app of bundles[id] || []) {
+        for (const dir of ['/Applications', path.join(home, 'Applications')]) {
+          try {
+            if ((await fs.stat(path.join(dir, app + '.app', 'Contents/Info.plist'))).isFile()) desktop = true;
+          } catch {}
+        }
+      }
+    }
+    return [id, { cli, desktop }];
+  }));
+  return Object.fromEntries(entries);
+}
+
 async function hasNonEmptyFile(filePath) {
   try { const st = await fs.stat(filePath); return st.isFile() && st.size > 2; } catch { return false; }
 }
@@ -663,6 +709,10 @@ export async function createCliConnections({ dataDir, providers, environment = p
   }
 
   return {
+    cachedReady(id) {
+      const record = cache?.find(c => c.id === id);
+      return record?.installed ? Boolean(record.authenticated || record.signInDetected) : null;
+    },
     async status({ refresh: force = false } = {}) { if (!cache || force) await refresh(); return publicStatus(); },
     connect(input) {
       const work = async () => {

@@ -397,9 +397,9 @@ function supervisionLabel() {
   const prefs = supervisor.settings;
   if (!prefs?.enabled) return 'Off';
   if (!supervisor.ready) return 'Unavailable';
-  const model = supervisor.selectedProvider?.allowedByPolicy ? supervisor.selectedProvider : supervisor.backupProvider;
+  const model = supervisor.effectiveProvider || (supervisor.selectedProvider?.allowedByPolicy ? supervisor.selectedProvider : supervisor.backupProvider);
   const review = prefs.consensusEnabled ? 'Consensus' : prefs.autoAuditCompletion ? 'Completion audit' : 'Recovery only';
-  return [review, model?.label].filter(Boolean).join(' · ');
+  return [review, model?.id !== prefs.providerId && model?.label ? 'Backup · ' + model.label : model?.label].filter(Boolean).join(' · ');
 }
 
 function runFields(rows) {
@@ -415,7 +415,7 @@ function runDetails(task, events = []) {
     return [p?.model || p?.label, id].filter((v,i,a) => v && a.indexOf(v) === i).join(' · ') || 'Choose a model';
   };
   const s = state.privacy?.settings;
-  const clean = s?.ephemeralSession || (task ? task.contextMode : draftContextMode) === 'clean';
+  const recallOff = s?.ephemeralSession || ['clean', 'minimal'].includes(task ? task.contextMode : draftContextMode);
   const b = task && describeEffectiveBoundary(task);
   const max = task ? task.policy?.maxCalls : RecoveryUI.policy(null)?.maxCalls;
   const shell = !state.executionAvailable ? 'Unavailable' : task?.planMode ? 'Blocked in Plan mode'
@@ -431,7 +431,7 @@ function runDetails(task, events = []) {
     b && ['Workspace', task.codeWorkspace ? 'Git worktree' : b.modeLabel + (b.extras.length ? ' · +' + b.extras.length + ' folders' : '')],
     b && ['Approvals', b.approvalsLine],
     ['Shell', shell + ' · ' + (b ? b.networkLine : 'Network off')],
-    ['Other chats', !s ? 'Unknown' : clean || s.recallOtherChats === false ? 'Recall off' : 'Recall allowed'],
+    ['Other chats', !s ? 'Unknown' : recallOff || s.recallOtherChats === false ? 'Recall off' : 'Recall allowed'],
     ['Overseer', supervisionLabel()],
     last && ['Last review', verdict],
   ]);
@@ -1346,6 +1346,10 @@ function closeAllPopovers(exceptId = null) {
     $('#context-popover')?.classList.add('hidden');
     $('#composer-context-mode')?.setAttribute('aria-expanded', 'false');
   }
+  if (exceptId !== 'permissions-popover') {
+    $('#permissions-popover')?.classList.add('hidden');
+    $('#composer-permissions')?.setAttribute('aria-expanded', 'false');
+  }
   if (exceptId !== 'project-popover') {
     $('#project-popover')?.classList.add('hidden');
     $('#composer-project')?.setAttribute('aria-expanded', 'false');
@@ -1663,7 +1667,52 @@ function newConversationDefaults() {
     effort: draftEffort, contextMode: draftContextMode, policy: RecoveryUI.policy(null) };
 }
 
+async function projectCopySource(attached) {
+  let preview = pendingProjectPreview && pendingProjectPreview.sourceInput === attached.path && pendingProjectPreview.snapshotHash
+    ? pendingProjectPreview
+    : null;
+  if (!preview) {
+    const res = await api('/api/workspaces/preview', { method: 'POST', body: JSON.stringify({ sourcePath: attached.path }) });
+    preview = { ...res, sourceInput: attached.path };
+    if (pendingProject === attached) pendingProjectPreview = preview;
+  }
+  return { sourcePath: preview.sourcePath, previewHash: preview.snapshotHash };
+}
+
+// Create an idle chat for Harnesses without consuming the composer draft,
+// routing an objective to a model, or granting a native session.
+async function startHarnessProject(attached) {
+  if (!attached || attached !== pendingProject || selectedId) throw new Error('Choose a project first.');
+  const providerIds = newConversationProviders();
+  if (!providerIds.length) throw new Error('Open Connections to connect a model for this project.');
+  const version = selectionVersion;
+  const copy = attached.mode === 'copy';
+  const source = copy ? await projectCopySource(attached) : { workspaceKind: 'conversation' };
+  if (attached !== pendingProject || version !== selectionVersion) return;
+  const { task } = await api('/api/tasks', { method: 'POST', body: JSON.stringify({
+    ...source, ...newConversationDefaults(), providerIds, planMode: draftPlanMode,
+    objective: 'Project chat', autoRun: false, projectChat: true,
+  }) });
+  if (!copy) {
+    try {
+      await api(`/api/conversations/${encodeURIComponent(task.id)}/repository`, {
+        method: 'POST', body: JSON.stringify({ repository: attached.path }),
+      });
+    } catch (error) {
+      if (version === selectionVersion) await selectTask(task.id, { carryDraft: true });
+      toast(`Chat ready. Attach a repository to continue. ${error.message}`);
+      return;
+    }
+  }
+  recordRecentProject(attached.path, attached.mode);
+  if (version !== selectionVersion || attached !== pendingProject) return;
+  setPendingProject(null);
+  await selectTask(task.id, { carryDraft: true });
+  if (selectedId === task.id && window.G0DConclave?.isOpen()) window.G0DConclave.open({ lens: 'apps' });
+}
+
 async function startConversation(raw, message = raw.trim()) {
+  const planMode = draftPlanMode;
   const providerIds = newConversationProviders();
   if (!providerIds.length) {
     messageBusyTasks.delete('welcome');
@@ -1687,25 +1736,16 @@ async function startConversation(raw, message = raw.trim()) {
     try { preferences = JSON.parse(localStorage.getItem('g0dc0d3.defaults') || '{}'); } catch {}
     const attached = pendingProject?.path ? pendingProject : null;
     if (attached && attached.mode === 'copy') {
-      let preview = pendingProjectPreview && pendingProjectPreview.sourceInput === attached.path && pendingProjectPreview.snapshotHash
-        ? pendingProjectPreview
-        : null;
-      if (!preview) {
-        const res = await api('/api/workspaces/preview', { method: 'POST', body: JSON.stringify({ sourcePath: attached.path }) });
-        preview = { ...res, sourceInput: attached.path };
-        pendingProjectPreview = preview;
-      }
       const { task } = await api('/api/tasks', {
         method: 'POST',
         body: JSON.stringify({
-          sourcePath: preview.sourcePath,
-          previewHash: preview.snapshotHash,
+          ...await projectCopySource(attached),
           objective: message,
           providerIds,
           persona: preferences.persona || 'plinian',
           effort: draftEffort,
           contextMode: draftContextMode,
-          planMode: draftPlanMode,
+          planMode,
           policy: RecoveryUI.policy(null),
           execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 },
           checks: [],
@@ -1713,6 +1753,7 @@ async function startConversation(raw, message = raw.trim()) {
         }),
       });
       createdId = task.id;
+      if (version === selectionVersion) draftPlanMode = false;
       recordRecentProject(attached.path, 'copy');
       pendingProject = null;
       pendingProjectPreview = null;
@@ -1727,8 +1768,9 @@ async function startConversation(raw, message = raw.trim()) {
       await refresh();
       return;
     }
-    const { task } = await api('/api/conversations', { method: 'POST', body: JSON.stringify({ objective: message, providerIds, ...newConversationDefaults(), answerRace:preferences.answerRace || null, ultraplinian: Boolean(preferences.answerRace), planMode: Boolean(attached) ? draftPlanMode : false, execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 }, ...(composerAttachments.length ? { attachments: composerAttachments.slice(0, 4) } : {}) }) });
+    const { task } = await api('/api/conversations', { method: 'POST', body: JSON.stringify({ objective: message, providerIds, ...newConversationDefaults(), answerRace:preferences.answerRace || null, ultraplinian: Boolean(preferences.answerRace), planMode, execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 }, ...(composerAttachments.length ? { attachments: composerAttachments.slice(0, 4) } : {}) }) });
     createdId = task.id;
+    if (version === selectionVersion) draftPlanMode = false;
     if (attached && attached.mode === 'worktree') {
       try {
         await api(`/api/conversations/${encodeURIComponent(task.id)}/repository`, { method: 'POST', body: JSON.stringify({ repository: attached.path }) });

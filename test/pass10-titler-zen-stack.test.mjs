@@ -116,21 +116,22 @@ test('GodMode Liberated Stack: RecoveryUI orders optimal liberated Venice stack 
     { id: 'venice-catalog:deepseek-v4-1-flash-uncensored', label: 'DeepSeek V4.1 Flash Uncensored', model: 'deepseek-v4-1-flash-uncensored' },
     { id: 'venice-catalog:deepseek-v4-1-flash-1017-uncensored', label: 'DeepSeek V4.1 Flash 1017 Uncensored', model: 'deepseek-v4-1-flash-1017-uncensored' },
     { id: 'venice-catalog:glm-5-3-flash-uncensored', label: 'GLM 5.3 Flash Uncensored', model: 'glm-5-3-flash-uncensored' },
+    { id: 'venice-catalog:obliteratus-kimi-k3-1-pro', label: 'OBLITERATUS Kimi K3.1 Pro', model: 'obliteratus-kimi-k3-1-pro' },
     { id: 'venice-catalog:gemma-4-uncensored', label: 'Gemma 4 Uncensored', model: 'gemma-4-uncensored' },
   ];
   const live = [{ id: 'venice:primary', kind: 'venice', label: 'Venice', available: true }];
 
   const top = RecoveryUI.findVeniceUncensored(live, 'venice:primary', veniceCatalog);
-  assert.equal(top, 'venice-catalog:glm-5-3-flash-uncensored');
+  assert.equal(top, 'venice-catalog:obliteratus-kimi-k3-1-pro');
 
   const stack = Array.from(RecoveryUI.buildGodmodeLiberatedStack(live, 'venice:primary', veniceCatalog, 6));
   assert.deepEqual(stack, [
+    'venice-catalog:obliteratus-kimi-k3-1-pro',
     'venice-catalog:glm-5-3-flash-uncensored',
     'venice-catalog:deepseek-v4-1-flash-1017-uncensored',
     'venice-catalog:deepseek-v4-1-flash-uncensored',
     'venice-catalog:abliteration-abliterated-model-large-v2',
     'venice-catalog:abliteration-abliterated-model-large-flash',
-    'venice-catalog:qwen-3-8-27b-heretic',
   ]);
 
   const route = Array.from(RecoveryUI.initialChatRoute(live, top, 'venice:primary', null, veniceCatalog, { godmodeWaterfall: true }));

@@ -364,6 +364,7 @@ function syncWorkspaceContext(taskOverride = undefined) {
     ? taskOverride
     : (selectedData?.task?.id === selectedId ? selectedData.task : null);
   const hasWorkspace = Boolean(activeTask ? isCodingWorkspaceTask(activeTask) : pendingProject?.path);
+  window.G0DNativeApps?.syncProject?.();
   const next = hasWorkspace ? 'godcode' : 'godmode';
   appMode = next;
   document.body.dataset.appMode = next;
@@ -392,7 +393,6 @@ function syncWorkspaceContext(taskOverride = undefined) {
   renderStarterSuggestions();
   syncAdaptiveCompactUI();
   if (!hasWorkspace) {
-    draftPlanMode = false;
     window.closeChatCode?.();
   }
   if (!selectedId) {
@@ -633,7 +633,8 @@ function newConversationProviders() {
     : null;
   const gemini4Neon = !godmodeOn ? RecoveryUI.findGemini4Neon(live, veniceConnection, catalogModels) : null;
   const preferred = (allowCatalog || liveIds.has(preferredProvider)) ? preferredProvider : null;
-  const defaultChoice = preferred || customChain[0] || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => !projectCopy || liveIds.has(id)) ?? null);
+  // Pins and list order rank fallbacks. Only choosing a model changes the primary.
+  const defaultChoice = preferred || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => !projectCopy || liveIds.has(id)) ?? null);
   const base = RecoveryUI.initialChatRoute(live, defaultChoice, veniceConnection, preferredVeniceBackup, catalogModels, { godmodeWaterfall: godmodeOn });
   if (!base.length || base[0]?.startsWith('venice-catalog:')) {
     if (godmodeOn && customChain.length && base.length) {
@@ -938,22 +939,31 @@ function renderComposer() {
       composerModelIconEl.innerHTML = window.G0DModelIcons.svg(brandId, { size: 14 });
     }
   }
-  setText('#composer-model-label', race ? `${race.models?.length || 2} Conclave writers` : pendingNextLabel ? `Next: ${pendingNextLabel}` : currentModelLabel);
+  const curEffort = activeEffort(task);
+  const effortTag = { fast: 'Fast', medium: 'Med', high: 'High', max: 'Max' }[curEffort] || '';
+  const ultraAutoSingle = !task && !race && state.router?.mode === 'auto_route' && preferred;
+  const baseModelDisplay = race
+    ? `${race.models?.length || 2} Conclave writers`
+    : pendingNextLabel
+      ? `Next: ${pendingNextLabel}`
+      : ultraAutoSingle
+        ? 'Auto · Ultra-Plinian'
+        : currentModelLabel;
+  setText('#composer-model-label', !race && effortTag && baseModelDisplay !== 'Choose model' && baseModelDisplay !== 'Connect model' ? `${baseModelDisplay} · ${effortTag}` : baseModelDisplay);
   $('#composer-model').classList.toggle('is-queued-model', Boolean(pendingNextLabel && !race));
   $('#composer-project').title = attachedPending
     ? `Attached project (${attachedPending.mode === 'worktree' ? 'Git Worktree' : 'Isolated Copy'}): ${attachedPending.path} — click to switch or detach`
     : task?.workspaceKind === 'conversation'
       ? (task.codeWorkspace ? 'Open GodCode or switch repository' : 'Attach a repository to this chat')
       : task ? 'Project locations, recent repos, and worktrees' : 'Choose a recent project, browse a folder, or drop one here';
-  setVisible('#composer-permissions', appMode === 'godcode' || Boolean(task?.codeWorkspace || task?.sourcePath));
+  setVisible('#composer-permissions', true);
+  $('#composer-permissions').disabled = loading || cancelled;
   const permRulesNow = task && Array.isArray(task.permissionRules)
     ? task.permissionRules
     : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : []);
-  const permPresetNow = typeof detectPermissionPreset === 'function' ? detectPermissionPreset(permRulesNow) : (permRulesNow.length ? 'custom' : 'permissive');
-  const shortPermLabel = { permissive: 'Autonomous', auto: 'AI Screened', acceptEdits: 'Auto-Edit', safe: 'Ask Shell', default: 'Ask All', dontAsk: 'Headless CI' }[permPresetNow] || `Custom (${permRulesNow.length})`;
-  const cmdSuffix = task ? (task.execution?.enabled && !task.planMode ? (task.execution.network && !state.privacy?.settings?.localOnly ? ' · Cmd+Net' : ' · Cmd') : '') : '';
-  setText('#composer-permissions-label', `${shortPermLabel}${cmdSuffix}`);
-  $('#composer-permissions').title = `Permission Gate: ${shortPermLabel} (Shift+Tab to cycle, click to configure)`;
+  const shortPermLabel = typeof permissionSummary === 'function' ? permissionSummary(permRulesNow) : 'Permissions';
+  setText('#composer-permissions-label', shortPermLabel);
+  $('#composer-permissions').title = `Permission Gate: ${shortPermLabel} (Shift+Tab to cycle, click to choose)`;
   $('#composer-model').title = race
     ? 'View the Conclave writers and judge'
     : pendingNextLabel
@@ -975,7 +985,7 @@ function renderComposer() {
     if (ultraOn) activeFlags.push('GODMODƎ On');
     const routerMode = state.router?.mode || ultraRouterData?.settings?.mode || '';
     if (race || ['auto_route', 'auto_arena'].includes(routerMode)) activeFlags.push('Ultra-Plinian');
-    if (planOn && appMode === 'godcode') activeFlags.push('Plan Mode');
+    if (planOn) activeFlags.push('Plan Mode');
     optToggle.classList.toggle('has-active-modes', activeFlags.length > 0);
     optToggle.title = activeFlags.length
       ? `Composer options (${activeFlags.join(' · ')})`
@@ -1023,7 +1033,7 @@ function renderRecoveryControl(task, loading = false) {
   const ultraRouting = routerMode === 'auto_route' || routerMode === 'auto_arena';
   const ultraOn = Boolean(racing) || ultraRouting;
   $('#main-content').classList.toggle('ultra-active', ultraOn);
-  setVisible('#composer-race', !task || task.workspaceKind === 'conversation');
+  // Race is launched from Conclave. Keep the legacy anchor hidden.
   $('#composer-race').classList.toggle('race-enabled', ultraOn);
   const arenaN = racing?.models?.length || state.router?.arenaSize || ultraRouterData?.settings?.arenaSize || 3;
   const allowUltra = !task || task.workspaceKind === 'conversation';
@@ -1125,6 +1135,7 @@ function renderPlanModeControl(task, loading = false) {
   const button = $('#composer-plan-mode');
   if (!button) return;
   const enabled = task ? Boolean(task.planMode) : draftPlanMode;
+  button.classList.toggle('godcode-only', !enabled);
   const active = task && (ACTIVE.has(task.status) || task.draining);
   const completedNonChat = Boolean(task && task.status === 'completed' && task.workspaceKind !== 'conversation');
   const terminalLocked = Boolean(task && (task.status === 'cancelled' || completedNonChat));
@@ -1241,14 +1252,17 @@ async function setEffortLevel(task, level) {
     toast('Effort must be fast, medium, high, or max.');
     return false;
   }
-  draftEffort = normalized;
-  try { localStorage.setItem('g0dc0d3.effort', normalized); } catch {}
+  if (effortBusy || task?.status === 'cancelled') return false;
+  const saveDraft = () => {
+    draftEffort = normalized;
+    try { localStorage.setItem('g0dc0d3.effort', normalized); } catch {}
+  };
   if (!task) {
+    saveDraft();
     renderComposer();
     toast(`Effort set to ${EFFORT_META[normalized].label}.`);
     return true;
   }
-  if (effortBusy) return false;
   effortBusy = true;
   const runningNow = Boolean(ACTIVE.has(task.status) || task.draining);
   renderEffortControl(task, false);
@@ -1257,6 +1271,7 @@ async function setEffortLevel(task, level) {
       method: 'PATCH',
       body: JSON.stringify({ effort: normalized }),
     });
+    saveDraft();
     if (selectedData && res.task && selectedData.task?.id === task.id) {
       renderSelected({ ...selectedData, task: res.task }, true);
     }
@@ -1412,6 +1427,15 @@ function renderApprovalBanner(task, loading = false) {
   const approval = task?.pendingApproval || null;
   const show = Boolean(approval && !task.draining && !ACTIVE.has(task.status) && task.status !== 'cancelled');
   setVisible('#approval-banner', show);
+  const moreBtn = $('#approval-more-btn');
+  const moreMenu = $('#approval-more-menu');
+  const requestKey = show ? JSON.stringify([task.id, approval.id, approval.argsHash]) : '';
+  if (!show || banner.dataset.requestKey !== requestKey || approvalBusy) {
+    moreMenu?.classList.add('hidden');
+    moreBtn?.setAttribute('aria-expanded', 'false');
+    if (banner.contains(document.activeElement)) document.activeElement.blur();
+  }
+  banner.dataset.requestKey = requestKey;
   if (!show) return;
   const isFolderGrant = approval.kind === 'folder_grant';
   const isCommandGrant = approval.kind === 'command_grant';
@@ -1428,11 +1452,16 @@ function renderApprovalBanner(task, loading = false) {
   }
   const onceBtn = $('#approval-once');
   if (onceBtn) {
-    onceBtn.textContent = isFolderGrant
+    const label = isFolderGrant
       ? `Grant ${approval.requestedAccess === 'rw' ? 'read/write' : 'read-only'} for session`
       : isCommandGrant
         ? 'Enable sandboxed commands for session'
         : 'Allow once';
+    onceBtn.textContent = label;
+  }
+  if (moreBtn) {
+    moreBtn.classList.toggle('hidden', isSessionGrant);
+    moreBtn.disabled = loading || approvalBusy || actionBusy || isCrewBusy(task);
   }
   const alwaysBtn = $('#approval-always');
   if (alwaysBtn) alwaysBtn.classList.toggle('hidden', isSessionGrant);
@@ -1440,7 +1469,7 @@ function renderApprovalBanner(task, loading = false) {
   if (patBtn) {
     const suggested = approval.suggestedPattern;
     patBtn.classList.toggle('hidden', isSessionGrant || !suggested?.label);
-    if (suggested?.label) patBtn.textContent = `Allow "${suggested.label}"`;
+    if (suggested?.label) patBtn.textContent = `Allow "${suggested.label}" (this chat)`;
   }
   const targetText = approval.target || (approval.args && Object.keys(approval.args).length ? JSON.stringify(approval.args).slice(0, 220) : '');
   setText('#approval-target', targetText);

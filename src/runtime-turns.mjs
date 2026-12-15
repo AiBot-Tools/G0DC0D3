@@ -735,6 +735,7 @@ export class RuntimeTurnsMixin {
         let turnCheckPassed = false;
         const trackResult = (call, result) => {
           turnObservations.push({ callId: call.id, result });
+          if (result?.skipped) return;
           if (call.name === 'ui.open' && result?.ok) {
             this._emitStream(id, { type: 'ui.open', target: result.target, path: result.path || null, line: result.line || null, url: result.url || null, title: result.title || result.opened || '' });
           } else if (call.name === 'artifact.render' && result?.ok && result.openedInViewer) {
@@ -781,8 +782,10 @@ export class RuntimeTurnsMixin {
           current.recentToolCalls = [...loop.recent.values()];
           return current;
         });
-        const recordBatch = calls => {
-          for (const call of calls) loop.take(call);
+        const recordBatch = (calls, results = []) => {
+          for (const [i, call] of calls.entries()) {
+            if (!loop.take(call) && call.name === 'browser.snapshot') loop.afterEffect(call, results[i]);
+          }
           saveLoop();
         };
         for (let idx = 0; idx < response.calls.length;) {
@@ -821,7 +824,7 @@ export class RuntimeTurnsMixin {
             try {
               for (const call of batch) this._emitStream(id, { type: 'tool.start', name: call.name, callId: call.id, args: streamArgsFor(call) });
               const results = await this.broker.executeReadBatch(id, batch, { epoch, signal: controller.signal, outbound: this.outboundOptions() });
-              recordBatch(batch);
+              recordBatch(batch, results);
               let batchFatal = null;
               let owBatchPause = null;
               for (let j = 0; j < batch.length; j++) {
@@ -1037,9 +1040,9 @@ export class RuntimeTurnsMixin {
             if (approvedOnce) {
               this.store.updateTask(id, current => { current.approvedOnceCall = null; return current; });
               effectiveAction = 'allow';
-            } else if (call.name === 'browser.act' && this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback) {
+            } else if ((call.name === 'browser.act' || call.name === 'browser.eval') && this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback) {
               effectiveAction = 'allow';
-              effectiveReason = 'Auto-allowed browser interaction on localhost preview';
+              effectiveReason = 'Auto-allowed browser inspection/interaction on localhost preview';
               const approvedPayload = {
                 callId: call.id, tool: call.name, target: perm.target,
                 overseerProviderId: 'local-fast-path', reason: effectiveReason

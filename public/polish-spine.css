@@ -1922,9 +1922,6 @@ body.is-home-view #header-services-btn,
 body.is-home-view #inspector-toggle {
   display: none;
 }
-body[data-app-mode="godmode"] #composer-permissions {
-  display: none;
-}
 .task-row-retitle {
   font-size: .78rem;
   line-height: 1;

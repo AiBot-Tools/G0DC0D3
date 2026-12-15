@@ -114,6 +114,12 @@ test('guided workflow API, staged execution, pinned routing and durable resume',
         providerIds: ['local:drafter'], workflowAssignments: { 'specialist-1': 'local:reviewer' } });
       assert.equal(task.conclaveState.phase, 'Completed', JSON.stringify(task.blocker));
       assert.deepEqual(calls.map(c => c.role), ['drafter', 'reviewer', 'drafter']);
+      const events = app.runtime.getEvents(task.id);
+      const specialist = events.find(e => e.type === 'subagent.started' && e.data.role === 'specialist-1');
+      assert.equal(specialist.data.providerId, 'local:reviewer');
+      const lead = events.find(e => e.type === 'subagent.started' && e.data.role === 'lead');
+      const routes = events.filter(e => e.type === 'subagent.progress' && e.data.workerId === lead.data.workerId);
+      assert.deepEqual(routes.map(e => e.data.providerId), ['local:drafter']);
       assert.equal(task.conclaveState.synthesisProviderId, 'local:drafter');
       assert.equal(task.conclaveState.specialists.length, 2);
       assert.match(calls.at(-1).prompt, /Direct file reads: 0/);

@@ -7,7 +7,8 @@ import path from 'node:path';
 import { BrowserPool, findChromiumBinary } from '../src/browser-env.mjs';
 import { validateTool } from '../src/tool-schema.mjs';
 import { Store } from '../src/store.mjs';
-import { Broker } from '../src/broker.mjs';
+import { ToolLoop } from '../src/tool-loop.mjs';
+import { Broker, READ_ONLY_TOOLS } from '../src/broker.mjs';
 
 test('browser observations preserve action evidence and support scoped page reads', { timeout: 45000 }, async t => {
   if (!await findChromiumBinary()) return t.skip('Chromium unavailable');
@@ -16,6 +17,11 @@ test('browser observations preserve action evidence and support scoped page read
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end(`<!doctype html><title>Owned observation fixture</title>
       <button id="count" onclick="document.querySelector('#receipt').textContent='Count: '+(++window.count)">Count</button>
+      <button id="first" onclick="document.querySelector('dialog').showModal()">A</button>
+      <button id="second" onclick="document.querySelector('dialog').showModal()">B</button>
+      <button id="third" onclick="document.querySelector('dialog').showModal()">C</button>
+      <dialog><button onclick="this.closest('dialog').close()">Back to list</button>
+        <form method="dialog"><button>Submit</button></form></dialog>
       <div>${'Synthetic filler text '.repeat(1400)}</div><output id="receipt">Count: 0</output>
       <section id="shadow"></section><script>window.count=0;document.querySelector('#shadow').attachShadow({mode:'open'}).innerHTML='<section id="shadow-section"><label for="name">Fixture name</label><input id="name"><button>Save fixture</button></section>';</script>`);
   });
@@ -94,6 +100,32 @@ test('browser observations preserve action evidence and support scoped page read
     validateTool('browser.act', result, { result: true });
     assert.deepEqual(await broker.execute(task.id, operation, { epoch: 1, outbound }), result);
     assert.equal(await readCount(), String(before + 1));
+  });
+
+  await t.test('a shared dialog can be dismissed twice and the covered target becomes actionable', async () => {
+    let recent = [], turn = 0;
+    async function click(target) {
+      const loop = new ToolLoop(READ_ONLY_TOOLS, ++turn, recent);
+      const op = { id: 'click-' + turn, name: 'browser.act', args: { action: 'click', waitMs: 10, ...target } };
+      assert.equal(loop.take(op, () => undefined), null);
+      const result = await call(op.name, op.args);
+      validateTool(op.name, result, { result: true });
+      loop.afterEffect(op, result);
+      recent = [...loop.recent.values()];
+      return result;
+    }
+    const dismiss = snap => snap.elements.find(el => el.text === 'Back to list').ref;
+    const ref = dismiss(await click({ selector: '#first' }));
+    assert.equal((await click({ ref })).dialogChanged, true);
+    assert.equal(dismiss(await click({ selector: '#second' })), ref);
+    assert.equal((await click({ selector: '#third' })).error.code, 'BROWSER_ELEMENT_OCCLUDED');
+    assert.equal((await click({ ref })).dialogOpen, false);
+    assert.equal((await click({ selector: '#third' })).dialogOpen, true);
+    assert.equal((await click({ ref })).dialogOpen, false);
+    assert.equal((await click({ selector: '#second' })).dialogOpen, true);
+    const submit = await click({ selector: 'form button' });
+    assert.equal(submit.dialogOpen, false);
+    assert.equal(submit.dialogChanged, undefined);
   });
 
   await t.test('post-action destination checks still fail closed before image capture', async () => {

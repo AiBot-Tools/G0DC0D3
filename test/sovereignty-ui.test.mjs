@@ -27,6 +27,8 @@ test('first-run local setup, separate recall control and storage disclosure work
   await pool.act(id, { action: 'click', selector: '#setup-continue' });
   await waitFor(() => evaluate("document.querySelector('#setup-local').checkVisibility()"), 'connection choices');
   assert.equal(await evaluate("document.querySelectorAll('.setup-paths button').length"), 3);
+  assert.match(await evaluate("$('#setup-saved-shell').textContent"), /Shell is (off|unavailable)/);
+  assert.equal(await evaluate("$('#setup-once').checkVisibility()"), false);
   const rules = app.runtime.getGlobalPermissions().rules;
   for (const name of ['web.fetch', 'web.search', 'browser.open', 'browser.act', 'browser.eval'])
     assert.equal(evaluatePermission(rules, name, {}).action, 'deny', name);
@@ -122,4 +124,55 @@ test('setup cannot overwrite a newer privacy or tool policy in another window', 
   assert.equal((await patch('permissions', { rules: [], expectedRules })).status, 409);
   assert.equal(app.runtime.getPrivacy().settings.localOnly, true);
   assert.deepEqual(app.runtime.getGlobalPermissions().rules, presets.default);
+});
+
+test('setup describes the saved approval rules, respects Local Only and lets the owner retry dismissal', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'g0d-setup-review-'));
+  const app = await createApp({ dataDir: dir, providers: new Map(), auth: false, startScheduler: false });
+  const pool = new BrowserPool(), id = 'setup-review';
+  t.after(async () => { await pool.closeAll(); await app.close(); rmSync(dir, { recursive: true, force: true }); });
+  const read = async expr => JSON.parse((await pool.evaluate(id, { expression: `JSON.stringify(${expr})` })).result);
+  const run = expression => pool.evaluate(id, { expression });
+  await pool.open(id, { url: (await app.listen(0)) + '/', viewport: { width: 1200, height: 800 } });
+  await waitFor(() => read("!!document.querySelector('#setup-dialog[open]') && !document.querySelector('#setup-refresh').disabled"), 'setup');
+  const labels = { allow: 'Automatic', auto: 'Overseer reviews', ask: 'Ask first', deny: 'Blocked' };
+  const tools = { 'git.commit': 'local commits', 'web.search': 'searches', 'web.fetch': 'page fetches',
+    'repo.write': 'edits', 'repo.delete': 'file deletions', 'browser.act': 'clicks and forms', 'mcp.call': 'MCP calls' };
+  for (const mode of Object.keys(app.runtime.getGlobalPermissions().presets)) {
+    for (const web of ['preset', 'ask', 'deny']) {
+      await run(`$('#setup-approval').value='${mode}'; $('#setup-web').value='${web}';
+        $('#setup-web').dispatchEvent(new Event('change', {bubbles:true})); true;`);
+      const summary = await read("$('#setup-approval-note').textContent + ' ' + $('#setup-web-note').textContent");
+      await run("$('#setup-continue').click(); true;");
+      await waitFor(() => read("!$('#setup-connect').hidden"), 'saved ' + mode + ' ' + web);
+      const { rules } = app.runtime.getGlobalPermissions();
+      for (const [name, label] of Object.entries(tools)) {
+        const expected = labels[evaluatePermission(rules, name, {}).action];
+        assert.ok(summary.split('. ').some(line => line.startsWith(expected + ' · ') && line.includes(label)),
+          `${mode} ${web}: ${name} should show ${expected} in ${summary}`);
+      }
+      const shell = await read("state.executionAvailable ? (RecoveryUI.preferences().executionEnabled ? 'on' : 'off') : 'unavailable'");
+      assert.ok((await read("$('#setup-saved-shell').textContent")).includes('Shell is ' + shell));
+      await run("$('#setup-back').click(); true;");
+    }
+  }
+
+  await run("$('#setup-local-only').checked=true; $('#setup-continue').click(); true;");
+  await waitFor(() => read("!$('#setup-connect').hidden"), 'saved Local Only');
+  assert.equal(app.runtime.getPrivacy().settings.localOnly, true);
+  assert.equal(await read("$('#setup-api').disabled && $('#setup-apps').disabled && !$('#setup-local').disabled"), true);
+  assert.match(await read("$('#setup-connection-note').textContent"), /Local Only is on/);
+  await run(`const originalFetch = window.fetch;
+    window.fetch = async (url, opts) => {
+      if (url === '/api/setup' && opts?.method === 'POST') {
+        window.fetch = originalFetch;
+        return new Response(JSON.stringify({error:'Fixture failure'}), {status:503,headers:{'content-type':'application/json'}});
+      }
+      return originalFetch(url, opts);
+    };
+    $('#setup-skip').click(); true;`);
+  await waitFor(() => read("$('#setup-dialog').open && $('#setup-once').checkVisibility() && $('#setup-skip').textContent === 'Retry'"), 'retry after failed dismissal');
+  assert.match(await read("$('#setup-feedback').textContent"), /Could not save/);
+  await run("$('#setup-skip').click(); true;");
+  await waitFor(() => read("!$('#setup-dialog').open && state.setup.status === 'deferred'"), 'retry saved');
 });

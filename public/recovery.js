@@ -68,6 +68,7 @@ const RecoveryUI = (() => {
     return harnessStatus(task, recent, stream);
   }
   const LIBERATED_VENICE_ORDER = Object.freeze([
+    'obliteratus-kimi-k3-1-pro',
     'glm-5-3-flash-uncensored',
     'deepseek-v4-1-flash-1017-uncensored',
     'deepseek-v4-1-flash-uncensored',
@@ -79,7 +80,7 @@ const RecoveryUI = (() => {
     'venice-uncensored',
     'gemma-4-uncensored',
   ]);
-  const LIBERATED_FUZZY_RE = /abliterat|heretic|uncensored|dolphin|hermes[-_.\s]?4[-_.\s]?405b/i;
+  const LIBERATED_FUZZY_RE = /obliterat|abliterat|heretic|uncensored|dolphin|hermes[-_.\s]?4[-_.\s]?405b/i;
 
   function findVeniceUncensored(connected = [], veniceConnectionId = null, models = []) {
     const stack = buildGodmodeLiberatedStack(connected, veniceConnectionId, models, 1);
@@ -225,7 +226,9 @@ const RecoveryUI = (() => {
       else if (['paused', 'waiting_input', 'blocked', 'failed', 'paused_budget'].includes(task.status)) {
         detail = task.status === 'paused' ? 'Paused' : task.blocker?.code === 'NO_ELIGIBLE_FALLBACK' ? 'No available fallback' : task.status === 'waiting_input' ? 'Waiting for you' : task.status === 'paused_budget' ? 'Call limit reached' : 'Stopped · needs attention';
       } else if (task.routing?.pendingRetry) {
-        detail = `Retry scheduled · ${Math.max(0, Math.ceil((task.routing.pendingRetry.retryAt - now) / 1000))}s`;
+        const { reason, retryAt } = task.routing.pendingRetry;
+        const label = ['rate_limit', 'VENICE_RATE_LIMIT'].includes(reason) ? 'Rate limited (429) · Retry in' : 'Retry scheduled ·';
+        detail = `${label} ${Math.max(0, Math.ceil((retryAt - now) / 1000))}s`;
       } else if (task.status === 'recovering') detail = `Recovery · attempt ${task.recoveries} of ${value.maxAttempts}`;
       else if (task.recoveries && task.status === 'running') detail = `Awaiting response · ${task.providerId}`;
       if (task.outcome && task.outcome.kind !== 'answered' && task.outcome.detail) detail = task.outcome.detail;

@@ -751,7 +751,10 @@ async function openModelPicker(scope = selectedId, anchor = document.activeEleme
   if (pickerDlg && !pickerDlg.open) pickerDlg.showModal();
   if (!pickerCustomSelect) $('#composer-model').setAttribute('aria-expanded', 'true');
   renderModelPicker();
-  if (!pickerCustomSelect) syncPickerThermo();
+  if (!pickerCustomSelect) {
+    syncPickerThermo();
+    syncPickerEffortAndAuto();
+  }
   $('#model-picker-search').focus();
   const activeApis = new Set((state.connectedApiProviders || []).filter(c => c.enabled !== false).map(c => c.provider));
   await Promise.all([
@@ -780,6 +783,53 @@ $('#model-picker-results')?.addEventListener('click', event => {
     renderModelPicker();
     $('#model-picker-search')?.focus();
   }
+});
+function syncPickerEffortAndAuto() {
+  const autoBtn = $('#model-picker-auto-route');
+  if (autoBtn) {
+    const isAuto = state.router?.mode === 'auto_route';
+    autoBtn.disabled = ultraRouterBusy || Boolean(RecoveryUI.preferences().answerRace);
+    autoBtn.title = autoBtn.disabled ? 'Configure the active Race in Conclave first' : 'Automatic routing for new chats';
+    autoBtn.classList.toggle('is-active', isAuto);
+    autoBtn.setAttribute('aria-checked', String(isAuto));
+  }
+  const effortBar = $('#model-picker-effort-bar');
+  if (effortBar) {
+    const task = selectedData?.task || null;
+    const cur = activeEffort(task);
+    $$('[data-picker-effort]', effortBar).forEach(btn => {
+      const on = btn.dataset.pickerEffort === cur;
+      btn.disabled = effortBusy || task?.status === 'cancelled';
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-checked', String(on));
+    });
+  }
+}
+$('#model-picker-auto-route')?.addEventListener('click', async () => {
+  if (pickerCustomSelect || ultraRouterBusy) return;
+  const isAuto = state.router?.mode === 'auto_route';
+  const conflicts = [];
+  if (state.overseer?.settings?.enabled) conflicts.push('turn off Overseer');
+  if (state.router?.mode === 'auto_arena') conflicts.push('replace automatic Race');
+  if (!isAuto && conflicts.length && !await confirmModal({
+    title: 'Enable automatic routing?',
+    message: 'This will ' + conflicts.join(' and ') + ' for the whole app.',
+    confirmLabel: 'Enable routing',
+  })) return;
+  $('#model-picker-auto-route').disabled = true;
+  try {
+    await updateUltraRouter({ mode: isAuto ? 'off' : 'auto_route' }, isAuto ? 'Auto routing off.' : 'Auto routing on for new chats.');
+  } finally {
+    syncPickerEffortAndAuto();
+  }
+});
+$('#model-picker-effort-bar')?.addEventListener('click', async event => {
+  const btn = event.target.closest('[data-picker-effort]');
+  if (!btn || pickerCustomSelect || effortBusy) return;
+  const change = setEffortLevel(selectedData?.task || null, btn.dataset.pickerEffort);
+  syncPickerEffortAndAuto();
+  await change;
+  syncPickerEffortAndAuto();
 });
 $('#model-picker-filters')?.addEventListener('click', event => {
   const chip = event.target.closest('[data-picker-filter]');
@@ -1036,11 +1086,16 @@ $('#model-picker-results').addEventListener('drop', event => {
   renderModelPicker();
   if (typeof renderModelGroups === 'function' && $('#settings-dialog')?.open) renderModelGroups();
 });
-$('#model-picker').addEventListener('close', () => {
+$('#model-picker').addEventListener('close', event => {
+  // Dialog close is queued. Respect any interaction after it was dismissed.
+  if (event.currentTarget.open) return;
   pickerCustomSelect = null;
   $('#model-picker')?.classList.remove('is-custom-picker');
   $('#composer-model').setAttribute('aria-expanded','false');
-  pickerReturnFocus?.focus({preventScroll:true});
+  const active = document.activeElement;
+  if (active === document.body || active === $('#composer-model') || event.currentTarget.contains(active)) {
+    pickerReturnFocus?.focus({ preventScroll: true });
+  }
 });
 $('#model-picker').addEventListener('click', event => {
   if (event.target !== event.currentTarget) return;

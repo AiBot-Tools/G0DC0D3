@@ -15,12 +15,12 @@ function updateSettingsNavBadges() {
   const htMode = String(hyperTunerState?.mode || state.hypertuner?.mode || 'passive').toLowerCase();
   setBadge('settings-badge-autonomy', view.enabled ? (htMode === 'active' ? 'ON · HT' : 'ON') : 'OFF', view.enabled ? 'is-accent' : '');
   const { rules } = activePermissionRulesForScope();
-  const preset = detectPermissionPreset(rules);
+  const { preset } = permissionSelection(rules);
   const ps = state.privacy?.settings;
   const privTag = ps?.securityProfile === 'lockdown' ? 'Lockdown'
     : ps?.securityProfile === 'hardened' ? 'Hardened'
     : ps?.localOnly ? 'Airgap' : '';
-  const permTag = preset === 'permissive' ? 'Auto' : preset === 'auto' ? 'AI' : preset === 'safe' ? 'Ask Shell' : preset === 'acceptEdits' ? 'Edit' : preset === 'dontAsk' ? 'CI' : 'Ask All';
+  const permTag = preset === 'permissive' ? 'Auto' : preset === 'auto' ? 'AI' : preset === 'safe' ? 'Ask Shell' : preset === 'acceptEdits' ? 'Edit' : preset === 'dontAsk' ? 'CI' : preset === 'custom' ? 'Custom' : 'Ask All';
   setBadge('settings-badge-tools', privTag || permTag, privTag ? 'is-ok' : '');
   const ov = transparencyState?.overrideCount;
   const ovTotal = (ov?.prompts || 0) + (ov?.tools || 0) + (ov?.disabledTools || 0) + (ov?.injectionsActive ? 1 : 0);
@@ -202,6 +202,7 @@ async function selectSettingsPane(pane, options = {}) {
     ]);
   }
   if (pane === 'models') {
+    $('#api-key-local-only').hidden = !state.privacy?.settings?.localOnly;
     if (options.subtab) selectModelsSubtab(options.subtab);
     else selectModelsSubtab(modelsSubtab);
     renderModelSettings();

@@ -5,6 +5,7 @@
   function reset() {
     if (!current) return;
     clearTimeout(current.timer);
+    current.listeners.abort();
     current.root.replaceChildren();
     current = null;
   }
@@ -12,23 +13,27 @@
   function show(root, taskId, demo) {
     if (current?.root === root && current.taskId === taskId && current.demo === demo) return;
     reset();
-    const view = current = { root, taskId, demo };
-    if (!taskId || demo) {
-      root.textContent = demo ? 'Exit Preview to connect an installed app.' : 'Open a project or chat to use your installed apps.';
+    const view = current = { root, taskId, demo, listeners: new AbortController() };
+    if (demo) {
+      root.textContent = 'Exit Preview to connect a coding harness.';
       return;
     }
     const route = '/api/tasks/' + encodeURIComponent(taskId) + '/conclave/apps';
-    const live = () => current === view && window.G0DApp?.getSelectedId() === taskId;
+    const live = () => current === view && (!taskId || window.G0DApp?.getSelectedId() === taskId);
     root.innerHTML = `
-      <div class="na-row na-head"><strong id="na-count">App chats</strong>
+      <div class="na-row na-head"><strong id="na-count">Harness chats</strong>
         <button type="button" class="button button-quiet" id="na-history" aria-controls="na-archive" aria-expanded="false" hidden>History</button>
         <button type="button" class="button button-quiet" id="na-connect">Connections</button>
         <button type="button" class="button button-secondary" id="na-new" hidden>+ New</button></div>
+      <div id="na-inventory" aria-live="polite" aria-label="Local harnesses">
+        <div id="na-devices" class="na-note">Checking local harnesses…</div>
+        <div id="na-other" class="na-note" hidden></div>
+      </div>
       <div id="na-folder" class="na-note"></div>
       <div id="na-offline" class="na-row" hidden><span role="status">Updates paused. Reconnecting…</span>
         <button type="button" class="button button-quiet" id="na-retry">Retry now</button></div>
-      <section id="na-archive" hidden aria-label="App history in this folder">
-        <input type="search" id="na-search" aria-label="Filter app history" placeholder="Find a chat in this folder…">
+      <section id="na-archive" hidden aria-label="Harness history in this folder">
+        <input type="search" id="na-search" aria-label="Filter harness history" placeholder="Find a harness chat in this folder…">
         <div id="na-results"></div>
         <div id="na-preview" hidden></div>
       </section>
@@ -51,7 +56,7 @@
           <button type="button" class="button button-quiet" id="na-unqueue" hidden>Cancel queued message</button></div>
         <div id="na-input">
           <div class="na-row" id="na-source" hidden><strong></strong><button type="button" class="button button-quiet" id="na-cancel">Cancel</button></div>
-          <textarea id="na-prompt" rows="2" maxlength="16000" aria-label="Message to installed app" placeholder="Give this app a project task…"></textarea>
+          <textarea id="na-prompt" rows="2" maxlength="16000" aria-label="Message to coding harness" placeholder="Give this harness a project task…"></textarea>
           <div class="na-row"><button type="button" class="button button-quiet" id="na-mission">Use project brief</button>
             <button type="button" class="button button-quiet" id="na-import">Link Codex chat</button></div>
           <label id="na-review-label" class="na-note">Second opinion<select id="na-review"></select></label>
@@ -71,8 +76,100 @@
         </div>
         <small class="na-note">Last 40 messages and tool labels per chat. Unlink clears this copy only.</small>
       </form>
-      <button type="button" class="button button-quiet" id="na-reload">Reload apps</button>`;
+      <button type="button" class="button button-quiet" id="na-reload" title="Check local installations and CLI sign-in status">Recheck connections</button>`;
     const el = name => root.querySelector('#na-' + name);
+    // Opening this tab is passive, even before a chat or project exists.
+    // A separate session picker only ever uses the server's allowed apps.
+    const labels = { ready: 'Connected', detected: 'CLI detected', restricted: 'Blocked by privacy settings',
+      unavailable: 'Check sign-in', desktop: 'App found · CLI needed', missing: 'CLI not found' };
+    let scanId = 0, pending = false;
+    async function scan() {
+      const request = ++scanId;
+      try {
+        const data = await api('/api/conclave/harnesses');
+        if (!live() || request !== scanId) return;
+        el('devices').replaceChildren(...data.harnesses.map(({ name, status }) => {
+          const row = document.createElement('div');
+          row.className = 'na-row';
+          const label = document.createElement('strong');
+          label.textContent = name;
+          const badge = document.createElement('span');
+          badge.dataset.status = status;
+          badge.textContent = labels[status] || 'Unavailable';
+          row.append(label, badge);
+          return row;
+        }));
+        el('other').hidden = !data.otherTools.length;
+        el('other').textContent = data.otherTools.length
+          ? 'Also detected · ' + data.otherTools.join(', ') + '. Native chat control is limited to the three harnesses above.' : '';
+      } catch {
+        if (live() && request === scanId) el('devices').textContent = 'Could not check installations. Recheck connections to retry.';
+      }
+    }
+    const reload = () => {
+      if (!live()) return;
+      void scan();
+      if (taskId && !pending) void load();
+    };
+    el('connect').onclick = async () => {
+      el('connect').focus();
+      await openSettings('models', { subtab: 'connections', scrollTo: '#model-connections' });
+      const panel = document.querySelector('#settings-dialog[open] #model-connections');
+      const action = panel?.querySelector('[data-sub-card]:not(.is-missing) [data-connect-cli]:enabled')
+        || panel?.querySelector('[data-refresh-connections]');
+      action?.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (document.activeElement === action) action.scrollIntoView({ block: 'center', behavior: 'instant' });
+      });
+    };
+    el('reload').onclick = async () => {
+      if (el('reload').dataset.checking) return;
+      el('reload').dataset.checking = '1';
+      el('reload').disabled = true;
+      el('reload').textContent = 'Checking sign-ins…';
+      try {
+        await api('/api/providers/connections?refresh=1');
+        if (live() && !pending) el('error').textContent = '';
+      } catch {
+        if (live()) el('error').textContent = 'Could not verify sign-ins. Check Connections.';
+      } finally {
+        if (live()) {
+          delete el('reload').dataset.checking;
+          el('reload').disabled = pending;
+          el('reload').textContent = 'Recheck connections';
+          reload();
+        }
+      }
+    };
+    document.getElementById('settings-dialog')?.addEventListener('close', reload, { signal: view.listeners.signal });
+    window.addEventListener('focus', scan, { signal: view.listeners.signal });
+    void scan();
+    if (!taskId) {
+      el('count').textContent = 'Local harnesses';
+      const attach = el('attach');
+      view.updateProject = () => {
+        const project = pendingProject;
+        el('folder').textContent = project
+          ? `${project.name} · Start a project chat first. Nothing is sent until you start a harness.`
+          : 'Choose a project to start a harness chat.';
+        attach.textContent = project ? 'Start project chat' : 'Choose project';
+      };
+      view.updateProject();
+      attach.hidden = false;
+      attach.onclick = async () => {
+        const project = pendingProject;
+        if (!project) {
+          window.G0DConclave.close();
+          requestAnimationFrame(() => toggleProjectPopover(true));
+          return;
+        }
+        attach.disabled = true;
+        try { await startHarnessProject(project); }
+        catch (error) { if (live()) el('error').textContent = error.message; }
+        finally { if (live()) attach.disabled = false; }
+      };
+      return;
+    }
     const drafts = new Map(), handoffs = new Map();
     let misses = 0, historySeq = 0, historyRows = [];
     const elapsed = time => {
@@ -88,7 +185,7 @@
       return label + ' ' + receipt.state;
     }
     const toolLabel = name => name?.replaceAll('_', ' ').replace(/^./, ch => ch.toUpperCase());
-    let selected = '', state, linking = false, pending = false, seq = 0, handoff, sourceText, lastLog;
+    let selected = '', state, linking = false, seq = 0, handoff, sourceText, lastLog;
     const busy = () => state.sessions.filter(s => s.runId).length;
     function options(node, choices) {
       const key = JSON.stringify(choices);
@@ -112,7 +209,7 @@
       const list = el('chats');
       const rows = [...state.sessions].sort((a, b) => Number(!!b.runId) - Number(!!a.runId));
       list.hidden = !rows.length;
-      el('count').textContent = misses ? 'Reconnecting…' : busy() ? busy() + ' running' : 'App chats';
+      el('count').textContent = misses ? 'Reconnecting…' : busy() ? busy() + ' running' : 'Harness chats';
       el('count').classList.toggle('is-live', !!busy() && !misses);
       el('new').hidden = !rows.length;
       el('history').hidden = !state.project;
@@ -278,7 +375,8 @@
         : session?.steering === 'queue' ? 'Queue next' : reviewer ? el('return').checked ? 'Review & finalize' : 'Start with review' : handoff ? 'Send to ' + p?.name
         : interrupted ? 'Continue chat' : session ? 'Send follow-up' : 'Start chat';
       el('send').disabled = !canSend || pending || !!misses || !!waiting || full || blocked || !el('confirm').checked || !el('prompt').value.trim() || (agy && !state.project?.tools);
-      for (const name of ['new','target','handoff','cancel','import','mission','app','review','reload','prompt','confirm','return','minutes','retry']) el(name).disabled = pending;
+      for (const name of ['new','target','handoff','cancel','import','mission','app','review','prompt','confirm','return','minutes','retry']) el(name).disabled = pending;
+      el('reload').disabled = pending || !!el('reload').dataset.checking;
       el('sync').disabled = pending || running || !!waiting || full || !!misses;
       el('forget').disabled = pending || running || !!waiting || !!misses;
     }
@@ -315,6 +413,7 @@
         : session ? 'Project · ' + (state.project.cwd.split(/[\\/]/).pop() || state.project.cwd) : state.project.cwd;
       el('attach').hidden = !!state.project || window.G0DApp.getSelectedData()?.task?.workspaceKind !== 'conversation';
       el('form').hidden = !session && (!state.project || !state.apps.length);
+      el('inventory').hidden = !!session && !!state.project && !!state.apps.length;
       el('links').hidden = el('actions').hidden = !session;
       const pair = state.sessions.find(s => s.id === (session?.reviewId || session?.reviewOf));
       el('pair').hidden = !pair;
@@ -449,8 +548,7 @@
       void history();
     };
     el('search').oninput = filterHistory;
-    el('retry').onclick = el('reload').onclick = () => { el('error').textContent = ''; void load(); };
-    el('connect').onclick = () => openSettings('models', { subtab: 'connections' });
+    el('retry').onclick = () => { el('error').textContent = ''; reload(); };
     el('attach').onclick = () => window.openChatCode?.(window.G0DApp.getSelectedData().task);
     el('app').onchange = () => { linking = false; el('return').checked = false; reviewers(); el('confirm').checked = false; updateForm(); };
     el('review').onchange = () => { el('return').checked = el('confirm').checked = false; updateForm(); };
@@ -500,5 +598,5 @@
     };
     void load();
   }
-  window.G0DNativeApps = { show, reset };
+  window.G0DNativeApps = { show, reset, syncProject: () => current?.updateProject?.() };
 })();

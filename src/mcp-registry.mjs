@@ -1,4 +1,5 @@
 // @ts-check
+import { APP_VERSION } from './version.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import { withTaskProcess, shellQuote } from './runner.mjs';
@@ -611,7 +612,7 @@ export async function probeMcpServer(server, timeoutMs = 15000, { privacy = null
         params: {
           protocolVersion: '2024-11-05',
           capabilities: {},
-          clientInfo: { name: 'G0DM0D3', version: '0.4.2' },
+          clientInfo: { name: 'G0DM0D3', version: APP_VERSION },
         },
       }) + '\n');
     } catch (err) {
@@ -752,7 +753,7 @@ export async function callMcpServerTool(server, toolName, toolArgs = {}, { timeo
         params: {
           protocolVersion: '2024-11-05',
           capabilities: {},
-          clientInfo: { name: 'G0DM0D3', version: '0.4.2' },
+          clientInfo: { name: 'G0DM0D3', version: APP_VERSION },
         },
       }) + '\n');
     } catch (err) {

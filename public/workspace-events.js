@@ -120,10 +120,34 @@ document.addEventListener('click', (event) => {
     }
     return;
   }
+  if (event.target.closest('#conclave-race-btn')) {
+    event.stopPropagation();
+    toggleUltraPopover();
+    return;
+  }
+  const approvalMoreBtn = event.target.closest('#approval-more-btn');
+  if (approvalMoreBtn) {
+    const menu = $('#approval-more-menu');
+    if (menu) {
+      const opening = menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', !opening);
+      approvalMoreBtn.setAttribute('aria-expanded', String(opening));
+    }
+    return;
+  }
   const approvalBtn = event.target.closest('[data-approval-decision]');
   if (approvalBtn && selectedData?.task) {
+    $('#approval-more-menu')?.classList.add('hidden');
+    $('#approval-more-btn')?.setAttribute('aria-expanded', 'false');
     resolveApprovalAction(selectedData.task, approvalBtn.dataset.approvalDecision);
     return;
+  }
+  if (!event.target.closest('#approval-split-allow')) {
+    const openMenu = $('#approval-more-menu');
+    if (openMenu && !openMenu.classList.contains('hidden')) {
+      openMenu.classList.add('hidden');
+      $('#approval-more-btn')?.setAttribute('aria-expanded', 'false');
+    }
   }
   const forkCp = event.target.closest('[data-fork-checkpoint]');
   if (forkCp && selectedData?.task) {
@@ -1408,7 +1432,10 @@ $('#composer-project').addEventListener('click', (event) => {
 });
 $('#project-new-task').addEventListener('click',()=>{ $('#project-dialog').close(); openCreate(undefined,{source:'project', objective:$('#composer-input').value,composerOrigin:selectedId || 'welcome'}); });
 $('#project-dialog').addEventListener('close',()=>$('#composer-project').focus());
-$('#composer-permissions').addEventListener('click',()=>openSettings('tools'));
+$('#composer-permissions')?.addEventListener('click', event => {
+  event.stopPropagation();
+  togglePermissionsPopover();
+});
 $('#composer-plan-mode')?.addEventListener('click',()=>togglePlanMode(selectedData?.task || null));
 $('#composer-context-mode')?.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -1433,14 +1460,14 @@ $('#composer-options-toggle')?.addEventListener('click', (event) => {
 document.addEventListener('click', (event) => {
   const shell = $('#composer-shell');
   if (!shell?.classList.contains('composer-options-open')) return;
-  if (event.target.closest('#composer-shell, #effort-popover, #context-popover, #ultra-popover, #project-popover, #model-picker, dialog[open]')) return;
+  if (event.target.closest('#composer-shell, #effort-popover, #context-popover, #permissions-popover, #ultra-popover, #project-popover, #model-picker, dialog[open]')) return;
   setComposerOptionsOpen(false);
 });
 function closeUltraPopover() {
   const pop = $('#ultra-popover');
   if (!pop || pop.classList.contains('hidden')) return;
   pop.classList.add('hidden');
-  $('#composer-race')?.setAttribute('aria-expanded', 'false');
+  $('#conclave-race-btn')?.setAttribute('aria-expanded', 'false');
   lastDialogCloseAt = Date.now();
 }
 
@@ -1456,12 +1483,13 @@ function resolveAnchorRect(btn) {
 
 function positionUltraPopover() {
   const pop = $('#ultra-popover');
-  const btn = $('#composer-race');
+  const btn = $('#conclave-race-btn')?.getClientRects().length ? $('#conclave-race-btn') : $('#ultra-mode-strip');
   if (!pop || !btn || pop.classList.contains('hidden')) return;
   const rect = resolveAnchorRect(btn);
   const popW = Math.min(368, window.innerWidth - 24);
   const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left));
-  const bottom = Math.max(12, Math.min(window.innerHeight - pop.offsetHeight - 12, window.innerHeight - rect.top + 8));
+  const below = window.innerHeight - (rect.bottom || rect.top) - pop.offsetHeight - 8;
+  const bottom = Math.max(12, Math.min(window.innerHeight - pop.offsetHeight - 12, below >= 12 ? below : window.innerHeight - rect.top + 8));
   pop.style.left = `${Math.round(left)}px`;
   pop.style.bottom = `${Math.round(bottom)}px`;
 }
@@ -1578,7 +1606,7 @@ async function toggleUltraPopover(force) {
   if (!open) { closeUltraPopover(); return; }
   closeAllPopovers('ultra-popover');
   pop.classList.remove('hidden');
-  $('#composer-race')?.setAttribute('aria-expanded', 'true');
+  $('#conclave-race-btn')?.setAttribute('aria-expanded', 'true');
   renderUltraPopover();
   if (!veniceCatalog?.models?.length) {
     loadVeniceCatalog().then(() => renderUltraPopover()).catch(() => {});
@@ -1805,3 +1833,91 @@ $('#context-popover')?.addEventListener('click', async event => {
   await setContextMode(selectedData?.task || null, mode);
 });
 
+const COMPOSER_PERM_CHOICES = [
+  { id: 'auto', icon: '✦', desc: 'Overseer auto-allows safe reads, edits, tests & dev downloads; pauses on risky actions.' },
+  { id: 'acceptEdits', icon: '✎', desc: 'Allow edits and memory changes. Ask for most commands, file deletes, commits and MCP calls.' },
+  { id: 'safe', icon: '⛨', desc: 'Allow edits. Ask for most commands, deletes, commits and MCP calls.' },
+  { id: 'default', icon: '◎', desc: 'Ask for workspace edits, commands, deletes and interactive browser actions.' },
+  { id: 'permissive', icon: '⚡', desc: 'Auto-allow enabled tools without routine prompts (highest risk; sandbox limits still apply).' },
+];
+
+function closePermissionsPopover() {
+  const pop = $('#permissions-popover');
+  if (!pop || pop.classList.contains('hidden')) return;
+  pop.classList.add('hidden');
+  $('#composer-permissions')?.setAttribute('aria-expanded', 'false');
+  lastDialogCloseAt = Date.now();
+}
+
+function positionPermissionsPopover() {
+  const pop = $('#permissions-popover');
+  const btn = $('#composer-permissions');
+  if (!pop || !btn || pop.classList.contains('hidden')) return;
+  const rect = resolveAnchorRect(btn);
+  const popW = pop.offsetWidth || Math.min(356, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left));
+  const bottom = Math.max(12, Math.min(window.innerHeight - pop.offsetHeight - 12, window.innerHeight - rect.top + 8));
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.bottom = `${Math.round(bottom)}px`;
+}
+
+function renderPermissionsPopover() {
+  const pop = $('#permissions-popover');
+  if (!pop || pop.classList.contains('hidden')) return;
+  const task = selectedData?.task || null;
+  const rules = task && Array.isArray(task.permissionRules)
+    ? task.permissionRules
+    : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : []);
+  const { preset: current, web, grants } = permissionSelection(rules);
+  const scopeLabel = (task ? 'This conversation' : 'New chats and chats using defaults') +
+    (web === 'deny' ? ' · Web blocked' : web === 'ask' ? ' · Ask for web' : '') +
+    (grants ? ' · Saved grants' : '');
+  pop.innerHTML = `
+    <div class="ultra-popover-head">
+      <div><strong>Permission gate</strong><small>${escapeHTML(scopeLabel)}</small></div>
+      <button type="button" class="icon-button" data-close-permissions-popover aria-label="Close permission gate menu">×</button>
+    </div>
+    <div class="effort-pop-list" role="radiogroup" aria-label="Permission gate preset">
+      ${COMPOSER_PERM_CHOICES.map(c => `<button type="button" class="ultra-pop-card effort-pop-card${current === c.id ? ' active' : ''}" role="radio" aria-checked="${current === c.id}" data-perm-choice="${c.id}"><strong><span aria-hidden="true">${c.icon}</span><span>${escapeHTML(PERMISSION_PRESET_LABELS[c.id])}</span></strong><span>${c.desc}</span></button>`).join('')}
+    </div>
+    <div class="ultra-popover-foot">
+      <button type="button" class="button button-quiet" data-perm-open-settings>Full rules →</button>
+    </div>`;
+  positionPermissionsPopover();
+}
+
+function togglePermissionsPopover(force) {
+  const pop = $('#permissions-popover');
+  if (!pop) return;
+  const open = typeof force === 'boolean' ? force : pop.classList.contains('hidden');
+  if (!open) { closePermissionsPopover(); return; }
+  closeAllPopovers('permissions-popover');
+  pop.classList.remove('hidden');
+  $('#composer-permissions')?.setAttribute('aria-expanded', 'true');
+  renderPermissionsPopover();
+}
+
+$('#permissions-popover')?.addEventListener('click', async event => {
+  if (event.target.closest('[data-close-permissions-popover]')) { closePermissionsPopover(); return; }
+  if (event.target.closest('[data-perm-open-settings]')) {
+    closePermissionsPopover();
+    await openSettings('tools', { scrollTo: '#permission-gate-section' });
+    return;
+  }
+  const btn = event.target.closest('[data-perm-choice]');
+  if (!btn) return;
+  const preset = btn.dataset.permChoice;
+  closePermissionsPopover();
+  const task = selectedData?.task || null;
+  if (selectedId && task?.id !== selectedId) return;
+  await applyPermissionPreset(preset, task);
+});
+
+// Only the focused approval button can be activated with Enter or Space.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || $('#approval-more-menu')?.classList.contains('hidden')) return;
+  $('#approval-more-menu')?.classList.add('hidden');
+  $('#approval-more-btn')?.setAttribute('aria-expanded', 'false');
+  $('#approval-more-btn')?.focus();
+  event.preventDefault();
+});

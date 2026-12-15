@@ -209,6 +209,13 @@
 #na-count { font-size: .94rem; }
 #na-count.is-live::before, #na-chats [data-active=true] small::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--signal); vertical-align: .14em; margin-right: 7px; }
 #na-count.is-live::before { width: 8px; height: 8px; box-shadow: 0 0 7px var(--signal-line); }
+#na-inventory { display: grid; gap: 7px; margin-bottom: 5px; }
+#na-devices { border: 1px solid var(--line); border-radius: 12px; background: var(--panel-raised); }
+#na-devices .na-row { padding: 9px 12px; }
+#na-devices .na-row + .na-row { border-top: 1px solid var(--line); }
+#na-devices strong { font-weight: 550; color: var(--text); }
+#na-devices [data-status="ready"] { color: var(--signal); }
+#na-devices [data-status="detected"] { color: var(--text); }
 #na-folder { margin-top: -6px; font-size: .75rem; }
 #na-form, #na-input, #na-app-label { display: flex; flex-direction: column; min-width: 0; gap: 9px; }
 #na-form { flex: 1 0 auto; }

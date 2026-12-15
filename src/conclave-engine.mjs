@@ -1283,7 +1283,7 @@ export async function runConclaveSession({
         roundLabel,
         prompt: job.prompt.slice(0, 400),
         status: 'thinking',
-        providerId: null,
+        providerId: workflowId && job.spec.modelHint ? job.spec.modelHint : null,
         modelLabel: null,
         tool: '',
         target: '',
@@ -1296,7 +1296,7 @@ export async function runConclaveSession({
       };
       activeMap.set(workerId, initialState);
       runtime.store.appendEvent(taskId, 'subagent.started', {
-        workerId, callId: workerId, role: job.spec.slug,
+        workerId, callId: workerId, role: job.spec.slug, providerId: initialState.providerId,
         baseRole: job.spec.baseRole || job.spec.slug,
         displayName: job.spec.displayName, sigil: job.spec.sigil,
         stance: job.spec.stance || '', veto: job.spec.veto || '',
@@ -1326,6 +1326,10 @@ export async function runConclaveSession({
           onProgress: (prog) => {
             if (done || ctrl?.signal.aborted) return;
             const merged = { ...initialState, ...prog, role: job.spec.slug, kind: 'subagent', callId: workerId, round, roundLabel };
+            // Retain route changes for the timeline without logging every streaming delta.
+            if (merged.providerId && activeMap.get(workerId)?.providerId !== merged.providerId) {
+              runtime.store.appendEvent(taskId, 'subagent.progress', { workerId, providerId: merged.providerId });
+            }
             activeMap.set(workerId, merged);
             runtime._emitStream(taskId, { type: 'subagent.progress', worker: merged });
           },

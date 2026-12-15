@@ -21,6 +21,13 @@ function makeStub(id, turns, { model = id, kind = 'http', baseUrl = 'https://api
   };
 }
 
+test('Auto screens project commands and keeps simple status checks prompt-free', () => {
+  for (const command of ['npm test -- --watch', 'npm run test:unit', 'npm run typecheck', 'npm run lint', 'pytest', 'cargo check', 'cargo test', 'go test ./...']) {
+    assert.equal(evaluatePermission(PERMISSION_PRESETS.auto, 'process.run', { command }).action, 'auto', command);
+  }
+  assert.equal(evaluatePermission(PERMISSION_PRESETS.auto, 'process.run', { command: 'git status' }).action, 'allow');
+});
+
 test('Auto permission preset & Overseer AI risk judge auto-approve safe calls and pause on risky ones', async t => {
   assert.ok(PERMISSION_PRESETS.auto);
   assert.equal(evaluatePermission(PERMISSION_PRESETS.auto, 'repo.write', { path: 'src/a.js' }).action, 'allow');

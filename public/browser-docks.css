@@ -584,19 +584,19 @@
 }
 .roster-card-body {
   display: grid;
-  grid-template-columns: 92px minmax(0, 1fr);
+  grid-template-columns: min(30%, 92px) minmax(0, 1fr);
   align-items: center;
-  gap: 14px;
+  gap: 4%;
 }
 .roster-mini-radar {
-  width: 92px;
-  height: 84px;
+  width: 100%;
+  height: auto;
   display: block;
 }
 .roster-stat-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(76px, 112px));
-  gap: 5px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 8%;
   font: 500 .69rem/1.35 var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);

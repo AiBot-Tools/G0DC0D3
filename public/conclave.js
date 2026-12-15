@@ -171,6 +171,7 @@
           </div>
         </div>
         <div class="conclave-header-controls">
+          <button type="button" class="button button-quiet" id="conclave-race-btn" aria-controls="ultra-popover" aria-expanded="false" aria-haspopup="dialog" title="Configure multi-model Answer Race &amp; Ultra-Plinian routing">Race</button>
           <button type="button" class="button button-quiet hidden" id="conclave-new-mission-btn" title="Configure and launch another Conclave mission">+ New</button>
           <button type="button" class="button button-quiet conclave-demo-toggle" id="conclave-demo-btn" title="Preview an interactive multi-agent constellation">Preview</button>
           <button type="button" class="icon-button conclave-expand-btn" id="conclave-expand" title="Expand or restore Conclave" aria-label="Expand Conclave" aria-pressed="false">${EXPAND_SVG}</button>
@@ -181,7 +182,7 @@
         <div class="conclave-lenses" role="tablist" aria-label="Conclave views">
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-chamber" aria-controls="conclave-view-chamber" tabindex="-1" data-conclave-lens="chamber">Chamber<span class="chamber-dec-badge hidden" id="conclave-chamber-badge"></span></button>
           <button type="button" class="conclave-lens active" role="tab" aria-selected="true" id="conclave-tab-stage" aria-controls="conclave-view-stage" tabindex="0" data-conclave-lens="stage">Stage</button>
-          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-apps" aria-controls="conclave-view-apps" tabindex="-1" data-conclave-lens="apps">Apps</button>
+          <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-apps" aria-controls="conclave-view-apps" tabindex="-1" data-conclave-lens="apps">Harnesses</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-cards" aria-controls="conclave-view-cards" tabindex="-1" data-conclave-lens="cards">Cards</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-timeline" aria-controls="conclave-view-timeline" tabindex="-1" data-conclave-lens="timeline">Timeline</button>
           <button type="button" class="conclave-lens" role="tab" aria-selected="false" id="conclave-tab-roster" aria-controls="conclave-view-roster" tabindex="-1" data-conclave-lens="roster">Roster</button>
@@ -770,15 +771,7 @@
         const inp = dock.querySelector('#chamber-socratic-input');
         const mission = String(inp?.value || '').trim();
         if (!mission) { inp?.focus(); return; }
-        launchMission = mission;
-        launchMode = chamberSocraticMode;
-        launchManualMode = true;
-        const mInp = document.getElementById('conclave-mission-input');
-        if (mInp) mInp.value = mission;
-        applyAutoRecommendation(mission);
-        void launchConclaveFromPad({ autoSend: true, useWorkflow: false });
-        chamberSocraticDrafts.delete(chamberDraftScope());
-        if (inp) inp.value = '';
+        void launchConclaveFromPad({ chamberMission: mission });
         return;
       }
     });
@@ -1121,7 +1114,7 @@
     dock.querySelector('#conclave-view-timeline')?.classList.toggle('hidden', activeLens !== 'timeline');
     dock.querySelector('#conclave-view-roster')?.classList.toggle('hidden', activeLens !== 'roster');
     dock.querySelector('#conclave-view-ranks')?.classList.toggle('hidden', activeLens !== 'ranks');
-    if (activeLens === 'roster') loadRoster();
+    if (activeLens === 'roster') loadRoster(true);
     if (activeLens === 'ranks') loadLeaderboard();
     renderAll();
   }
@@ -1457,11 +1450,15 @@
     return { agents: ['explore', 'analyst', 'strategist'], mode: 'parallel', reason: 'General long-form synthesis' };
   }
 
-  function applyAutoRecommendation(text) {
-    const rec = recommendTeam(text);
+  function recommendedAgents(rec) {
     const available = new Set((rosterData?.agents || []).map(a => a.slug));
     const filtered = available.size ? rec.agents.filter(s => available.has(s)) : rec.agents;
-    launchTeam = new Set(filtered.length ? filtered : ['explore', 'reviewer']);
+    return filtered.length ? filtered : ['explore', 'reviewer'];
+  }
+
+  function applyAutoRecommendation(text) {
+    const rec = recommendTeam(text);
+    launchTeam = new Set(recommendedAgents(rec));
     if (!launchManualMode) launchMode = rec.mode;
     launchReasonLabel = rec.reason;
     renderLaunchpadControls(rec.reason);
@@ -1605,10 +1602,16 @@
     }
   }
 
-  async function launchConclaveFromPad({ autoSend = true, useWorkflow = true } = {}) {
+  async function launchConclaveFromPad({ autoSend = true, chamberMission = '' } = {}) {
     if (launchInFlight) return;
+    if (!chamberMission && window.G0DConclaveWorkflows?.needsConnection?.()) {
+      document.getElementById('settings-dialog').addEventListener('close', () => {
+        void window.G0DConclaveWorkflows.refresh();
+      }, { once: true });
+      return window.openSettings('models', { subtab: 'connections' });
+    }
     const input = document.getElementById('conclave-mission-input');
-    const mission = (input?.value ?? launchMission ?? '').trim();
+    const mission = chamberMission || (input?.value ?? launchMission ?? '').trim();
     if (!mission) {
       if (typeof window.toast === 'function') window.toast('Describe your mission first (or click any starter chip above).');
       input?.focus();
@@ -1619,7 +1622,22 @@
     const socBtn = document.querySelector('#chamber-socratic-form button[type="submit"]');
     try {
       stopDemo();
-      const workflow = useWorkflow ? window.G0DConclaveWorkflows?.getInput() : null;
+      if (chamberMission) {
+        // Chamber has its own objective. Only consume that draft on acceptance.
+        const scope = chamberDraftScope();
+        if (socBtn) socBtn.disabled = true;
+        const agents = recommendedAgents(recommendTeam(mission));
+        const launched = await window.launchNativeConclave({ mission, agents, mode: chamberSocraticMode });
+        if (!launched) return;
+        if (chamberSocraticDrafts.get(scope)?.trim() === mission) chamberSocraticDrafts.delete(scope);
+        const field = document.getElementById('chamber-socratic-input');
+        if (scope === chamberDraftScope() && field?.value.trim() === mission) field.value = '';
+        if (isExpanded) toggleExpand();
+        forceShowLaunchpad = false;
+        renderAll();
+        return;
+      }
+      const workflow = window.G0DConclaveWorkflows?.getInput();
       if (workflow) {
         if (!autoSend || typeof window.launchNativeConclave !== 'function') throw new Error('Launch the workflow here to preserve its fixed stages.');
         if (btn) { btn.disabled = true; btn.textContent = 'Convening…'; }
@@ -1742,7 +1760,7 @@
       if (typeof window.toast === 'function') window.toast(err.message || 'Could not launch Conclave.');
     } finally {
       launchInFlight = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Launch Conclave'; }
+      if (btn && !chamberMission) { btn.disabled = false; btn.textContent = 'Launch Conclave'; }
       if (socBtn) socBtn.disabled = false;
     }
   }
@@ -3411,7 +3429,7 @@
               <option value="" ${!currentEngineVal ? 'selected' : ''}>Auto-Route Best Connected Engine</option>
               ${engines.length ? `<optgroup label="Connected Raw APIs &amp; Stack Models">${engines.map(e => `<option value="api::${esc(e.id)}" ${currentEngineVal === `api::${e.id}` ? 'selected' : ''}>${esc(e.label)} (OVR ${esc(scoreText(e.stats?.overall))})</option>`).join('')}</optgroup>` : ''}
               <optgroup label="External Harnesses (Codex, Claude Code, Antigravity, Hermes, Grok…)">
-                ${harnesses.map(h => `<option value="harness::${esc(h.id)}" ${currentEngineVal === `harness::${h.id}` ? 'selected' : ''}>${esc(h.name)} · ${h.status === 'connected' ? 'Connected' : h.status === 'installed' ? 'CLI Installed' : 'Bridge'} (OVR ${esc(scoreText(h.stats?.overall))})</option>`).join('')}
+                ${harnesses.map(h => `<option value="harness::${esc(h.id)}" ${currentEngineVal === `harness::${h.id}` ? 'selected' : ''}>${esc(h.name)} · ${h.status === 'connected' ? 'Connected' : h.status === 'installed' ? 'Detected' : 'Bridge'} (OVR ${esc(scoreText(h.stats?.overall))})</option>`).join('')}
               </optgroup>
               <option value="custom_cli" ${currentEngineVal === 'custom_cli' ? 'selected' : ''}>Custom Local CLI Harness Bridge…</option>
             </select>
