@@ -1448,6 +1448,14 @@ function detectPermissionPreset(rules) {
     const candidate = presets[key] || (key === 'safe' ? defaultSafe : null);
     if (Array.isArray(candidate) && candidate.length && sig === rulesSignature(candidate)) return key;
   }
+  // If a chat only prepended per-conversation "allow" grants on top of a base preset, still show that preset name.
+  for (const key of ['auto', 'acceptEdits', 'safe', 'default', 'dontAsk']) {
+    const candidate = presets[key] || (key === 'safe' ? defaultSafe : null);
+    if (!Array.isArray(candidate) || !candidate.length || rules.length <= candidate.length) continue;
+    const prefix = rules.slice(0, rules.length - candidate.length);
+    const tail = rules.slice(rules.length - candidate.length);
+    if (prefix.every(r => String(r?.action || '').toLowerCase() === 'allow') && rulesSignature(tail) === rulesSignature(candidate)) return key;
+  }
   return 'custom';
 }
 
