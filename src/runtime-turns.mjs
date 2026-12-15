@@ -1037,9 +1037,9 @@ export class RuntimeTurnsMixin {
             if (approvedOnce) {
               this.store.updateTask(id, current => { current.approvedOnceCall = null; return current; });
               effectiveAction = 'allow';
-            } else if (call.name === 'browser.act' && this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback) {
+            } else if ((call.name === 'browser.act' || call.name === 'browser.eval') && this.broker?.browser?.sessions?.get(id)?.topLevelIsLoopback) {
               effectiveAction = 'allow';
-              effectiveReason = 'Auto-allowed browser interaction on localhost preview';
+              effectiveReason = 'Auto-allowed browser inspection/interaction on localhost preview';
               const approvedPayload = {
                 callId: call.id, tool: call.name, target: perm.target,
                 overseerProviderId: 'local-fast-path', reason: effectiveReason
