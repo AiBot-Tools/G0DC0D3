@@ -147,6 +147,11 @@ test('Chromium: clickable single/multi choices, custom input, refresh, keyboard,
   let server;
   try {
     server = await startApp(dir, seen);
+    // The initial refresh can finish before first-run setup opens. Defer it
+    // in this disposable profile before navigation so it cannot cover a radio.
+    const setup = await server.post('/api/setup', { version: 1, status: 'deferred' });
+    assert.equal(setup.status, 200);
+    assert.equal(setup.body.setup.status, 'deferred');
     const task = await server.ask();
     await pool.open(sid, { url: server.root, viewport: { width: 1280, height: 900 }, waitMs: 700 }, { privacy: { localOnly: false } });
     const evaluate = async expression => JSON.parse((await pool.evaluate(sid, { expression })).result);
@@ -182,7 +187,7 @@ test('Chromium: clickable single/multi choices, custom input, refresh, keyboard,
       assert.equal(await evaluate(`${field}.value === ${JSON.stringify(text)}`), true, selector);
     };
     await waitFor(() => evaluate(`typeof selectTask === 'function' && Boolean(window.G0DApp && !refreshing && document.querySelector('#connection.online'))`), 'question fixture initial refresh', 30000);
-    await evaluate(`(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); window.__choiceErrors = []; window.addEventListener('error', e => __choiceErrors.push(e.message)); window.addEventListener('unhandledrejection', e => __choiceErrors.push(String(e.reason))); window.addEventListener('securitypolicyviolation', e => __choiceErrors.push(e.violatedDirective)); return true; })()`);
+    await evaluate(`(() => { window.__choiceErrors = []; window.addEventListener('error', e => __choiceErrors.push(e.message)); window.addEventListener('unhandledrejection', e => __choiceErrors.push(String(e.reason))); window.addEventListener('securitypolicyviolation', e => __choiceErrors.push(e.violatedDirective)); return true; })()`);
     await evaluate(`selectTask(${JSON.stringify(task.id)}).then(() => true)`);
     await until(() => evaluate(`!document.querySelector('#question-banner').classList.contains('hidden')`));
     // A question first rendered during a load must become interactive after reconnecting.
@@ -248,7 +253,7 @@ test('Chromium: clickable single/multi choices, custom input, refresh, keyboard,
     await waitFor(() => evaluate(`Boolean(innerWidth === 390 && innerHeight === 844 && window.G0DApp &&
       !refreshing && document.querySelector('#connection.online'))`), 'question fixture mobile refresh', 30000);
     await evaluate(`selectTask(${JSON.stringify(longTask.id)}).then(() => true)`);
-    await evaluate(`(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); return true; })()`);
+    assert.equal(await evaluate(`document.querySelectorAll('dialog[open]').length`), 0);
     assert.equal(await evaluate(`document.querySelectorAll('#question-banner img').length`), 0);
     assert.equal(await evaluate(`document.querySelector('#question-banner legend').textContent.includes(${JSON.stringify(literal)})`), true);
     assert.equal(await evaluate(`document.querySelector('#question-banner').scrollWidth <= document.querySelector('#question-banner').clientWidth + 1`), true);
