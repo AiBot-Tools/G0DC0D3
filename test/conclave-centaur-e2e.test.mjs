@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createApp } from '../src/server.mjs';
+import { waitFor } from './helpers/wait-for.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
 import {
   buildHeuristicCast,
@@ -161,18 +162,13 @@ test('Conclave Centaur E2E: parsed <decision_fork> surfaces in Your Calls, human
 
     // Verify in real headless Chromium that the parsed fork renders in Your Calls inside Chamber
     await pool.open(sid, { url: `${root}/`, viewport: { width: 1440, height: 880 }, waitMs: 1100 }, { privacy: { localOnly: false } });
-    for (let i = 0; i < 60; i++) {
-      const ready = await pool.evaluate(sid, {
-        expression: `Boolean(window.G0DApp && !refreshing && document.querySelector('#connection.online'))`,
-      });
-      if (ready.result === 'true') break;
-      await new Promise(r => setTimeout(r, 150));
-    }
-    await pool.evaluate(sid, { expression: `document.querySelectorAll('dialog[open]').forEach(d => d.close()); window.openTaskFromLoops?.(${JSON.stringify(task.id)}); true;` });
-    await new Promise(r => setTimeout(r, 350));
-    await pool.evaluate(sid, { expression: `document.getElementById('conclave-toggle-btn')?.click(); true;` });
-    await new Promise(r => setTimeout(r, 300));
-    await pool.evaluate(sid, { expression: `document.getElementById('conclave-tab-chamber')?.click(); true;` });
+    const ready = async expression => (await pool.evaluate(sid, { expression: `Boolean(${expression})` })).result === 'true';
+    await waitFor(() => ready("window.G0DApp && window.G0DConclave && !refreshing && document.querySelector('#connection.online')"), 'Conclave bootstrap');
+    await pool.evaluate(sid, { expression: `document.querySelectorAll('dialog[open]').forEach(d => d.close()); window.openTaskFromLoops(${JSON.stringify(task.id)}); true;` });
+    await waitFor(() => ready(`selectedData?.task?.id === ${JSON.stringify(task.id)}`), 'selected Conclave task');
+    await pool.evaluate(sid, { expression: "document.getElementById('conclave-toggle-btn').click(); true;" });
+    await waitFor(() => ready("G0DConclave.isOpen() && G0DConclave.getState()?.chamber && document.getElementById('conclave-tab-chamber')"), 'Conclave chamber snapshot');
+    await pool.evaluate(sid, { expression: "document.getElementById('conclave-tab-chamber').click(); true;" });
 
     let uiCheck = { queueText: '', artifactText: '', sovereignActive: false };
     for (let i = 0; i < 50; i++) {

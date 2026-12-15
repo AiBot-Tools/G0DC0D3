@@ -33,7 +33,7 @@ test('composer uses actual routing, effort and permission state and only approve
   const run = expression => pool.evaluate(id, { expression });
   const click = selector => pool.act(id, { action: 'click', selector });
   await pool.open(id, { url: root + '/', viewport: { width: 1280, height: 820 } });
-  await waitFor(() => read("!!window.G0DApp && !refreshing && $('#setup-dialog').open"), 'setup');
+  await waitFor(() => read("!!window.G0DApp && !refreshing && !!$('#setup-dialog')?.open"), 'setup');
   await run("$('#setup-skip').click(); newConversation();");
   await waitFor(() => read("!$('dialog[open]') && !refreshing"), 'empty chat');
   let withGrants = insertTaskAllowRule(rules, { tool: 'repo.delete', action: 'allow', argsHash: 'a'.repeat(64),
