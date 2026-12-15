@@ -787,39 +787,49 @@ $('#model-picker-results')?.addEventListener('click', event => {
 function syncPickerEffortAndAuto() {
   const autoBtn = $('#model-picker-auto-route');
   if (autoBtn) {
-    const uMode = state.ultraRouter?.mode || 'off';
-    const isAuto = uMode === 'auto_single';
+    const isAuto = state.router?.mode === 'auto_route';
+    autoBtn.disabled = ultraRouterBusy || Boolean(RecoveryUI.preferences().answerRace);
+    autoBtn.title = autoBtn.disabled ? 'Configure the active Race in Conclave first' : 'Automatic routing for new chats';
     autoBtn.classList.toggle('is-active', isAuto);
     autoBtn.setAttribute('aria-checked', String(isAuto));
   }
   const effortBar = $('#model-picker-effort-bar');
   if (effortBar) {
     const task = selectedData?.task || null;
-    const cur = (typeof activeEffortLevel === 'function' ? activeEffortLevel(task) : null) || task?.effort || localStorage.getItem('g0dc0d3.effort') || 'medium';
+    const cur = activeEffort(task);
     $$('[data-picker-effort]', effortBar).forEach(btn => {
       const on = btn.dataset.pickerEffort === cur;
+      btn.disabled = effortBusy || task?.status === 'cancelled';
       btn.classList.toggle('active', on);
       btn.setAttribute('aria-checked', String(on));
     });
   }
 }
 $('#model-picker-auto-route')?.addEventListener('click', async () => {
-  if (typeof updateUltraRouter !== 'function') return;
-  const isAuto = (state.ultraRouter?.mode || 'off') === 'auto_single';
+  if (pickerCustomSelect || ultraRouterBusy) return;
+  const isAuto = state.router?.mode === 'auto_route';
+  const conflicts = [];
+  if (state.overseer?.settings?.enabled) conflicts.push('turn off Overseer');
+  if (state.router?.mode === 'auto_arena') conflicts.push('replace automatic Race');
+  if (!isAuto && conflicts.length && !await confirmModal({
+    title: 'Enable automatic routing?',
+    message: 'This will ' + conflicts.join(' and ') + ' for the whole app.',
+    confirmLabel: 'Enable routing',
+  })) return;
+  $('#model-picker-auto-route').disabled = true;
   try {
-    await updateUltraRouter({ mode: isAuto ? 'off' : 'auto_single' }, isAuto ? 'Auto · Ultra-Plinian turned off.' : 'Auto · Ultra-Plinian routing active.');
+    await updateUltraRouter({ mode: isAuto ? 'off' : 'auto_route' }, isAuto ? 'Auto routing off.' : 'Auto routing on for new chats.');
+  } finally {
     syncPickerEffortAndAuto();
-    if (typeof renderComposer === 'function') renderComposer();
-  } catch (err) {
-    toast(err?.message || 'Could not toggle Auto routing');
   }
 });
 $('#model-picker-effort-bar')?.addEventListener('click', async event => {
   const btn = event.target.closest('[data-picker-effort]');
-  if (!btn || typeof setEffortLevel !== 'function') return;
-  await setEffortLevel(selectedData?.task || null, btn.dataset.pickerEffort);
+  if (!btn || pickerCustomSelect || effortBusy) return;
+  const change = setEffortLevel(selectedData?.task || null, btn.dataset.pickerEffort);
   syncPickerEffortAndAuto();
-  if (typeof renderComposer === 'function') renderComposer();
+  await change;
+  syncPickerEffortAndAuto();
 });
 $('#model-picker-filters')?.addEventListener('click', event => {
   const chip = event.target.closest('[data-picker-filter]');

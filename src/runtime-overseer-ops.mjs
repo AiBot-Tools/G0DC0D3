@@ -63,11 +63,14 @@ export class RuntimeOverseerOpsMixin {
       .sort((a, b) => Number(b.allowedByPolicy) - Number(a.allowedByPolicy) || b.suitabilityScore - a.suitabilityScore || a.id.localeCompare(b.id));
     const selected = settings.providerId ? availableProviders.find(p => p.id === settings.providerId) || null : null;
     const backup = settings.backupProviderId ? availableProviders.find(p => p.id === settings.backupProviderId) || null : null;
+    const effectiveId = settings.enabled ? this._resolveOverseer()?.provider?.id : null;
+    const effectiveProvider = availableProviders.find(p => p.id === effectiveId) || null;
     const learning = this.getLearning();
     return {
       settings,
       postures: OVERSEER_POSTURES,
-      ready: Boolean(settings.enabled && ((selected && selected.allowedByPolicy) || (backup && backup.allowedByPolicy))),
+      ready: Boolean(effectiveProvider),
+      effectiveProvider,
       selectedProvider: selected,
       backupProvider: backup,
       availableProviders,

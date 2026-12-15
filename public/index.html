@@ -259,12 +259,11 @@
           </div>
           <div class="approval-banner-actions">
             <div class="approval-split-allow" id="approval-split-allow">
-              <button type="button" class="button button-primary approval-split-main" id="approval-once" data-approval-decision="once">Allow once <kbd class="approval-kbd" aria-hidden="true">↵</kbd></button>
+              <button type="button" class="button button-primary approval-split-main" id="approval-once" data-approval-decision="once">Allow once</button>
               <button type="button" class="button button-primary approval-split-caret" id="approval-more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="approval-more-menu" aria-label="More allow options" title="More allow options">▾</button>
               <div class="approval-more-menu hidden" id="approval-more-menu" role="menu" aria-label="Allow scope options">
                 <button type="button" class="approval-menu-item hidden" id="approval-always-pattern" role="menuitem" data-approval-decision="always_pattern" title="Allow matching commands or paths in this conversation">Allow pattern (this chat)</button>
                 <button type="button" class="approval-menu-item" id="approval-always" role="menuitem" data-approval-decision="always" title="Allow this exact tool call in this conversation">Allow for this conversation</button>
-                <button type="button" class="approval-menu-item" id="approval-always-global" role="menuitem" data-approval-decision="always_global" title="Save an Always Allow rule for all future conversations">Always allow (all chats)</button>
               </div>
             </div>
             <button type="button" class="button button-danger" id="approval-deny" data-approval-decision="deny">Deny</button>
@@ -571,7 +570,7 @@
     <div class="model-picker-body">
       <div class="model-picker-main">
         <div class="model-picker-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="model-picker-search" type="search" role="combobox" aria-label="Search models" aria-controls="model-picker-results" aria-expanded="true" aria-autocomplete="list" placeholder="Search models…" autocomplete="off" spellcheck="false"></div>
-        <button type="button" id="model-picker-auto-route" class="model-picker-auto-route" role="switch" aria-checked="false" title="Automatically pick the best model per prompt (Ultra-Plinian Auto-Router)"><span class="model-picker-auto-copy"><strong>Auto · Ultra-Plinian</strong><small>Route each prompt to the best model automatically</small></span><span class="ultra-switch-track" aria-hidden="true"><span class="ultra-switch-thumb"></span></span></button>
+        <button type="button" id="model-picker-auto-route" class="model-picker-auto-route" role="switch" aria-checked="false" title="Automatically pick the best model per prompt (Ultra-Plinian Auto-Router)"><span class="model-picker-auto-copy"><strong>Auto · Ultra-Plinian</strong><small>Choose a model automatically for new chats</small></span><span class="ultra-switch-track" aria-hidden="true"><span class="ultra-switch-thumb"></span></span></button>
         <div id="model-picker-filters" class="model-picker-filters hidden" role="group" aria-label="Filter models by API provider"></div>
         <p id="model-picker-note" class="model-picker-note"></p>
         <div id="model-picker-results" role="listbox" aria-label="Available models"></div>

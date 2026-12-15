@@ -397,9 +397,9 @@ function supervisionLabel() {
   const prefs = supervisor.settings;
   if (!prefs?.enabled) return 'Off';
   if (!supervisor.ready) return 'Unavailable';
-  const model = supervisor.selectedProvider?.allowedByPolicy ? supervisor.selectedProvider : supervisor.backupProvider;
+  const model = supervisor.effectiveProvider || (supervisor.selectedProvider?.allowedByPolicy ? supervisor.selectedProvider : supervisor.backupProvider);
   const review = prefs.consensusEnabled ? 'Consensus' : prefs.autoAuditCompletion ? 'Completion audit' : 'Recovery only';
-  return [review, model?.label].filter(Boolean).join(' · ');
+  return [review, model?.id !== prefs.providerId && model?.label ? 'Backup · ' + model.label : model?.label].filter(Boolean).join(' · ');
 }
 
 function runFields(rows) {
@@ -415,7 +415,7 @@ function runDetails(task, events = []) {
     return [p?.model || p?.label, id].filter((v,i,a) => v && a.indexOf(v) === i).join(' · ') || 'Choose a model';
   };
   const s = state.privacy?.settings;
-  const clean = s?.ephemeralSession || (task ? task.contextMode : draftContextMode) === 'clean';
+  const recallOff = s?.ephemeralSession || ['clean', 'minimal'].includes(task ? task.contextMode : draftContextMode);
   const b = task && describeEffectiveBoundary(task);
   const max = task ? task.policy?.maxCalls : RecoveryUI.policy(null)?.maxCalls;
   const shell = !state.executionAvailable ? 'Unavailable' : task?.planMode ? 'Blocked in Plan mode'
@@ -431,7 +431,7 @@ function runDetails(task, events = []) {
     b && ['Workspace', task.codeWorkspace ? 'Git worktree' : b.modeLabel + (b.extras.length ? ' · +' + b.extras.length + ' folders' : '')],
     b && ['Approvals', b.approvalsLine],
     ['Shell', shell + ' · ' + (b ? b.networkLine : 'Network off')],
-    ['Other chats', !s ? 'Unknown' : clean || s.recallOtherChats === false ? 'Recall off' : 'Recall allowed'],
+    ['Other chats', !s ? 'Unknown' : recallOff || s.recallOtherChats === false ? 'Recall off' : 'Recall allowed'],
     ['Overseer', supervisionLabel()],
     last && ['Last review', verdict],
   ]);

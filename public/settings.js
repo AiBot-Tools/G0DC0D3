@@ -339,7 +339,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           </button>
           <button type="button" class="permission-preset-card" data-permission-preset="safe" aria-pressed="false">
             <div class="perm-preset-head"><strong>Ask Shell &amp; Deletes</strong><span class="perm-risk-badge risk-balanced">Balanced</span></div>
-            <span>Auto-allows reads; pauses to confirm shell commands, file deletions, commits &amp; destructive ops.</span>
+            <span>Allows reads and edits. Asks for most commands, deletes, commits and MCP calls.</span>
           </button>
           <button type="button" class="permission-preset-card" data-permission-preset="default" aria-pressed="false">
             <div class="perm-preset-head"><strong>Ask Every Action</strong><span class="perm-risk-badge risk-strict">Strict</span></div>
@@ -1430,11 +1430,31 @@ function setupPermissionSelection(rules) {
   return { preset, web: override && preset !== 'custom' ? tail[0].action : 'preset' };
 }
 
+// Classify for display only. Runtime grants sit after prompts but before
+// matching denies, so neither a prefix nor a suffix identifies the preset.
+function permissionSelection(rules) {
+  const base = rules.filter(r => !(r.action === 'allow' && (
+    (r.argsHash && r.reason === 'Approved exact arguments for this task') ||
+    (r.pattern && /^Approved ".+" for this task$/.test(r.reason))
+  )));
+  const grants = rules.length - base.length;
+  if (!grants) {
+    const selection = setupPermissionSelection(rules);
+    return { ...selection, grants, webRules: selection.web === 'preset' ? [] : rules.slice(-2) };
+  }
+  // A saved shell grant can move hard shell denies behind the web pair.
+  const webRules = base.filter(r => r.reason === 'Setup · Web & browser tools');
+  const ordered = [...base.filter(r => r.reason !== 'Setup · Web & browser tools'), ...webRules];
+  const selection = setupPermissionSelection(ordered);
+  return { ...selection, grants, webRules: selection.web === 'preset' ? [] : webRules };
+}
+
 function permissionSummary(rules) {
   if (!Array.isArray(rules)) return 'Unavailable';
-  const { preset, web } = setupPermissionSelection(rules);
+  const { preset, web, grants } = permissionSelection(rules);
   return (PERMISSION_PRESET_LABELS[preset] || `Custom (${rules.length})`) +
-    (web === 'deny' ? ' · Web blocked' : web === 'ask' ? ' · Ask for web' : '');
+    (web === 'deny' ? ' · Web blocked' : web === 'ask' ? ' · Ask for web' : '') +
+    (grants ? ` · ${grants} grant${grants === 1 ? '' : 's'}` : '');
 }
 
 function detectPermissionPreset(rules) {
@@ -1447,14 +1467,6 @@ function detectPermissionPreset(rules) {
   for (const key of ['auto', 'acceptEdits', 'safe', 'default', 'dontAsk']) {
     const candidate = presets[key] || (key === 'safe' ? defaultSafe : null);
     if (Array.isArray(candidate) && candidate.length && sig === rulesSignature(candidate)) return key;
-  }
-  // If a chat only prepended per-conversation "allow" grants on top of a base preset, still show that preset name.
-  for (const key of ['auto', 'acceptEdits', 'safe', 'default', 'dontAsk']) {
-    const candidate = presets[key] || (key === 'safe' ? defaultSafe : null);
-    if (!Array.isArray(candidate) || !candidate.length || rules.length <= candidate.length) continue;
-    const prefix = rules.slice(0, rules.length - candidate.length);
-    const tail = rules.slice(rules.length - candidate.length);
-    if (prefix.every(r => String(r?.action || '').toLowerCase() === 'allow') && rulesSignature(tail) === rulesSignature(candidate)) return key;
   }
   return 'custom';
 }
@@ -1469,7 +1481,7 @@ function activePermissionRulesForScope() {
 
 function renderPermissionsSection() {
   const { task, hasTaskOverride, rules: activeRules } = activePermissionRulesForScope();
-  const preset = detectPermissionPreset(activeRules);
+  const { preset } = permissionSelection(activeRules);
   if (typeof renderBoundarySummary === 'function') renderBoundarySummary();
 
   const ovState = overseerData || state.overseer || null;
@@ -1479,7 +1491,7 @@ function renderPermissionsSection() {
   const ovIsCli = Boolean(ovProvider && ['antigravity-cli', 'codex', 'claude', 'gemini-cli', 'copilot-cli', 'grok-cli'].includes(ovProvider.kind));
   const baseScopeNote = task
     ? (hasTaskOverride ? 'Custom rules override global defaults for this chat.' : 'Inheriting global defaults. Select a preset or add a rule to override for this chat.')
-    : 'Default permission rules applied to all new conversations.';
+    : 'Applies to new chats and existing chats that inherit defaults.';
   const autoOverseerHint = preset === 'auto'
     ? (!ovReady
       ? ' Overseer mode requires an Overseer model to be enabled (Autonomy & Tuning or sidebar Overseer); otherwise screened actions pause for manual confirmation.'
@@ -1488,7 +1500,7 @@ function renderPermissionsSection() {
         : '')
     : '';
   setText('#permission-gate-scope-note', `${baseScopeNote}${autoOverseerHint}`);
-  setText('#permission-gate-badge', PERMISSION_PRESET_LABELS[preset] || `Custom (${activeRules.length})`);
+  setText('#permission-gate-badge', permissionSummary(activeRules));
 
   $$('[data-permission-preset]').forEach(btn => {
     const active = btn.dataset.permissionPreset === preset;
@@ -1561,6 +1573,18 @@ async function loadPermissionsSettings() {
 async function applyPermissionPreset(preset, explicitTask = undefined) {
   if (settingsBusy || !Object.hasOwn(PERMISSION_PRESET_LABELS, preset)) return;
   const task = explicitTask !== undefined ? explicitTask : settingsTask();
+  const global = state.permissions || globalPermissionsState;
+  const rules = task?.permissionRules ?? global?.rules;
+  if (!Array.isArray(rules) || !Array.isArray(global?.presets?.[preset])) return;
+  const { preset: previous, webRules, grants } = permissionSelection(rules);
+  if ((previous === 'custom' || grants) && !await confirmModal({
+    title: grants ? 'Replace rules and clear saved grants?' : 'Replace custom permission rules?',
+    message: task ? 'This replaces the rules for this conversation, including custom blocks.' :
+      'This replaces custom rules for all chats that inherit defaults, including existing chats.',
+    confirmLabel: 'Replace rules', danger: true,
+  })) return;
+  // Web access is independent of the tool preset in first-run setup.
+  const body = JSON.stringify(webRules.length ? { rules: [...global.presets[preset], ...webRules] } : { preset });
   settingsBusy = true;
   syncSettingsLocks();
   settingsFeedback('Saving permission preset…');
@@ -1568,13 +1592,13 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
     if (task) {
       const { task: updated } = await api(`/api/tasks/${encodeURIComponent(task.id)}/permissions`, {
         method: 'PATCH',
-        body: JSON.stringify({ preset }),
+        body,
       });
       if (selectedId === task.id && selectedData) renderSelected({ ...selectedData, task: updated }, true);
     } else {
       const updated = await api('/api/permissions', {
         method: 'PATCH',
-        body: JSON.stringify({ preset }),
+        body,
       });
       globalPermissionsState = updated;
       state.permissions = updated;
@@ -1602,11 +1626,12 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
 async function cyclePermissionMode() {
   const order = ['safe', 'acceptEdits', 'default'];
   const task = selectedData?.task || null;
+  if (selectedId && task?.id !== selectedId) return;
   const baseGlobal = state.permissions || globalPermissionsState;
   const activeRules = task && Array.isArray(task.permissionRules)
     ? task.permissionRules
     : (Array.isArray(baseGlobal?.rules) ? baseGlobal.rules : []);
-  const current = detectPermissionPreset(activeRules);
+  const { preset: current } = permissionSelection(activeRules);
   const idx = order.indexOf(current);
   const next = order[(idx + 1) % order.length];
   await applyPermissionPreset(next, task);

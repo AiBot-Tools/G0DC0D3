@@ -938,9 +938,9 @@ function renderComposer() {
       composerModelIconEl.innerHTML = window.G0DModelIcons.svg(brandId, { size: 14 });
     }
   }
-  const curEffort = (typeof activeEffortLevel === 'function' ? activeEffortLevel(task) : null) || task?.effort || 'medium';
+  const curEffort = activeEffort(task);
   const effortTag = { fast: 'Fast', medium: 'Med', high: 'High', max: 'Max' }[curEffort] || '';
-  const ultraAutoSingle = !race && !pendingNextLabel && (state.ultraRouter?.mode === 'auto_single');
+  const ultraAutoSingle = !task && !race && state.router?.mode === 'auto_route' && preferred;
   const baseModelDisplay = race
     ? `${race.models?.length || 2} Conclave writers`
     : pendingNextLabel
@@ -956,11 +956,11 @@ function renderComposer() {
       ? (task.codeWorkspace ? 'Open GodCode or switch repository' : 'Attach a repository to this chat')
       : task ? 'Project locations, recent repos, and worktrees' : 'Choose a recent project, browse a folder, or drop one here';
   setVisible('#composer-permissions', true);
+  $('#composer-permissions').disabled = loading || cancelled;
   const permRulesNow = task && Array.isArray(task.permissionRules)
     ? task.permissionRules
     : (Array.isArray(state.permissions?.rules) ? state.permissions.rules : []);
-  const permPresetNow = typeof detectPermissionPreset === 'function' ? detectPermissionPreset(permRulesNow) : (permRulesNow.length ? 'custom' : 'permissive');
-  const shortPermLabel = { permissive: 'YOLO', auto: 'Overseer', acceptEdits: 'Accept Edits', safe: 'Strict', default: 'Ask First', dontAsk: 'Headless CI' }[permPresetNow] || `Custom (${permRulesNow.length})`;
+  const shortPermLabel = typeof permissionSummary === 'function' ? permissionSummary(permRulesNow) : 'Permissions';
   setText('#composer-permissions-label', shortPermLabel);
   $('#composer-permissions').title = `Permission Gate: ${shortPermLabel} (Shift+Tab to cycle, click to choose)`;
   $('#composer-model').title = race
@@ -1032,7 +1032,7 @@ function renderRecoveryControl(task, loading = false) {
   const ultraRouting = routerMode === 'auto_route' || routerMode === 'auto_arena';
   const ultraOn = Boolean(racing) || ultraRouting;
   $('#main-content').classList.toggle('ultra-active', ultraOn);
-  setVisible('#composer-race', !task || task.workspaceKind === 'conversation');
+  // Race is launched from Conclave. Keep the legacy anchor hidden.
   $('#composer-race').classList.toggle('race-enabled', ultraOn);
   const arenaN = racing?.models?.length || state.router?.arenaSize || ultraRouterData?.settings?.arenaSize || 3;
   const allowUltra = !task || task.workspaceKind === 'conversation';
@@ -1250,14 +1250,17 @@ async function setEffortLevel(task, level) {
     toast('Effort must be fast, medium, high, or max.');
     return false;
   }
-  draftEffort = normalized;
-  try { localStorage.setItem('g0dc0d3.effort', normalized); } catch {}
+  if (effortBusy || task?.status === 'cancelled') return false;
+  const saveDraft = () => {
+    draftEffort = normalized;
+    try { localStorage.setItem('g0dc0d3.effort', normalized); } catch {}
+  };
   if (!task) {
+    saveDraft();
     renderComposer();
     toast(`Effort set to ${EFFORT_META[normalized].label}.`);
     return true;
   }
-  if (effortBusy) return false;
   effortBusy = true;
   const runningNow = Boolean(ACTIVE.has(task.status) || task.draining);
   renderEffortControl(task, false);
@@ -1266,6 +1269,7 @@ async function setEffortLevel(task, level) {
       method: 'PATCH',
       body: JSON.stringify({ effort: normalized }),
     });
+    saveDraft();
     if (selectedData && res.task && selectedData.task?.id === task.id) {
       renderSelected({ ...selectedData, task: res.task }, true);
     }
@@ -1421,6 +1425,15 @@ function renderApprovalBanner(task, loading = false) {
   const approval = task?.pendingApproval || null;
   const show = Boolean(approval && !task.draining && !ACTIVE.has(task.status) && task.status !== 'cancelled');
   setVisible('#approval-banner', show);
+  const moreBtn = $('#approval-more-btn');
+  const moreMenu = $('#approval-more-menu');
+  const requestKey = show ? JSON.stringify([task.id, approval.id, approval.argsHash]) : '';
+  if (!show || banner.dataset.requestKey !== requestKey || approvalBusy) {
+    moreMenu?.classList.add('hidden');
+    moreBtn?.setAttribute('aria-expanded', 'false');
+    if (banner.contains(document.activeElement)) document.activeElement.blur();
+  }
+  banner.dataset.requestKey = requestKey;
   if (!show) return;
   const isFolderGrant = approval.kind === 'folder_grant';
   const isCommandGrant = approval.kind === 'command_grant';
@@ -1442,20 +1455,14 @@ function renderApprovalBanner(task, loading = false) {
       : isCommandGrant
         ? 'Enable sandboxed commands for session'
         : 'Allow once';
-    onceBtn.innerHTML = `${escapeHTML(label)} <kbd class="approval-kbd" aria-hidden="true">↵</kbd>`;
+    onceBtn.textContent = label;
   }
-  const moreBtn = $('#approval-more-btn');
-  const moreMenu = $('#approval-more-menu');
   if (moreBtn) {
     moreBtn.classList.toggle('hidden', isSessionGrant);
-    moreBtn.setAttribute('aria-expanded', 'false');
     moreBtn.disabled = loading || approvalBusy || actionBusy || isCrewBusy(task);
   }
-  if (moreMenu) moreMenu.classList.add('hidden');
   const alwaysBtn = $('#approval-always');
   if (alwaysBtn) alwaysBtn.classList.toggle('hidden', isSessionGrant);
-  const alwaysGlobalBtn = $('#approval-always-global');
-  if (alwaysGlobalBtn) alwaysGlobalBtn.classList.toggle('hidden', isSessionGrant);
   const patBtn = $('#approval-always-pattern');
   if (patBtn) {
     const suggested = approval.suggestedPattern;
@@ -1472,34 +1479,17 @@ function renderApprovalBanner(task, loading = false) {
 
 async function resolveApprovalAction(task, decision) {
   if (!task || !task.pendingApproval || approvalBusy || actionBusy) return false;
-  if (!['once', 'always', 'always_pattern', 'always_global', 'deny'].includes(decision)) return false;
+  if (!['once', 'always', 'always_pattern', 'deny'].includes(decision)) return false;
   const isFolderGrant = task.pendingApproval.kind === 'folder_grant';
   const isCommandGrant = task.pendingApproval.kind === 'command_grant';
   const requestedAccess = task.pendingApproval.requestedAccess;
-  const saveGlobalRule = decision === 'always_global';
-  const apiDecision = saveGlobalRule ? 'always' : decision;
-  const pendingSnap = task.pendingApproval;
   approvalBusy = true;
   renderApprovalBanner(task, false);
   try {
-    if (saveGlobalRule && pendingSnap?.tool) {
-      try {
-        const cur = await api('/api/permissions');
-        const rules = Array.isArray(cur?.rules) ? cur.rules.slice() : [];
-        const pattern = pendingSnap.suggestedPattern?.pattern || (typeof pendingSnap.target === 'string' && pendingSnap.target.trim() ? pendingSnap.target.trim().slice(0, 180) : '*');
-        const dup = rules.some(r => r && r.action === 'allow' && r.tool === pendingSnap.tool && (r.pattern || '*') === pattern);
-        if (!dup) {
-          rules.unshift({ action: 'allow', tool: pendingSnap.tool, pattern, reason: 'Saved via Always allow (all chats)' });
-          const updated = await api('/api/permissions', { method: 'PATCH', body: JSON.stringify({ rules }) });
-          if (typeof state === 'object' && state) state.permissions = updated;
-          if (typeof globalPermissionsState !== 'undefined') globalPermissionsState = updated;
-        }
-      } catch {}
-    }
     const res = await api(`/api/tasks/${encodeURIComponent(task.id)}/approval`, {
       method: 'POST',
       body: JSON.stringify({
-        decision: apiDecision,
+        decision,
         approvalId: task.pendingApproval.id,
         argsHash: task.pendingApproval.argsHash,
         resume: true,

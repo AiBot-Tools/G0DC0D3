@@ -918,7 +918,7 @@ function renderTimeline(events, total, task) {
   }
   const lastReplyEvent = conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded && typeof (e.data?.response?.text || e.data?.text) === 'string');
   if (lastReplyEvent && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled') {
-    const turnToolEvents = conversationEvents.slice(activeTurnStartIdx).filter(e => e.type === 'tool.completed' && e.data?.result?.ok !== false);
+    const turnToolEvents = conversationEvents.slice(activeTurnStartIdx).filter(e => e.type === 'tool.completed' && e.data?.status !== 'failed' && e.data?.ok !== false && e.data?.result?.ok !== false);
     const liveUrls = new Map();
     const previewFiles = new Map();
     const PREVIEW_EXT_RE = /\.(?:html?|svg|png|jpe?g|webp|md)$/i;
@@ -926,12 +926,13 @@ function renderTimeline(events, total, task) {
       const name = ev.data?.name || '';
       const args = ev.data?.args || {};
       const res = ev.data?.result || {};
-      if (name === 'process.start' || name === 'browser.open') {
+      if (name === 'process.start' || name === 'process.logs' || name === 'browser.open') {
         const candidates = [res.url, args.url, ...(String(res.stdout || '').match(/https?:\/\/(?:127\.0\.0\.1|localhost):\d+[^\s"'<>)]*/g) || [])].filter(Boolean);
         for (const raw of candidates) {
           try {
             const u = new URL(String(raw));
-            if (['127.0.0.1', 'localhost'].includes(u.hostname) && u.port) {
+            if (['http:', 'https:'].includes(u.protocol) && ['127.0.0.1', 'localhost'].includes(u.hostname)
+                && u.port && !u.username && !u.password && u.origin !== location.origin) {
               liveUrls.set(u.href, `:${u.port}${u.pathname && u.pathname !== '/' ? u.pathname : ''}`);
             }
           } catch {}
@@ -945,8 +946,8 @@ function renderTimeline(events, total, task) {
       }
     }
     const deliverableChips = [
-      ...[...liveUrls.entries()].slice(-2).map(([href, label]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-live-url="${escapeHTML(href)}" title="Open ${escapeHTML(href)} in Live Browser">↗ Open preview · ${escapeHTML(label)}</button>`),
-      ...[...previewFiles.entries()].slice(-2).map(([filePath, base]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-file="${escapeHTML(filePath)}" title="Preview ${escapeHTML(filePath)} in side panel">↗ Preview ${escapeHTML(base)}</button>`),
+      ...[...liveUrls.entries()].slice(-2).map(([href, label]) => `<a class="button button-secondary turn-deliverable-pill" href="${escapeHTML(href)}" target="_blank" rel="noopener noreferrer" title="Open local preview in browser">↗ Open preview · ${escapeHTML(label)}</a>`),
+      ...[...previewFiles.entries()].slice(-2).map(([filePath, base]) => `<button type="button" class="button button-secondary turn-deliverable-pill" data-open-workspace-file="${escapeHTML(filePath)}" title="Preview ${escapeHTML(filePath)} in side panel">↗ Preview ${escapeHTML(base)}</button>`),
     ].slice(0, 3);
     if (deliverableChips.length) {
       messages.__liveRailHtml = (messages.__liveRailHtml || '') + `<div class="turn-deliverable-bar" role="group" aria-label="Try what was built">${deliverableChips.join('')}</div>`;

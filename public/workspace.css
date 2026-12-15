@@ -1542,18 +1542,6 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   border-left: 1px solid color-mix(in srgb, var(--bg) 28%, transparent);
   font-size: .72rem;
 }
-.approval-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 4px;
-  min-width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--bg) 22%, transparent);
-  font: 600 .66rem/1 var(--mono);
-  opacity: .82;
-}
 .approval-more-menu {
   position: absolute;
   left: 0;
@@ -1603,6 +1591,10 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   margin-top: 10px;
 }
 .turn-deliverable-pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: 28px;
   min-height: 28px;
   padding: 0 11px;

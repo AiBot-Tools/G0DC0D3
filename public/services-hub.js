@@ -1137,7 +1137,7 @@ function renderOverseerEdge() {
   if (badge && btn) {
     const s = data?.settings || {};
     const active = Boolean(data?.ready);
-    const blocked = Boolean(s.enabled && s.providerId && !data?.selectedProvider?.allowedByPolicy);
+    const blocked = Boolean(!active && s.enabled && s.providerId && !data?.selectedProvider?.allowedByPolicy);
     const ow = overwatchData || state.overwatch;
     const owAlerts = Number(ow?.alertCount || 0);
     const owUnread = isOverwatchReportUnread(ow?.lastReport);
@@ -1153,7 +1153,7 @@ function renderOverseerEdge() {
       ? `Overseer · ${owAlerts} Overwatch alert${owAlerts === 1 ? '' : 's'} (click to review)`
       : owUnread
         ? 'Overseer · New Overwatch sweep report ready (click to view)'
-        : blocked ? 'Overseer · Blocked by Privacy Gate' : active ? `Overseer · Active (${data?.selectedProvider?.label || 'ready'})` : 'Overseer · Off (click to configure)';
+        : blocked ? 'Overseer · Blocked by Privacy Gate' : active ? `Overseer · Active (${data?.effectiveProvider?.label || data?.selectedProvider?.label || 'ready'})` : 'Overseer · Off (click to configure)';
   }
   const pop = $('#overseer-popover');
   const body = $('#overseer-popover-body');
@@ -1167,7 +1167,7 @@ function renderOverseerEdge() {
   const topRecommended = providers.find(p => p.recommended && p.allowedByPolicy) || providers.find(p => p.allowedByPolicy) || null;
   const isEnabled = Boolean(s.enabled && s.providerId);
   const activeLabel = data.ready
-    ? (data.selectedProvider?.label || s.providerId)
+    ? (data.effectiveProvider?.label || data.selectedProvider?.label || s.providerId)
     : (isEnabled && !data.selectedProvider?.allowedByPolicy ? 'Blocked by Privacy Gate' : 'Idle · zero token cost');
   setText('#overseer-pop-sub', activeLabel);
   const primaryProvider = s.providerId ? (providers.find(p => p.id === s.providerId) || data.selectedProvider || null) : null;

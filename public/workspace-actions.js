@@ -597,7 +597,7 @@ $('#project-popover')?.addEventListener('submit', async event => {
 
 document.addEventListener('click', event => {
   const pop = $('#ultra-popover');
-  if (pop && !pop.classList.contains('hidden') && !pop.contains(event.target) && !event.target.closest('#composer-race')) closeUltraPopover();
+  if (pop && !pop.classList.contains('hidden') && !pop.contains(event.target) && !event.target.closest('#composer-race, #conclave-race-btn')) closeUltraPopover();
   const epop = $('#effort-popover');
   if (epop && !epop.classList.contains('hidden') && !epop.contains(event.target) && !event.target.closest('#composer-effort')) closeEffortPopover();
   const cpop = $('#context-popover');
@@ -652,7 +652,7 @@ document.addEventListener('keydown', event => {
     event.stopPropagation();
     event.stopImmediatePropagation();
     closeUltraPopover();
-    $('#composer-race')?.focus();
+    ($('#conclave-race-btn')?.getClientRects().length ? $('#conclave-race-btn') : $('#ultra-mode-strip'))?.focus();
   }
 });
 $('#composer-connect').addEventListener('click', async () => {
