@@ -959,6 +959,32 @@ test('Live Browser Combo: non-headless launch args, settings persistence, CDP sc
   assert.equal(dockCheck.inlineStyles, 0);
   assert.deepEqual(dockCheck.errors, []);
 
+  // A saved desktop width must fit after a window resize, with either sidebar state.
+  const resize = width => uiPool.sessions.get(sid).send('Emulation.setDeviceMetricsOverride', {
+    width, height: 900, deviceScaleFactor: 1, mobile: false,
+  });
+  const readUi = async expression => JSON.parse((await uiPool.evaluate(sid, { expression })).result);
+  const fits = `document.querySelector('#bl-close').checkVisibility() &&
+    document.querySelector('#bl-close').getBoundingClientRect().right <= innerWidth &&
+    document.querySelector('#browser-dock').getBoundingClientRect().right <= innerWidth`;
+  await readUi(`(() => {
+    document.body.classList.remove('sidebar-collapsed');
+    const grip = document.querySelector('#browser-dock-resizer');
+    for (let i = 0; i < 14; i++) grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    return true;
+  })()`);
+  for (const width of [1440, 901, 390, 1024]) {
+    await resize(width);
+    await waitForBrowserState(uiPool, sid, `innerWidth === ${width} && ${fits}`, 'visible browser controls at ' + width);
+    assert.equal(await readUi("document.querySelector('#browser-dock-resizer').checkVisibility()"), width > 900);
+  }
+  await readUi("document.body.classList.add('sidebar-collapsed'), G0DQol.resetLayout(), true");
+  assert.equal(await readUi("localStorage.getItem('g0dc0d3.browserDockWidth')"), null);
+  const panelWidth = "document.querySelector('#browser-dock').getBoundingClientRect().width";
+  const before = await readUi(panelWidth);
+  await readUi("document.querySelector('#browser-dock-resizer').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))");
+  await waitForBrowserState(uiPool, sid, `${panelWidth} > ${before} && ${fits}`, 'keyboard resize with the sidebar collapsed');
+
   // Close browser session cleanly via API
   const closeRes = await (await fetch(`${root}/api/tasks/${encodeURIComponent(task.id)}/browser/close`, {
     method: 'POST', headers, body: '{}'

@@ -1622,9 +1622,11 @@ body[data-workspace-tab="files"] .todo-strip-wrap {
 }
 @media (max-width: 1180px) and (min-width: 901px) {
   body.sidebar-collapsed.conclave-open .app-shell,
-  body.sidebar-collapsed.browser-open .app-shell,
   body.sidebar-collapsed.visualizer-open .app-shell {
     grid-template-columns: minmax(0, 1fr) minmax(320px, 44vw);
+  }
+  body.sidebar-collapsed.browser-open .app-shell {
+    --browser-default: 44vw;
   }
   body.sidebar-collapsed.artifact-open .app-shell {
     grid-template-columns: minmax(0, 1fr) 6px minmax(320px, 44vw);
