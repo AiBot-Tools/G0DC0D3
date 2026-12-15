@@ -1122,7 +1122,7 @@
     dock.querySelector('#conclave-view-timeline')?.classList.toggle('hidden', activeLens !== 'timeline');
     dock.querySelector('#conclave-view-roster')?.classList.toggle('hidden', activeLens !== 'roster');
     dock.querySelector('#conclave-view-ranks')?.classList.toggle('hidden', activeLens !== 'ranks');
-    if (activeLens === 'roster') loadRoster();
+    if (activeLens === 'roster') loadRoster(true);
     if (activeLens === 'ranks') loadLeaderboard();
     renderAll();
   }
@@ -3412,7 +3412,7 @@
               <option value="" ${!currentEngineVal ? 'selected' : ''}>Auto-Route Best Connected Engine</option>
               ${engines.length ? `<optgroup label="Connected Raw APIs &amp; Stack Models">${engines.map(e => `<option value="api::${esc(e.id)}" ${currentEngineVal === `api::${e.id}` ? 'selected' : ''}>${esc(e.label)} (OVR ${esc(scoreText(e.stats?.overall))})</option>`).join('')}</optgroup>` : ''}
               <optgroup label="External Harnesses (Codex, Claude Code, Antigravity, Hermes, Grok…)">
-                ${harnesses.map(h => `<option value="harness::${esc(h.id)}" ${currentEngineVal === `harness::${h.id}` ? 'selected' : ''}>${esc(h.name)} · ${h.status === 'connected' ? 'Connected' : h.status === 'installed' ? 'CLI Installed' : 'Bridge'} (OVR ${esc(scoreText(h.stats?.overall))})</option>`).join('')}
+                ${harnesses.map(h => `<option value="harness::${esc(h.id)}" ${currentEngineVal === `harness::${h.id}` ? 'selected' : ''}>${esc(h.name)} · ${h.status === 'connected' ? 'Connected' : h.status === 'installed' ? 'Detected' : 'Bridge'} (OVR ${esc(scoreText(h.stats?.overall))})</option>`).join('')}
               </optgroup>
               <option value="custom_cli" ${currentEngineVal === 'custom_cli' ? 'selected' : ''}>Custom Local CLI Harness Bridge…</option>
             </select>

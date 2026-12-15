@@ -266,7 +266,7 @@ export class RuntimeOverseerOpsMixin {
       });
       const xp = computeXpLevel(xpMap?.[ag.slug] || null);
       const engineLabel = cand?.label || (h ? h.name : ag.harnessCommand ? `CLI · ${ag.harnessCommand}` : 'Auto-Route Best Fit');
-      const ready = Boolean(cand) || Boolean(h && (h.status === 'connected' || h.status === 'installed')) || Boolean(!ag.providerId && !ag.harnessId && candidates.length > 0);
+      const ready = Boolean(cand) || Boolean(h && (h.status === 'connected' || h.runnable)) || Boolean(!ag.providerId && !ag.harnessId && candidates.length > 0);
       return { ...ag, resolvedProviderId: resolvedProvId, engineLabel, ready, stats, xp };
     };
 

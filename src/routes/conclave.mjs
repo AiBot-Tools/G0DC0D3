@@ -1,3 +1,5 @@
+import { localHarnessInstalls } from '../provider-connections.mjs';
+import { nativeApps, nativeAvailable } from '../native-session-cli.mjs';
 import { classifyProviderZdr } from '../privacy.mjs';
 import { createConversationTask } from '../workspaces.mjs';
 import { CONCLAVE_WORKFLOWS, resolveConclaveWorkflow } from '../conclave-workflows.mjs';
@@ -13,7 +15,27 @@ function decodeSlugParam(raw) {
   }
 }
 
-export async function handleConclaveRoutes({ req, res, url, readBody, send, runtime, dataDir, loadSelected, publicTask }) {
+export async function handleConclaveRoutes({ req, res, url, readBody, send, runtime, dataDir, loadSelected, publicTask, cliDiscovery, cliConnections }) {
+  if (req.method === 'GET' && url.pathname === '/api/conclave/harnesses') {
+    const installed = await localHarnessInstalls(cliDiscovery);
+    const allowed = runtime._privacyFilteredProviders();
+    const providers = [...runtime.providers.values()];
+    const harnesses = [...nativeApps].map(([kind, name]) => {
+      const id = kind === 'codex' ? 'codex-cli' : kind === 'claude' ? 'claude-code' : kind;
+      const matches = providers.filter(p => p.kind === kind && !p.closed);
+      const permitted = matches.filter(p => allowed.has(p.id));
+      const status = permitted.some(nativeAvailable) ? 'ready'
+        : matches.length && !permitted.length ? 'restricted'
+        : matches.length || (installed[id].cli && cliConnections.cachedReady(id) === false) ? 'unavailable'
+        : installed[id].cli ? 'detected' : installed[id].desktop ? 'desktop' : 'missing';
+      return { id, name, status };
+    });
+    const otherTools = Object.entries({ lms: 'LM Studio', ollama: 'Ollama', hermes: 'Hermes',
+      'grok-cli': 'Grok', 'gemini-cli': 'Gemini CLI', 'copilot-cli': 'GitHub Copilot' })
+      .filter(([id]) => installed[id].cli || installed[id].desktop).map(([, name]) => name);
+    send(res, 200, { harnesses, otherTools });
+    return true;
+  }
   const apps = url.pathname.match(/^\/api\/tasks\/([^/]+)\/conclave\/apps$/);
   if (apps && (req.method === 'GET' || req.method === 'POST')) {
     const id = decodeSlugParam(apps[1]);

@@ -1271,7 +1271,7 @@ async function refreshAcpStatus({ force = false } = {}) {
       const active = Array.isArray(data?.activeSessions) ? data.activeSessions : [];
       listEl.innerHTML = harnesses.map(h => {
         const stateCls = h.installed ? 'is-ready' : 'is-missing';
-        const stateTxt = h.installed ? 'ACP Ready' : 'Not installed';
+        const stateTxt = h.installed ? 'ACP detected' : 'ACP not found';
         const args = Array.isArray(h.args) ? h.args : [];
         return `<div class="acp-harness-chip ${stateCls}" role="listitem">
         <div class="acp-harness-top">

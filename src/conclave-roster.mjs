@@ -187,6 +187,9 @@ export async function detectExternalHarnesses({ providers = new Map(), catalog =
   const liveProviders = [...providers.values()].filter(p => p && p.available !== false && !p.closed && p.kind !== 'scripted');
   const matrix = loadBenchmarkMatrix();
   const out = [];
+  // Providers also depend on this roster. Load discovery after provider initialization.
+  const { localHarnessInstalls } = await import('./provider-connections.mjs');
+  const installs = await localHarnessInstalls({ environment: env, home: env.HOME || os.homedir() });
   for (const h of EXTERNAL_HARNESSES) {
     const matchedProvider = liveProviders.find(p => {
       if (p.id === h.id) return true;
@@ -194,9 +197,12 @@ export async function detectExternalHarnesses({ providers = new Map(), catalog =
       if (h.providerRegex && h.providerRegex.test(`${p.id} ${p.model || ''} ${p.label || ''}`)) return true;
       return false;
     }) || null;
-    let binPath = null;
-    try { binPath = await checkCommandOnPath(h.command, env); } catch {}
-    const status = matchedProvider ? 'connected' : binPath ? 'installed' : 'external';
+    const install = installs[({ antigravity: 'antigravity-cli', grok: 'grok-cli' })[h.id] || h.id];
+    const studio = h.id === 'ollama' && (installs.lms.cli || installs.lms.desktop);
+    // Detecting a desktop bundle or an unsupported CLI never enables a runner.
+    const runnable = Boolean(await checkCommandOnPath(h.command, env));
+    const installed = Boolean(runnable || install?.cli || install?.desktop || studio);
+    const status = matchedProvider ? 'connected' : installed ? 'installed' : 'external';
     const bench = matchBenchmarkEntry(matchedProvider || h.benchmarkProbe, matrix);
     out.push({
       id: h.id,
@@ -205,8 +211,8 @@ export async function detectExternalHarnesses({ providers = new Map(), catalog =
       command: h.command,
       description: h.description,
       status, // 'connected' | 'installed' | 'external'
-      installed: Boolean(binPath),
-      binaryPath: binPath ? path.basename(binPath) : null,
+      installed, runnable,
+      binaryPath: runnable || install?.cli ? h.command : studio && installs.lms.cli ? 'lms' : null,
       providerId: matchedProvider?.id || null,
       providerLabel: matchedProvider?.label || h.benchmarkProbe.label,
       stats: computeAgentStats({
