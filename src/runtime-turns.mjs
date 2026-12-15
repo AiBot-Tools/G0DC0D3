@@ -1053,7 +1053,7 @@ export class RuntimeTurnsMixin {
               const overseer = this._resolveOverseer();
               if (!overseer) {
                 effectiveAction = 'ask';
-                effectiveReason = 'AI Screened mode: enable an Overseer model in Settings → Autonomy & Tuning (or the sidebar Overseer button) for AI risk judging, or confirm manually.';
+                effectiveReason = 'AI Screened mode: enable an Overseer model in Settings → Agent behavior (or the sidebar Overseer button) for AI risk judging, or confirm manually.';
               } else {
                 if (!this._autoPermissionCache) this._autoPermissionCache = new Map();
                 let taskCache = this._autoPermissionCache.get(id);

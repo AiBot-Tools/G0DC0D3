@@ -3310,3 +3310,101 @@ dialog.modal {
   border-color: var(--line-subtle);
   background: var(--panel);
 }
+
+/* Primary settings navigation and progressive disclosure. */
+#settings-section-picker { display: none; }
+#settings-dialog .settings-tabs > [role="tablist"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 4px;
+}
+#settings-dialog .settings-tab-text strong { white-space: normal; overflow-wrap: anywhere; }
+#settings-tab-developer { margin-top: auto; }
+.settings-pane-head h3 { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.settings-pane-head .settings-nav-badge { margin: 0; letter-spacing: normal; }
+.settings-shortcuts { display: flex; gap: .5rem; flex-wrap: wrap; margin-block: .85rem; }
+.settings-pane-head .settings-shortcuts { margin-bottom: 0; }
+.settings-shared-heading {
+  margin: 1.6rem 0 .85rem;
+  color: var(--text-secondary);
+  font-size: .88rem;
+  font-weight: 600;
+}
+.settings-fold { border-top: 1px solid var(--line); }
+.settings-fold > summary {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: .2rem 1rem;
+  cursor: pointer;
+  padding: 1rem .5rem;
+  font-size: .95rem;
+  font-weight: 600;
+  color: var(--text);
+  list-style: none;
+}
+.settings-fold > summary::-webkit-details-marker { display: none; }
+.settings-fold > summary::after {
+  content: '';
+  grid-area: 1 / 2 / 3;
+  width: .42rem;
+  height: .42rem;
+  margin-inline-end: .4rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.settings-fold[open] > summary::after { transform: rotate(45deg); }
+.settings-fold > summary small { grid-column: 1; color: var(--text-secondary); font-size: .82rem; font-weight: 400; }
+.settings-fold > summary:hover, .settings-fold[open] > summary { color: var(--signal); }
+.settings-fold > summary:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+#settings-import-back { margin-bottom: .75rem; }
+
+@media (max-width: 780px) {
+  #settings-dialog .settings-tabs > [role="tablist"], #settings-dialog .settings-scope-pill { display: none; }
+  #settings-dialog .settings-tabs { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; }
+  #settings-dialog .settings-search-box, #settings-dialog .settings-search-box input { width: 100%; min-width: 0; }
+  #settings-section-picker { display: block; min-width: 0; width: 100%; }
+  #settings-dialog .settings-header { gap: .5rem; padding: .65rem .8rem; flex-wrap: wrap; }
+  #settings-dialog .settings-header-actions { margin-inline-start: auto; gap: .4rem; }
+  #settings-dialog .settings-context:not(.hidden) { display: flex; }
+  #settings-dialog .settings-context button { font-size: .78rem; padding-inline: .55rem; }
+  #settings-dialog .settings-pane-head { margin-bottom: .8rem; padding-bottom: .8rem; }
+}
+
+#settings-theme-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); }
+#settings-theme-grid .theme-card { min-width: 0; }
+#settings-theme-grid .theme-swatch { height: 1.3rem; }
+#settings-theme-grid :is(.theme-card-desc, .theme-swatch-tag) { display: none; }
+#settings-dialog .permission-presets { grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); }
+#settings-dialog :is(.mcp-header-actions, .setting-row-controls, .permission-gate-header) { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+#settings-dialog :is(.setting-row, .settings-card, .setting-row > *, .settings-card > *) { min-width: 0; }
+#settings-dialog :is(.settings-card, .setting-row) :is(button, select, input:not([type="checkbox"])) { max-width: 100%; }
+#settings-dialog .settings-search-box input { padding-inline-end: 2.8rem; }
+#settings-dialog .settings-search-box:has(input:not(:placeholder-shown)) kbd { display: none; }
+#settings-dialog .settings-search-box input:not(:placeholder-shown) { padding-inline-end: .55rem; }
+@media (max-width: 780px) {
+  #settings-dialog .settings-search-box input { padding-inline-end: .5rem; }
+  #settings-dialog .settings-tabs { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+  #settings-dialog :is(.settings-card, .permission-gate-section) { padding: .85rem; }
+  #settings-dialog :is(.settings-card-head, .section-header-inline, .settings-card-foot) { flex-wrap: wrap; }
+  #settings-dialog .setting-row:has(> :is(.setting-row-controls, .button, .segmented)) { display: flex; flex-wrap: wrap; gap: .65rem; }
+  #settings-dialog .segmented { flex-wrap: wrap; max-width: 100%; }
+  #settings-dialog :is(.ultra-metacog-btn, .overseer-posture-btn) { overflow-wrap: anywhere; white-space: normal; }
+  #settings-dialog .settings-body { overflow-wrap: anywhere; }
+}
+@media (max-width: 480px) {
+  #settings-dialog .settings-tabs { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); }
+  #settings-section-picker { font-size: .8rem; padding-inline-start: .55rem; }
+  #settings-dialog .subscription-grid { grid-template-columns: minmax(0, 1fr); }
+  #settings-dialog .subscription-card-actions { max-width: 100%; flex-wrap: wrap; }
+  #settings-dialog .mcp-catalog-grid { grid-template-columns: minmax(0, 1fr); }
+  #settings-dialog .settings-body { padding: .85rem; }
+  #settings-dialog .settings-card .button { white-space: normal; }
+  #settings-dialog .settings-header-sub { display: none; }
+  #settings-dialog :is(.settings-card, .settings-card select, .settings-card input) { min-width: 0; }
+  #settings-dialog .settings-tabs input { font-size: .8rem; }
+  #settings-theme-grid { grid-template-columns: 1fr 1fr; }
+  #settings-dialog :is(.settings-header, .settings-header-actions) { gap: .25rem; }
+}

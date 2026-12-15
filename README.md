@@ -69,7 +69,7 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 | Provider privacy | Cloud allowed, secret redaction and zero-retention requests on | Requests depend on provider support. Require eligible routes or choose Local Only. A local endpoint may forward requests. |
 | AI Screened | Optional | A reviewer can receive the goal and proposed tool arguments and approve or decline a call. An unavailable reviewer falls back to manual approval. A matching approval can be reused in that chat for up to ten minutes. |
 
-Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Permissions & Privacy** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
+Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Privacy & access** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
 
 ## What Makes It Different
 
@@ -83,9 +83,9 @@ Global rules apply to chats that inherit them. Check **Run details** for the act
 - **Loops Hub — DreamLab, North Star, Autopilot & Crons**: Unattended overnight **Dreams** across 9 presets with stack-agnostic local hardware discovery (prioritizing loaded models across Ollama, LM Studio, MLX, llama.cpp, vLLM & custom URLs), cloud Dreamer Model selection with stackable `GODMODƎ` + `Ultra-Plinian` toggles, **North Star** git-atomic hill-climbing, **Conversation Autopilot** with **Overseer Twin** synthesis, and zero-dep **Scheduled Jobs & Crons** (`launchd` plist export).
 - **Unified Calm Spine, Voice Dictation 2.0 + MLX-Whisper & Anytime Model Queuing**: Collapsible Calm Spine rail for tools, thinking traces, and Overseer checks; hands-free dictation via native macOS Speech or local **MLX-Whisper**; queue a new model mid-turn without waiting for active runs to finish; structured **Clickable Chat Choices** (`ui.ask`); **Instant Steer**; and **Parallel (sidecar)** interjections.
 - **◈ Visualize Live Sidecar Dashboards**: One click (or `/visualize`) spawns a zero-pollution sidecar generating bespoke interactive HTML/SVG/JS dashboards rendered inside a strict CSP-sandboxed iframe (`sandbox="allow-scripts"`, `connect-src 'none'`) with live `postMessage` telemetry and inline refinement.
-- **HyperTuner Empirical-Bayes Hyperparameter Layer**: Toggleable (`Off / Passive / Active`) optimization layer in `Settings → Autonomy & Tuning` that learns sampling archetypes (`Surgical`, `Focused`, `Balanced`, `Exploratory`, `High Entropy`) per `(model × task domain × reasoning effort)` via 3-level Empirical Bayes shrinkage & Thompson Sampling — strictly clamped to provider limits.
+- **HyperTuner Empirical-Bayes Hyperparameter Layer**: Toggleable (`Off / Passive / Active`) optimization layer in `Settings → Agent behavior` that learns sampling archetypes (`Surgical`, `Focused`, `Balanced`, `Exploratory`, `High Entropy`) per `(model × task domain × reasoning effort)` via 3-level Empirical Bayes shrinkage & Thompson Sampling — strictly clamped to provider limits.
 - **Live Browser 2.0 & Human Takeover**: Watch agents browse and test apps live via CDP screencast + animated click reticles + numbered visual grounding overlays, pause for interactive **Human Takeover** (logins/2FA/manual clicks) with one click, or pop out an isolated non-headless Chromium window.
-- **Brain 2.0 Memory & Full Wire Transparency (`Settings → Developer`)**: Local FTS5 + fuzzy lexical memory with temporal decay, plus inspect/edit/reset every system prompt block, the available tool schemas, **Prefills & Message Shaping** (off by default), and **Live Wire Preview** before a single byte leaves localhost.
+- **Brain 2.0 Memory & Full Wire Transparency (`Settings → Advanced`)**: Local FTS5 + fuzzy lexical memory with temporal decay, plus inspect/edit/reset every system prompt block, the available tool schemas, **Prefills & Message Shaping** (off by default), and **Live Wire Preview** before a single byte leaves localhost.
 - **Persistent ACP v1 Multi-Harness + 5 CLI Subscriptions + 8 Cloud APIs + Local/HF Hub**:
   - **ACP v1 & CLI subscriptions**: Persistent JSON-RPC 2.0 **Agent Client Protocol (ACP)** sessions with OS-sandboxed `terminal/*` & workspace-scoped `fs/*` across **Google Antigravity (`agy`)**, **Codex**, **Claude Code**, **Gemini CLI**, and **GitHub Copilot**.
   - **Direct cloud APIs**: **OpenAI**, **Anthropic**, **xAI (Grok)**, **Google Gemini**, **Meta AI**, **OpenRouter**, **Venice**, and **Nous** — with live catalogs and **Ultra-Plinian** routing & 2–4 model blind-judged arenas.
@@ -98,8 +98,8 @@ Global rules apply to chats that inherit them. Check **Run details** for the act
   <img src="docs/screenshots/godmode-conclave.png" alt="The Conclave — Multi-Engine Constellation Stage" width="88%">
 </p>
 <p align="center">
-  <img src="docs/screenshots/godmode-system-lab.png" alt="Settings → System: Prompt Transparency & Prefill Lab" width="49%">
-  <img src="docs/screenshots/godmode-local-hf.png" alt="Settings → Models: Local & HuggingFace Stack Hub" width="49%">
+  <img src="docs/screenshots/godmode-system-lab.png" alt="Settings → Advanced: Prompt Transparency & Prefill Lab" width="49%">
+  <img src="docs/screenshots/godmode-local-hf.png" alt="Settings → Models & connections: Local & HuggingFace Stack Hub" width="49%">
 </p>
 <p align="center">
   <img src="docs/screenshots/godcode-light.png" alt="GODCODƎ Light Workspace" width="88%">

@@ -610,7 +610,7 @@ export async function applyAdvisorProposal({ proposal, runtime, dataDir, extraSe
       throw Object.assign(new Error('Global System Appendix would exceed the 32 KiB limit.'), { status: 400, code: 'PROMPT_APPEND_LIMIT' });
     }
     runtime.updateTransparency({ prompts: { customAppend: nextText } });
-    return { applied: true, detail: 'Appended rule to Global System Appendix (Settings → Developer).' };
+    return { applied: true, detail: 'Appended rule to Global System Appendix (Settings → Advanced).' };
   }
 
   if (act.type === 'save_skill') {

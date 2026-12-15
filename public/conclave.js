@@ -1032,7 +1032,7 @@
     }
     if (preset === 'arena') {
       if (typeof window.openSettings === 'function') window.openSettings('autonomy', { scrollTo: '#ultra-router-section' });
-      else if (typeof window.toast === 'function') window.toast('Open Settings → Autonomy & Tuning to configure Head-to-Head Conclave.');
+      else if (typeof window.toast === 'function') window.toast('Open Settings → Agent behavior to configure Head-to-Head Conclave.');
     }
   }
 
