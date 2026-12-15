@@ -208,6 +208,11 @@ function humanizeToolStep(event) {
   const durMs = Number(data.durationMs || res.durationMs || 0);
   const durBadge = durMs >= 1000 ? `${(durMs / 1000).toFixed(1)}s` : '';
 
+  if (res.skipped) {
+    const repeated = res.code === 'REPEAT_DETECTED' || res.code === 'DEDUPED_IN_BATCH';
+    const badge = repeated ? 'Duplicate' : res.code === 'PATCH_UNCHANGED' ? 'No change' : res.error?.code === 'CIRCUIT_BREAKER_TRIGGERED' ? 'Loop stopped' : '';
+    return { verb: 'Skipped', target: name, badge, badgeKind: 'muted', isSkipped: true, isErr };
+  }
   if (event?.type === 'evaluation.started') {
     return { verb: 'Verifying', target: 'workspace checks & tests', badge: '', badgeKind: 'accent', isErr: false };
   }
@@ -409,6 +414,13 @@ function humanizeToolStep(event) {
   }
 }
 
+function stepIndicator(step, running = false) {
+  if (running) return ['is-running', '◐'];
+  if (step.isErr) return ['is-err', '!'];
+  if (step.isSkipped) return ['is-skipped', '–'];
+  return step.isRecovery ? ['is-recovery', '↻'] : ['is-ok', '✓'];
+}
+
 function conversationWork(events, openDetails) {
   if (!events.length) return '';
   const key = `work-${events[0].id ?? events[0].seq}`;
@@ -420,7 +432,7 @@ function conversationWork(events, openDetails) {
   ].includes(event.type));
   if (!stepEvents.length) return '';
 
-  const toolDone = events.filter(e => e.type === 'tool.completed');
+  const toolDone = events.filter(e => e.type === 'tool.completed' && !e.data?.result?.skipped);
   const checks = events.filter(e => e.type === 'evaluation.completed').length;
   const recoveryCount = stepEvents.filter(e => ['recovery.started', 'model.switched', 'routing.reframe_retry', 'owner.refusal_reported'].includes(e.type)).length;
   const writes = toolDone.filter(e => ['repo.write', 'repo.patch', 'git.commit'].includes(e.data?.name));
@@ -460,6 +472,7 @@ function conversationWork(events, openDetails) {
     const res = d.result || {};
     const rawKey = `raw-tool-${ev?.id ?? ev?.seq ?? toolName}`;
     const rawDisclosure = `<details class="live-rail-raw" data-disclosure="${escapeHTML(rawKey)}" ${openDetails.has(rawKey) ? 'open' : ''}><summary>Raw payload</summary><pre class="live-rail-peek" tabindex="0">${escapeHTML(pretty(d))}</pre></details>`;
+    if (res.skipped) return rawDisclosure;
     if (toolName === 'repo.read' && typeof res.content === 'string') {
       const filePath = String(res.path || args.path || 'file');
       const ext = filePath.includes('.') ? filePath.split('.').pop().toLowerCase() : '';
@@ -510,8 +523,7 @@ function conversationWork(events, openDetails) {
   const rowsHtml = stepEvents.map((event) => {
     const s = humanizeToolStep(event);
     const stepKey = `step-${event.id ?? event.seq}`;
-    const dotCls = s.isErr ? 'is-err' : (s.isRecovery ? 'is-recovery' : 'is-ok');
-    const dotSym = s.isErr ? '!' : (s.isRecovery ? '↻' : '✓');
+    const [dotCls, dotSym] = stepIndicator(s);
     return `<details class="live-rail-step ${dotCls}" data-disclosure="${escapeHTML(stepKey)}" ${openDetails.has(stepKey) ? 'open' : ''}><summary class="live-rail-row"><span class="live-rail-dot ${dotCls}" aria-hidden="true">${dotSym}</span><span class="live-rail-verb">${escapeHTML(s.verb)}</span><span class="live-rail-target" title="${escapeHTML(s.target)}">${escapeHTML(s.target)}</span>${s.badge ? `<span class="live-rail-badge kind-${escapeHTML(s.badgeKind)}">${escapeHTML(s.badge)}</span>` : ''}</summary>${formatToolPeek(event)}</details>`;
   }).join('');
 
@@ -814,8 +826,7 @@ function renderTimeline(events, total, task) {
       const s = humanizeToolStep(ev);
       const isRun = ev.type.endsWith('.started') && ev.type !== 'recovery.started';
       const stepKey = `step-${ev.id ?? ev.seq}`;
-      const dotCls = isRun ? 'is-running' : (s.isErr ? 'is-err' : (s.isRecovery ? 'is-recovery' : 'is-ok'));
-      const dotSym = isRun ? '◐' : (s.isErr ? '!' : (s.isRecovery ? '↻' : '✓'));
+      const [dotCls, dotSym] = stepIndicator(s, isRun);
       return `<details class="live-rail-step ${dotCls}" data-disclosure="${escapeHTML(stepKey)}" ${openDetails.has(stepKey) ? 'open' : ''}><summary class="live-rail-row"><span class="live-rail-dot ${dotCls}" aria-hidden="true">${dotSym}</span><span class="live-rail-verb">${escapeHTML(s.verb)}</span><span class="live-rail-target" title="${escapeHTML(s.target)}">${escapeHTML(s.target)}</span>${s.badge ? `<span class="live-rail-badge kind-${escapeHTML(s.badgeKind)}">${escapeHTML(s.badge)}</span>` : ''}</summary><pre class="live-rail-peek" tabindex="0" role="region" aria-label="Step details">${escapeHTML(pretty(ev.data ?? {}))}</pre></details>`;
     };
     const liveRecoveryCount = combinedSteps.filter(e => ['recovery.started', 'model.switched', 'routing.reframe_retry', 'owner.refusal_reported'].includes(e.type)).length;
@@ -930,7 +941,7 @@ function renderTimeline(events, total, task) {
   }
   const lastReplyEvent = conversationEvents.findLast(e => e.type === 'model.response' && !e.data?.superseded && typeof (e.data?.response?.text || e.data?.text) === 'string');
   if (lastReplyEvent && !ACTIVE.has(task.status) && !task.draining && task.status !== 'cancelled') {
-    const turnToolEvents = conversationEvents.slice(activeTurnStartIdx).filter(e => e.type === 'tool.completed' && e.data?.status !== 'failed' && e.data?.ok !== false && e.data?.result?.ok !== false);
+    const turnToolEvents = conversationEvents.slice(activeTurnStartIdx).filter(e => e.type === 'tool.completed' && !e.data?.result?.skipped && e.data?.status !== 'failed' && e.data?.ok !== false && e.data?.result?.ok !== false);
     const liveUrls = new Map();
     const previewFiles = new Map();
     const PREVIEW_EXT_RE = /\.(?:html?|svg|png|jpe?g|webp|md)$/i;

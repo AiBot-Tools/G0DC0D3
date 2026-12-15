@@ -690,6 +690,7 @@ export async function auditCompletion({
     '2. Stubs, placeholder functions, "// TODO: implement", or "you can wire up the rest" shortcuts.',
     '3. Unverified claims (claiming tests passed when no check/test command was run or the last check failed).',
     '4. Obvious missing edge cases explicitly called out in constraints.',
+    '5. Cross-check consequential claims against observations. Flag a claimed cause if unaffected cases contradict it. A skipped call, failed check or nonzero exit cannot prove success. Allow explicit uncertainty and later successful repairs.',
     'RULES:',
     '- Approve ("approve") if the deliverable genuinely addresses the request cleanly without material gaps — do NOT nitpick style or invent extra scope.',
     '- Reject ("needs_work") ONLY for concrete, verifiable omissions, broken/untested work, or stub shortcuts.',

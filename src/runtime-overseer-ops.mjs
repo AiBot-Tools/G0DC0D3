@@ -495,7 +495,7 @@ export class RuntimeOverseerOpsMixin {
     for (const op of ops) {
       if (op?.status !== 'succeeded') continue;
       const res = op.result || {};
-      if (res.ok === false) continue;
+      if (res.ok === false || res.skipped) continue;
       if (['repo.write', 'repo.patch', 'repo.move', 'repo.delete'].includes(op.name)) {
         const p = res.path || res.to || op.args?.path || op.args?.to || null;
         if (p) modifiedSet.add(p);
@@ -508,7 +508,11 @@ export class RuntimeOverseerOpsMixin {
     for (const ev of events) {
       if (ev.type === 'tool.completed') {
         const res = ev.data?.result || {};
-        const ok = ev.data?.status !== 'failed' && res.ok !== false;
+        // Transport success alone cannot substantiate an execution or test claim.
+        const ok = ev.data?.status !== 'failed' && res.ok !== false && !res.skipped && !res.isError
+          && !res.timedOut && !res.cancelled && !res.drainUncertain && !res.detachedObserved
+          && (ev.data?.name !== 'process.run' || res.exitCode === 0)
+          && (ev.data?.name !== 'check.run' || res.status === 'pass');
         const p = res.path || res.to || null;
         if (ok && p && ['repo.write', 'repo.patch', 'repo.move', 'repo.delete'].includes(ev.data?.name)) {
           modifiedSet.add(p);
@@ -516,6 +520,9 @@ export class RuntimeOverseerOpsMixin {
         toolTrace.push({
           tool: ev.data?.name || 'tool',
           ok,
+          ...(res.skipped ? { skipped: true, code: res.code || res.error?.code } : {}),
+          ...(Number.isInteger(res.exitCode) ? { exitCode: res.exitCode } : {}),
+          ...(ev.data?.name === 'check.run' ? { status: res.status } : {}),
           ...(p ? { path: p } : {}),
           ...(res.error?.code ? { errorCode: res.error.code, error: String(res.error.message || '').slice(0, 140) } : {})
         });

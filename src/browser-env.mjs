@@ -875,6 +875,7 @@ class CdpSession {
     }
     const val = evaluated?.result?.value || { url: this.lastUrl, title: this.lastTitle, viewport: this.viewport, text: '', truncated: false, elements: [] };
     if (val.error) throw fault(val.error, val.message || 'Snapshot scope is unavailable.');
+    this.dialogOpen = val.dialogOpen;
     this.lastUrl = val.url || this.lastUrl;
     this.lastTitle = val.title || this.lastTitle;
     return {
@@ -1011,6 +1012,7 @@ class CdpSession {
     this.lastBlockedNavError = null;
     const action = String(args.action || '').toLowerCase();
     let actPt = null;
+    let dialogBeforeClick;
     let actLabel = args.ref || args.selector || args.key || action;
     if (action === 'back') {
       await this.send('Runtime.evaluate', { expression: 'history.back()' });
@@ -1062,6 +1064,7 @@ class CdpSession {
       await this.wait(args.waitMs ?? 200);
     } else if (action === 'hover' || action === 'click' || action === 'double_click') {
       const pt = await this.resolveTargetPoint({ ...args, allowDisabled: action === 'hover' });
+      if (action === 'click' && pt.nonSubmitButton) dialogBeforeClick = this.dialogOpen;
       assertActive();
       actPt = { x: Math.round(pt.x), y: Math.round(pt.y) };
       this.lastAction = { action, label: actLabel, x: actPt.x, y: actPt.y, url: this.lastUrl, title: this.lastTitle, time: Date.now() };
@@ -1154,7 +1157,8 @@ class CdpSession {
     const snap = await this.observeAfterAction(outboundOpts, assertActive);
     this.lastAction = { action, label: actLabel, x: actPt?.x ?? null, y: actPt?.y ?? null, url: snap.url, title: snap.title, time: Date.now() };
     this._emit({ type: 'browser.activity', active: true, ...this.lastAction });
-    return { ok: true, action, ...snap };
+    const dialogChanged = typeof dialogBeforeClick === 'boolean' && typeof snap.dialogOpen === 'boolean' && snap.dialogOpen !== dialogBeforeClick;
+    return { ok: true, action, ...snap, ...(dialogChanged ? { dialogChanged: true } : {}) };
   }
 
   async evaluate({ expression }, outboundOpts = null) {

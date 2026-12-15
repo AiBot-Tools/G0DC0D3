@@ -1121,20 +1121,28 @@ export class Broker {
         }
         operation.preHash = preHash;
         operation.postHash = sha256(content);
-        // Preparation failures are known failures: no target rename has been
-        // attempted yet. Persist the intended hashes before preparing the file.
-        this.store.putOperation(operation);
-        this.assertCurrent(taskId, epoch, signal);
-        const recheckScope = await resolveTaskTargetRoot(this.store.requireTask(taskId), call.args.path, { writing: true, dataDir: this.store?.dataDir });
-        this.assertCurrent(taskId, epoch, signal);
-        if (this.store.requireTask(taskId).verification) this.store.updateTask(taskId, current => { current.verification = null; return current; });
-        operation.status = 'dispatching';
-        this.store.putOperation(operation);
-        await applyFileEffect(recheckScope, { op: 'write', data: Buffer.from(content).toString('base64'), mode: previousMode, expectedHash: preHash }, { signal });
-        operation.effectObserved = true;
-        if (this.faultInjector) await this.faultInjector('after_effect', { taskId, operation });
-        const diagnostics = await checkSyntaxDiagnostics(call.args.path, content).catch(() => null);
-        result = { ok: true, path: call.args.path, sha256: operation.postHash, bytes: Buffer.byteLength(content), ...(diagnostics?.length ? { diagnostics } : {}) };
+        if (call.name === 'repo.patch' && operation.postHash === preHash) {
+          // A matched patch may still leave every byte unchanged. Preserve the
+          // current verification and tell the model why there is no new evidence.
+          result = { ok: true, skipped: true, code: 'PATCH_UNCHANGED', path: call.args.path,
+            sha256: preHash, bytes: previous.length,
+            message: 'Patch left the file unchanged. Compare the requested result with the current text before proposing a different edit.' };
+        } else {
+          // Preparation failures are known failures: no target rename has been
+          // attempted yet. Persist the intended hashes before preparing the file.
+          this.store.putOperation(operation);
+          this.assertCurrent(taskId, epoch, signal);
+          const recheckScope = await resolveTaskTargetRoot(this.store.requireTask(taskId), call.args.path, { writing: true, dataDir: this.store?.dataDir });
+          this.assertCurrent(taskId, epoch, signal);
+          if (this.store.requireTask(taskId).verification) this.store.updateTask(taskId, current => { current.verification = null; return current; });
+          operation.status = 'dispatching';
+          this.store.putOperation(operation);
+          await applyFileEffect(recheckScope, { op: 'write', data: Buffer.from(content).toString('base64'), mode: previousMode, expectedHash: preHash }, { signal });
+          operation.effectObserved = true;
+          if (this.faultInjector) await this.faultInjector('after_effect', { taskId, operation });
+          const diagnostics = await checkSyntaxDiagnostics(call.args.path, content).catch(() => null);
+          result = { ok: true, path: call.args.path, sha256: operation.postHash, bytes: Buffer.byteLength(content), ...(diagnostics?.length ? { diagnostics } : {}) };
+        }
       } else if (call.name === 'repo.delete') {
         const targetScope = await resolveTaskTargetRoot(task, call.args.path, { writing: true, dataDir: this.store?.dataDir });
         const inspected = await scopedPath(targetScope.root, targetScope.relPath, { writing: true, withStat: true });

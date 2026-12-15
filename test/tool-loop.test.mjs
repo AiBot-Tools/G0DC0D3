@@ -485,3 +485,67 @@ test('a cached poll cannot slip into a later parallel group without an interveni
   loop.take(poll);
   assert.equal(loop.freshEnd([read('read'), { ...poll, id: 'again' }], 0, 2), 1);
 });
+
+test('dialog transitions preserve batch dedupe, unchanged submits and uncertain dispatches', () => {
+  const call = (id, ref) => ({ name: 'browser.act', args: { action: 'click', ref }, id });
+  const first = new ToolLoop(READ_ONLY_TOOLS, 1);
+  for (const [ref, result] of [
+    ['submit', { ok: true, dialogOpen: false }],
+    ['uncertain', { ok: false, error: { code: 'BROWSER_ELEMENT_OCCLUDED', actionDispatched: true } }],
+    ['dismiss', { ok: true, dialogOpen: false, dialogChanged: true }],
+  ]) {
+    const c = call(ref, ref);
+    assert.equal(first.take(c), null);
+    first.afterEffect(c, result);
+  }
+  const open = call('open', 'new');
+  first.take(open);
+  first.afterEffect(open, { ok: true, dialogOpen: true });
+  assert.equal(first.take(call('again', 'dismiss')).code, 'DEDUPED_IN_BATCH');
+  const next = new ToolLoop(READ_ONLY_TOOLS, 2, [...first.recent.values()]);
+  assert.equal(next.take(call('new-dismiss', 'dismiss')), null);
+  for (const ref of ['submit', 'uncertain']) {
+    assert.equal(next.take(call('again-' + ref, ref)).code, 'REPEAT_DETECTED');
+  }
+  const last = new ToolLoop(READ_ONLY_TOOLS, 3, [...next.recent.values()]);
+  assert.equal(last.take(call('last', 'submit')).error.code, 'CIRCUIT_BREAKER_TRIGGERED');
+});
+
+test('Overseer distinguishes cached actions, failed commands and actual verification', async t => {
+  const { rt, task } = await fixture(t, scripted());
+  for (const [name, result] of [
+    ['repo.write', { skipped: true, code: 'REPEAT_DETECTED', path: 'ghost.txt' }],
+    ['process.run', { exitCode: 1 }], ['check.run', { status: 'unknown' }],
+    ['process.run', { exitCode: 0, timedOut: true }], ['process.run', { exitCode: null }],
+    ['process.run', { exitCode: 0 }], ['check.run', { status: 'pass' }],
+  ]) rt.store.appendEvent(task.id, 'tool.completed', { name, status: 'succeeded', result: { ok: true, ...result } });
+  const { recentToolTrace: trace, modifiedFiles } = rt._overseerEvidence(task.id, task);
+  assert.deepEqual(trace.map(r => r.ok), [false, false, false, false, false, true, true]);
+  assert.equal(trace[0].skipped, true);
+  assert.equal(trace[1].exitCode, 1);
+  assert.equal(trace[2].status, 'unknown');
+  assert.ok(!modifiedFiles.includes('ghost.txt'));
+});
+
+test('an unchanged patch preserves the file and verification, and a corrected edit still runs', async t => {
+  const { rt, task, workspace } = await fixture(t, scripted());
+  const file = path.join(workspace, 'notes.txt');
+  const before = await fs.stat(file);
+  rt.store.updateTask(task.id, current => {
+    current.status = 'running';
+    current.verification = { status: 'pass', snapshotHash: 'a'.repeat(64) };
+    return current;
+  });
+  const patch = (id, newText) => rt.broker.execute(task.id, {
+    name: 'repo.patch', id, args: { path: 'notes.txt', edits: [{ oldText: 'original', newText }] },
+  }, { epoch: task.epoch });
+  const skipped = await patch('same', 'original');
+  assert.equal(skipped.code, 'PATCH_UNCHANGED');
+  assert.equal(skipped.skipped, true);
+  assert.equal((await fs.stat(file)).ino, before.ino);
+  assert.equal(rt.getTask(task.id).verification.status, 'pass');
+  assert.deepEqual(rt._overseerEvidence(task.id, task).modifiedFiles, []);
+  assert.equal((await patch('different', 'updated')).ok, true);
+  assert.equal(await fs.readFile(file, 'utf8'), 'updated');
+  assert.equal(rt.getTask(task.id).verification, null);
+});
