@@ -38,8 +38,9 @@ function decodeText(bytes) {
   try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
   catch { return null; }
 }
-const protectedComponents = new Set(['.git', '.g0dc0d3', '.claude', '.opencode', 'node_modules']);
-const excluded = new Set([...protectedComponents, 'dist', 'build', 'target', 'coverage', '__pycache__', '.venv', 'venv', '.next', '.cache', '.pytest_cache']);
+const protectedComponents = new Set(['.git', '.g0dc0d3', '.claude', '.opencode']);
+const writeProtectedComponents = new Set([...protectedComponents, 'node_modules']);
+const excluded = new Set([...writeProtectedComponents, 'dist', 'build', 'target', 'coverage', '__pycache__', '.venv', 'venv', '.next', '.cache', '.pytest_cache']);
 const error = (code, message) => Object.assign(new Error(message), { code });
 const activeStates = new Set(['running', 'recovering', 'verifying']);
 export const READ_ONLY_TOOLS = new Set(['repo.list', 'repo.read', 'repo.search', 'repo.glob', 'repo.symbols', 'git.diff', 'git.log', 'task.history', 'memory.search', 'memory.recall_chats', 'web.fetch', 'web.search', 'browser.snapshot', 'browser.screenshot', 'process.logs', 'mcp.list']);
@@ -295,9 +296,10 @@ export async function scopedPath(workspace, relative, { writing = false, withSta
   if (!cleaned || cleaned === '.') throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
   const components = cleaned.split('/').filter(part => part !== '.');
   if (!components.length) throw error('PATH_DENIED', 'Path points to a directory root, not a file. Specify a file path or use repo.glob / repo.search.');
+  const blocked = writing ? writeProtectedComponents : protectedComponents;
   const badPart = components.find(part => {
     const lower = part.toLowerCase();
-    return !part || part === '..' || protectedComponents.has(lower) || lower.startsWith('.g0d-write-');
+    return !part || part === '..' || blocked.has(lower) || lower.startsWith('.g0d-write-');
   });
   if (badPart !== undefined) throw error('PATH_DENIED', `Path component "${badPart}" is protected or traverses outside the workspace.`);
   const root = await fs.realpath(workspace);
