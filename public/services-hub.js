@@ -1499,7 +1499,7 @@ function renderOverwatchPanelHtml() {
   const recLabel = ow?.recommendedSweepLabel || ow?.resolvedSweepLabel || 'Best flagship';
   const curSweepId = s.sweepProviderId || '';
   const sweepModelOpts = [
-    `<option value="" ${!curSweepId ? 'selected' : ''}>Auto · ${escapeHTML(recLabel)} (recommended)</option>`,
+    `<option value="" ${!curSweepId ? 'selected' : ''}>Auto · ${escapeHTML(recLabel)}</option>`,
     ...sweepModels.map(m => `<option value="${escapeHTML(m.id)}" ${m.id === curSweepId ? 'selected' : ''}>${escapeHTML(m.label || m.model || m.id)}</option>`),
     ...(curSweepId && !sweepModels.some(m => m.id === curSweepId) ? [`<option value="${escapeHTML(curSweepId)}" selected>${escapeHTML(curSweepId)}</option>`] : []),
   ].join('');
@@ -1669,7 +1669,7 @@ function renderOverseerSection() {
     ...providers.map(p => `<option value="${escapeHTML(p.id)}" ${p.id === s.providerId ? 'selected' : ''}>${escapeHTML(optionLabel(p))}</option>`)
   ].join('');
   const backupOptions = [
-    '<option value="">Auto (next uncensored / open-weight model)</option>',
+    '<option value="" title="Next uncensored or open-weight model">Auto · Next eligible model</option>',
     ...providers.filter(p => p.id !== s.providerId).map(p => `<option value="${escapeHTML(p.id)}" ${p.id === s.backupProviderId ? 'selected' : ''}>${escapeHTML(optionLabel(p))}</option>`)
   ].join('');
   const topRecommended = providers.find(p => p.recommended && p.allowedByPolicy) || null;

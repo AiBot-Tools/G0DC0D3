@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createApp } from '../src/server.mjs';
+import { waitFor } from './helpers/wait-for.mjs';
 import {
   collectHumanDirectives,
   normalizeCustomPersonas,
@@ -420,10 +421,13 @@ test('Push-Audit E1, E3, E4, E5: Crash/Budget Resume, partial-round dedup, and a
       recordUserMessage: true,
       signal: ac.signal,
     }).catch(() => null);
-    for (let i = 0; i < 100 && (exploreCalls < 1 || reviewerCalls < 1); i++) await new Promise(r => setTimeout(r, 15));
-    await new Promise(r => setTimeout(r, 35)); // let Explore checkpoint its completion
-    ac.abort();
-    await pE3;
+    try {
+      await waitFor(() => reviewerCalls > 0 && app.runtime.getTask(tE3.id).conclaveState?.blackboard?.some(entry => entry.ok),
+        'Explore checkpoint while Reviewer is still working');
+    } finally {
+      ac.abort();
+      await pE3;
+    }
     assert.equal(exploreCalls, 1);
 
     // E1: Simulate server crash leaving durable conclaveState.status === 'running' while task is 'paused'

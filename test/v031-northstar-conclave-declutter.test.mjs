@@ -22,7 +22,7 @@ async function withTempDir(fn) {
   finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
 
-test('v0.3.1 Phase 1 Declutter: 7-tab Settings consolidation, aliases, unified catalog & zero inline style=', async () => {
+test('v0.3.1 Phase 1 Declutter: Settings consolidation, aliases, unified catalog & zero inline style=', async () => {
   const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
   const [settingsJs, indexHtml, conclaveJs, northstarJs, appJs] = await Promise.all([
     readSettingsBundleJs(),
@@ -32,9 +32,9 @@ test('v0.3.1 Phase 1 Declutter: 7-tab Settings consolidation, aliases, unified c
     readAppBundleJs(),
   ]);
 
-  // Top-level Settings panes (consolidated + Import History)
+  // Five primary settings panes plus Advanced. Import is a child page and Loops owns schedules.
   const paneIds = [...settingsJs.matchAll(/<section id="settings-pane-([a-z]+)" role="tabpanel"/g)].map(m => m[1]);
-  assert.deepEqual(paneIds, ['general', 'models', 'autonomy', 'tools', 'schedules', 'developer', 'memory', 'import']);
+  assert.deepEqual(paneIds, ['general', 'models', 'autonomy', 'tools', 'developer', 'memory']);
 
   // All legacy aliases resolve cleanly
   for (const legacy of ['notifications', 'shortcuts', 'hypertuner', 'recovery', 'prompts', 'migrate', 'privacy', 'system', 'advanced']) {

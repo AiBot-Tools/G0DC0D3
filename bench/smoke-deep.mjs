@@ -1427,11 +1427,16 @@ try {
           document.getAnimations().forEach(a => { try { a.finish(); } catch {} });
           const dlg = document.getElementById('settings-dialog'), r = dlg.getBoundingClientRect();
           const body = dlg.querySelector('.settings-body');
-          const tab = dlg.querySelector('[role="tab"][aria-selected="true"]'), nav = dlg.querySelector('.settings-tabs');
-          const tr = tab.getBoundingClientRect(), nr = nav.getBoundingClientRect();
+          const nav = dlg.querySelector('.settings-tabs');
+          const picker = document.getElementById('settings-section-picker');
+          const selected = nav.querySelector('[role="tab"][aria-selected="true"]');
+          const control = picker.checkVisibility() ? picker : selected;
+          const tr = control.getBoundingClientRect(), nr = nav.getBoundingClientRect();
+          const panel = document.getElementById('settings-pane-' + picker.value);
           return { open: dlg.open, fits: r.left >= -2 && r.top >= -2 && r.right <= innerWidth + 2 && r.bottom <= innerHeight + 2,
             usableHeight: body.clientHeight, overflow: body.scrollWidth - body.clientWidth,
-            selectedVisible: tr.left >= nr.left - 2 && tr.right <= nr.right + 2 };
+            selectedVisible: tr.width > 0 && tr.height > 0 && tr.left >= nr.left - 2 && tr.right <= nr.right + 2
+              && selected.dataset.settingsTab === picker.value && panel.checkVisibility() };
         })())` })).result);
         assert.equal(layout.open && layout.fits, true, `${pane} settings must fit at 200% equivalent zoom`);
         assert.ok(layout.usableHeight >= 150, `${pane}: navigation consumed the content area (${layout.usableHeight}px left)`);
@@ -1753,6 +1758,9 @@ try {
         document.querySelector('[data-settings-tab="autonomy"]')?.click();
         const chk = document.querySelector('#settings-autopilot-default-twin');
         if (!chk) return { ok: false, dlgOpen, reason: 'missing checkbox' };
+        const group = chk.closest('details.settings-fold');
+        if (group && !group.open) group.querySelector('summary').click();
+        if (!chk.checkVisibility()) return { ok: false, dlgOpen, reason: 'hidden checkbox' };
         const before = chk.checked;
         chk.click();
         return { ok: dlgOpen, dlgOpen, before };

@@ -11,30 +11,19 @@ const SETTINGS_ICONS = {
   tools: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2.5 6 2.8v4.8c0 3.8-2.6 6.3-6 7.4-3.4-1.1-6-3.6-6-7.4V5.3z"/></svg>',
   developer: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 7 3.5 10l3 3M13.5 7l3 3-3 3M11.2 5l-2.4 10"/></svg>',
 };
-const SETTINGS_GROUPS = [
-  {
-    label: 'Workspace & AI',
-    tabs: [
-      { id: 'general', label: 'General', hint: 'Themes, workflow, sounds & updates', badgeId: 'settings-badge-general' },
-      { id: 'models', label: 'Models', hint: 'API keys, CLI logins, local stacks & catalog', badgeId: 'settings-badge-models' },
-      { id: 'autonomy', label: 'Autonomy & Tuning', hint: 'GODMODƎ recovery, routing, Conclave, Overseer & HyperTuner', badgeId: 'settings-badge-autonomy' },
-      { id: 'memory', label: 'Instructions & Skills', hint: 'Global rules, memory, /skills & !commands' },
-      { id: 'import', label: 'Import History', hint: 'Migrate chats from Claude Code, Codex, Antigravity, Gemini & exports', badgeId: 'settings-badge-import' },
-    ],
-  },
-  {
-    label: 'Operations & Safety',
-    tabs: [
-      { id: 'schedules', label: 'Loops ↗', hint: 'Autopilot, schedules, Dreams & North Star', badgeId: 'settings-badge-schedules' },
-      { id: 'tools', label: 'Permissions & Privacy', hint: 'Permissions, shell, hooks, ZDR & local endpoints', badgeId: 'settings-badge-tools' },
-      { id: 'developer', label: 'Developer', hint: 'System prompts, tool schemas, prefills & diagnostics', badgeId: 'settings-badge-developer' },
-    ],
-  },
+const SETTINGS_TABS = [
+  { id: 'general', label: 'General', hint: 'Appearance, themes, sound packs, updates and keyboard shortcuts' },
+  { id: 'models', label: 'Models & connections', hint: 'API keys, CLI accounts, local models, Hugging Face and the catalog' },
+  { id: 'autonomy', label: 'Agent behavior', legacy: 'Autonomy & Tuning', hint: 'Godmode recovery, routing, Conclave, Overseer and HyperTuner' },
+  { id: 'tools', label: 'Privacy & access', legacy: 'Permissions & Privacy', hint: 'Approvals, permissions, shell, browser, MCP, ZDR and data controls' },
+  { id: 'memory', label: 'Memory & instructions', legacy: 'Instructions & Skills', hint: 'Personal rules, memory, skills, commands and history import' },
+  { id: 'developer', label: 'Advanced', hint: 'Developer tools, system prompts, tool schemas, backups and diagnostics' },
 ];
 const SETTINGS_TAB_ALIASES = Object.freeze({
   notifications: { pane: 'general', scrollTo: '#settings-section-notifications' },
   shortcuts: { pane: 'general', scrollTo: '#settings-section-shortcuts' },
   hypertuner: { pane: 'autonomy', scrollTo: '#hypertuner-card' },
+  overseer: { pane: 'autonomy', scrollTo: '#overseer-section' },
   overwatch: { pane: 'autonomy', scrollTo: '#overwatch-panel' },
   advisor: { pane: 'autonomy', scrollTo: '#advisor-panel' },
   recovery: { pane: 'autonomy', scrollTo: '#settings-section-recovery' },
@@ -44,12 +33,11 @@ const SETTINGS_TAB_ALIASES = Object.freeze({
   system: { pane: 'developer', scrollTo: '#settings-section-system' },
   advanced: { pane: 'developer', scrollTo: '#settings-section-advanced' },
 });
-const SETTINGS_TABS = SETTINGS_GROUPS.flatMap(g => g.tabs);
 document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" class="modal settings-modal" aria-labelledby="settings-title">
   <header class="modal-header settings-header">
     <div class="settings-header-copy">
       <h2 id="settings-title">Settings</h2>
-      <p class="settings-header-sub">Changes save automatically on this device.</p>
+      <p class="settings-header-sub">Preferences for this device</p>
     </div>
     <div class="settings-header-actions">
       <div class="settings-context hidden" id="settings-context-bar">
@@ -63,40 +51,38 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
   <nav class="settings-tabs" aria-label="Settings categories">
     <div class="settings-search-box">
       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
-      <input type="search" id="settings-global-search" placeholder="Search settings…" aria-label="Search all settings" autocomplete="off" spellcheck="false">
+      <input type="search" id="settings-global-search" placeholder="Search…" aria-label="Search all settings" autocomplete="off" spellcheck="false">
       <kbd aria-hidden="true">⌘F</kbd>
     </div>
-    <div role="tablist" aria-label="Settings sections">
-    ${SETTINGS_GROUPS.map((group, gIdx) => `<div class="settings-nav-group" role="presentation"><span class="settings-nav-group-label" role="presentation">${group.label}</span>${group.tabs.map((tab, tIdx) => {
-      const first = gIdx === 0 && tIdx === 0;
-      return `<button type="button" role="tab" id="settings-tab-${tab.id}" aria-controls="settings-pane-${tab.id}" aria-selected="${first}" tabindex="${first ? 0 : -1}" data-settings-tab="${tab.id}" title="${tab.hint}"><span class="settings-tab-icon" aria-hidden="true">${SETTINGS_ICONS[tab.id] || ''}</span><span class="settings-tab-text"><strong>${tab.label}</strong></span>${tab.badgeId ? `<span class="settings-nav-badge hidden" id="${tab.badgeId}"></span>` : ''}</button>`;
-    }).join('')}</div>`).join('')}
+    <select id="settings-section-picker" aria-label="Settings section">
+      ${SETTINGS_TABS.map(tab => `<option value="${tab.id}">${tab.label}</option>`).join('')}
+    </select>
+    <div role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+      ${SETTINGS_TABS.map((tab, i) => `<button type="button" role="tab" id="settings-tab-${tab.id}" aria-controls="settings-pane-${tab.id}" aria-selected="${i === 0}" tabindex="${i ? -1 : 0}" data-settings-tab="${tab.id}" title="${tab.hint}">
+        <span class="settings-tab-icon" aria-hidden="true">${SETTINGS_ICONS[tab.id]}</span>
+        <span class="settings-tab-text"><strong>${tab.label}</strong></span>
+      </button>`).join('')}
     </div>
   </nav>
   <div class="settings-body">
     <section id="settings-search-results" class="settings-search-results hidden" aria-label="Matching settings"></section>
     <section id="settings-pane-general" role="tabpanel" aria-labelledby="settings-tab-general">
       <header class="settings-pane-head">
-        <h3>General</h3>
-        <p>Personalize appearance, reading comfort, everyday shortcuts, and audio alerts on this device.</p>
+        <h3>General <span class="settings-nav-badge hidden" id="settings-badge-general"></span></h3>
+        <p>Appearance, typing, sounds and updates on this device.</p>
       </header>
 
       <div class="settings-card">
-        <div class="settings-card-head">
-          <h4>Appearance &amp; Style</h4>
-          <p>Visual theme, reading size, and response tone.</p>
-        </div>
         <div class="settings-theme-block">
           <div class="settings-theme-head"><h3>Theme</h3><span id="settings-theme-active">Obsidian</span></div>
           <div id="settings-theme-grid" class="theme-gallery-grid theme-gallery-compact" role="group" aria-label="Theme gallery"></div>
         </div>
         <fieldset class="setting-row plain-fieldset"><legend class="visually-hidden">Text size</legend><div><h3>Text size</h3><p>Adjusts reading size across the app on this device.</p></div><div class="segmented">${choice('settings-text-size','comfortable','Default')}${choice('settings-text-size','large','Larger')}${choice('settings-text-size','extra-large','Largest')}</div></fieldset>
-        <fieldset class="setting-row plain-fieldset"><legend class="visually-hidden">Personality</legend><div><h3>Assistant personality</h3><p><strong>Sovereign</strong> is high-agency, first-principles, and direct; <strong>Surgical</strong> keeps replies minimal, exact, and structured.</p></div><div class="segmented">${choice('settings-persona','plinian','Sovereign')}${choice('settings-persona','focused','Surgical')}</div></fieldset>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-head">
-          <h4>Quality of Life &amp; Workflow</h4>
+          <h4>Typing &amp; previews</h4>
           <p>Everyday composer behavior, live preview canvas, diff viewer, and subtle completion alerts.</p>
         </div>
         <fieldset class="setting-row plain-fieldset"><legend class="visually-hidden">Send message shortcut</legend><div><h3>Send message shortcut</h3><p>Choose whether <strong>Enter</strong> sends immediately or inserts a newline (so <strong>⌘/Ctrl+Enter</strong> sends).</p></div><div class="segmented">${choice('qol-send-key','enter','Enter')}${choice('qol-send-key','mod_enter','⌘ / Ctrl + Enter')}</div></fieldset>
@@ -109,7 +95,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
 
       <div class="settings-card">
         <div class="settings-card-head">
-          <h4>Getting Started &amp; Setup</h4>
+          <h4>Setup &amp; tour</h4>
           <p>Quickly revisit first-run connections or take the interactive walkthrough.</p>
         </div>
         <div class="setting-row"><div><h3>Inference connections &amp; permissions</h3><p>Change approvals, Shell, web tools, memory and provider access. Review connections.</p></div><button type="button" class="button button-secondary" data-open-setup>Review setup</button></div>
@@ -258,16 +244,16 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
 
     <section id="settings-pane-models" role="tabpanel" aria-labelledby="settings-tab-models" hidden>
       <header class="settings-pane-head">
-        <h3>Models &amp; APIs</h3>
-        <p>Connect CLI subscriptions, cloud API keys, or local &amp; HuggingFace stacks, then search and pin models from one unified catalog.</p>
+        <h3>Models &amp; connections <span class="settings-nav-badge hidden" id="settings-badge-models"></span></h3>
+        <p>Connections are shared across chats. Pick a model for this chat or change the default.</p>
       </header>
       <div class="transparency-subtabs models-subtabs" role="tablist" aria-label="Models sections">
-        <button type="button" class="transparency-subtab active" data-models-subtab="connections" role="tab" aria-selected="true">Connections &amp; Keys</button>
+        <button type="button" class="transparency-subtab active" data-models-subtab="connections" role="tab" aria-selected="true">Connections</button>
         <button type="button" class="transparency-subtab" data-models-subtab="catalog" role="tab" aria-selected="false">Catalog</button>
       </div>
       <div id="unified-catalog-bar" class="settings-card unified-catalog-bar hidden" aria-label="Unified model catalog filter">
         <div class="unified-catalog-top">
-          <input type="search" id="unified-catalog-search" placeholder="Search all connected catalogs (e.g. claude, neon, gpt-5.4, deepseek, abliterated)…" aria-label="Search all connected catalogs" autocomplete="off" spellcheck="false">
+          <input type="search" id="unified-catalog-search" placeholder="Search all connected models…" aria-label="Search all connected catalogs" autocomplete="off" spellcheck="false">
         </div>
         <div id="unified-catalog-pills" class="transparency-cat-pills" role="group" aria-label="Filter catalog by provider"></div>
       </div>
@@ -275,19 +261,16 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
 
     <section id="settings-pane-autonomy" role="tabpanel" aria-labelledby="settings-tab-autonomy" hidden>
       <header class="settings-pane-head">
-        <h3>Autonomy, Routing &amp; Tuning</h3>
-        <p>Unified control over GODMODƎ automatic recovery, HyperTuner sampling, Ultra-Plinian routing, Conclave races, and Overseer.</p>
+        <h3>Agent behavior <span class="settings-nav-badge hidden" id="settings-badge-autonomy"></span></h3>
+        <p>Choose how the agent recovers, picks a model and reviews its work.</p>
       </header>
       <div id="settings-section-recovery" class="settings-card">
-        <div class="settings-card-head">
-          <h4>Automatic Recovery (GODMODƎ)</h4>
-          <p>When a model declines, times out, or stalls, GODMODƎ automatically retries or switches to a working fallback model.</p>
-        </div>
-        <div class="setting-row ultra-setting"><div><h3>GODMODƎ recovery</h3><p>Enable automatic retry &amp; model failover for this route.</p></div><button type="button" id="settings-ultra" class="setting-switch" role="switch" aria-label="GODMODƎ recovery" aria-checked="true"><span>On</span></button></div>
+        <div class="setting-row ultra-setting"><div><h3>GODMODƎ recovery</h3><p>Retry or switch models if the current one declines or stalls.</p></div><button type="button" id="settings-ultra" class="setting-switch" role="switch" aria-label="GODMODƎ recovery" aria-checked="true"><span>On</span></button></div>
         <p id="settings-recovery-state" class="recovery-readout" role="status"></p>
         <div class="setting-row"><label for="settings-return">Return to preferred model<small>Switch back to your primary model once a fallback gets the task moving.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-return" data-policy="returnToPrimary"></div>
         <div class="setting-row"><label for="settings-sticky-refusal">Stick with working model after decline<small>Keep using the model that helped until it fails, instead of bouncing back to one that just declined.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-sticky-refusal" data-policy="stickyOnRefusal"></div>
         <div class="setting-row"><label for="settings-learning">Learn from outcomes<small>Remember which models succeed best for different tasks — stored locally on this device only.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-learning" data-policy="learning"></div>
+        <fieldset class="setting-row plain-fieldset"><legend class="visually-hidden">Personality</legend><div><h3>Assistant personality</h3><p><strong>Sovereign</strong> is high-agency, first-principles, and direct; <strong>Surgical</strong> keeps replies minimal, exact, and structured.</p></div><div class="segmented">${choice('settings-persona','plinian','Sovereign')}${choice('settings-persona','focused','Surgical')}</div></fieldset>
         <details class="settings-disclosure">
           <summary>Advanced recovery limits, timeouts &amp; strategies</summary>
           <div class="settings-limits">
@@ -312,14 +295,20 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
 
     <section id="settings-pane-tools" role="tabpanel" aria-labelledby="settings-tab-tools" hidden>
       <header class="settings-pane-head">
-        <h3>Permissions &amp; Privacy</h3>
-        <p>Control what actions the AI can run locally and where your prompts are allowed to travel (zero telemetry, ZDR, and local endpoints).</p>
+        <h3>Privacy &amp; access <span class="settings-nav-badge hidden" id="settings-badge-tools"></span></h3>
+        <p>Choose when tools can act and when they need your approval.</p>
       </header>
 
+      <div class="settings-shortcuts" aria-label="Jump to access settings">
+        <button type="button" class="button button-secondary" data-settings-jump="settings-section-privacy">Privacy</button>
+        <button type="button" class="button button-secondary" data-settings-jump="settings-execution">Shell</button>
+        <button type="button" class="button button-secondary" data-settings-jump="browser-settings-card">Browser</button>
+        <button type="button" class="button button-secondary" data-settings-jump="mcp-registry-section">MCP</button>
+      </div>
       <section class="settings-card permission-gate-section" id="permission-gate-section">
         <div class="permission-gate-header">
           <div>
-            <h4>Permission Gate</h4>
+            <h4>Tool approvals</h4>
             <p class="field-help" id="permission-gate-scope-note">Pick a preset below to decide whether tools run automatically or pause for your approval.</p>
           </div>
           <span class="meta-chip" id="permission-gate-badge">Ask Shell &amp; Deletes</span>
@@ -364,7 +353,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       <div class="settings-card" id="browser-settings-card">
         <div class="permission-gate-header">
           <div>
-            <h4>Agent Browser &amp; Live Viewer</h4>
+            <h4>Browser &amp; live view</h4>
             <p class="field-help">Watch agents test your apps in real time inside the dock or pop out a real isolated Chromium window (never touches your personal Chrome profile).</p>
           </div>
           <span class="meta-chip" id="browser-chromium-badge">Checking…</span>
@@ -391,7 +380,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       <section class="settings-card hooks-section" id="hooks-section">
         <div class="permission-gate-header">
           <div>
-            <h4>Deterministic Lifecycle Hooks</h4>
+            <h4>Project hooks</h4>
             <p class="field-help">Optional local scripts in <code>.g0dc0d3/hooks.json</code> that run automatically before (<code>PreToolUse</code>) or after (<code>PostToolUse</code>) any tool call. Returning exit code <code>2</code> blocks the call.</p>
           </div>
           <span class="meta-chip" id="hooks-count-badge">0 hooks</span>
@@ -402,7 +391,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       <section class="settings-card mcp-registry-section" id="mcp-registry-section">
         <div class="permission-gate-header">
           <div>
-            <h4>1-Click MCP Server Registry &amp; Discovery</h4>
+            <h4>MCP servers</h4>
             <p class="field-help">Connect local stdio MCP servers (Filesystem, Git, GitHub, SQLite, Postgres, Playwright, Context7) or auto-import existing configs from Claude Code &amp; Cursor.</p>
           </div>
           <div class="mcp-header-actions">
@@ -416,6 +405,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <p id="mcp-feedback" class="field-help" role="status" aria-live="polite"></p>
       </section>
       <div id="settings-section-privacy" class="settings-subsection">
+        <h4 class="settings-shared-heading">Privacy · All chats</h4>
         <div class="privacy-hero" role="status">
           <div class="privacy-hero-head">
             <span class="zdr-badge zdr-local">ZERO TELEMETRY</span>
@@ -426,7 +416,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <section class="settings-card security-profile-card" id="security-profile-card">
           <div class="permission-gate-header">
             <div>
-              <h4>Security Posture &amp; Lockdown Mode</h4>
+              <h4>Security presets</h4>
               <p class="field-help">Presets for provider routing, secret scrubbing, permission gates, target scope, and local memory controls.</p>
             </div>
             <span class="meta-chip" id="security-profile-badge">Standard</span>
@@ -466,7 +456,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         </section>
         <section class="settings-card privacy-controls-section">
           <div class="settings-card-head">
-            <h4>Zero Data Retention (ZDR) &amp; Local Endpoint Controls</h4>
+            <h4>Model access &amp; retention</h4>
             <p>Control where prompts are allowed to travel and whether API keys or secrets are scrubbed first.</p>
             <p id="private-mode-status" hidden>Private mode is on. Only Venice Private and Godmode’s built-in engine are eligible. Use the shield in the top bar to change this.</p>
           </div>
@@ -490,7 +480,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       </div>
     </section>
 
-    <section id="settings-pane-schedules" role="tabpanel" aria-labelledby="settings-tab-schedules" hidden>
+    <section id="settings-pane-schedules" aria-label="Schedules" hidden>
       <header class="settings-pane-head">
         <h3>Schedules &amp; Autonomous Runs</h3>
         <p>Launch multi-hour <strong>North Star AutoResearch</strong> hill-climbs or recurring <strong>GODMODƎ</strong> / <strong>GODCODƎ</strong> scheduled crons in your local timezone.</p>
@@ -600,7 +590,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
 
     <section id="settings-pane-developer" role="tabpanel" aria-labelledby="settings-tab-developer" hidden>
       <header class="settings-pane-head">
-        <h3>Developer Lab &amp; Diagnostics</h3>
+        <h3>Advanced <span class="settings-nav-badge hidden" id="settings-badge-developer"></span></h3>
         <p>Wire-level prompt &amp; tool schema transparency, prefill experiments, config export, storage resets, and offline harness diagnostics.</p>
       </header>
       <div id="settings-section-system" class="settings-subsection">
@@ -611,7 +601,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
               <span class="zdr-badge zdr-local">OPEN WIRE TRANSPARENCY</span>
               <span class="meta-chip" id="transparency-summary-badge">All defaults active</span>
             </div>
-            <h4>Nothing hidden behind the curtain</h4>
+            <h4>Prompts &amp; tools</h4>
           </div>
           <button type="button" class="button button-quiet" id="transparency-reset-all">Reset all defaults</button>
         </div>
@@ -749,7 +739,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
               <h3>Harness Diagnostics</h3>
               <p>Run offline scripted fault-injection self-tests against the local controller and fixture suite. Live models are not called.</p>
             </div>
-            <button type="button" class="button button-secondary" id="benchmark-open">Open Harness Diagnostics</button>
+            <button type="button" class="button button-secondary" id="benchmark-open">Open diagnostics</button>
           </div>
         </section>
 
@@ -779,13 +769,17 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
 
     <section id="settings-pane-memory" role="tabpanel" aria-labelledby="settings-tab-memory" hidden>
       <header class="settings-pane-head">
-        <h3>Instructions, Memory &amp; Skills</h3>
-        <p>Set always-on global rules, teach the assistant facts to remember across chats, and manage reusable <code>/skills</code> and <code>!prompt</code> commands.</p>
+        <h3>Memory &amp; instructions</h3>
+        <p>Manage saved notes, personal instructions and reusable commands.</p>
+        <div class="settings-shortcuts">
+          <button type="button" class="button button-secondary" id="settings-memory-controls">Memory controls</button>
+          <button type="button" class="button button-secondary" id="settings-import-open">Import history</button>
+        </div>
       </header>
       <section class="settings-card personal-rules-section">
         <div class="settings-card-head">
-          <h4>Personal Instructions (Global Rules)</h4>
-          <p>Appended to every live system prompt — like Cursor Rules or Claude Preferences (synced with System Lab’s <code>customAppend</code>).</p>
+          <h4>Personal instructions</h4>
+          <p>These instructions are included in every live system prompt.</p>
         </div>
         <form id="personal-instructions-form" autocomplete="off">
           <textarea id="personal-instructions-input" class="transparency-code-input" rows="4" placeholder="e.g. Prefer concise TypeScript with strict types. Always write unit tests for edge cases. Never add unnecessary dependencies." aria-label="Personal global instructions" spellcheck="false"></textarea>
@@ -800,7 +794,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         <div class="section-header-inline">
           <div>
             <h4>Memory &amp; Data</h4>
-            <p class="field-help">Inspect, edit, pin, mute, export, and govern everything GODMODƎ remembers about you. Tip: type <code>/remember &lt;note&gt;</code> in chat.</p>
+            <p class="field-help">Review, edit or remove saved notes. Use <code>/remember</code> to add one from chat.</p>
           </div>
           <code class="memory-file-pill" id="memory-file-path"></code>
         </div>
@@ -874,9 +868,10 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       </div>
     </section>
 
-    <section id="settings-pane-import" role="tabpanel" aria-labelledby="settings-tab-import" hidden>
+    <section id="settings-pane-import" aria-labelledby="import-heading" hidden>
       <header class="settings-pane-head">
-        <h3>Import Chat History</h3>
+        <button type="button" class="button button-quiet" id="settings-import-back">← Memory &amp; instructions</button>
+        <h3 id="import-heading">Import history <span id="settings-badge-import" class="settings-nav-badge hidden"></span></h3>
         <p>Bring conversations from <strong>Claude Code</strong>, <strong>OpenAI Codex</strong>, <strong>Antigravity</strong>, <strong>Gemini CLI</strong>, or <strong>ChatGPT / Claude.ai</strong> exports directly into your local SQLite vault — read-only on source files, deduplicated automatically, and ready to continue with any model.</p>
       </header>
 
@@ -966,7 +961,7 @@ $('#model-controls').hidden = false;
   atCard.className = 'settings-card hypertuner-card';
   atCard.innerHTML = `<div class="settings-card-head hypertuner-card-head">
     <div>
-      <h4>HyperTuner Hyperparameter Layer <span class="acp-proto-badge">Empirical Bayes</span></h4>
+      <h4>HyperTuner <span class="acp-proto-badge">Empirical Bayes</span></h4>
       <p>Passively learns optimal sampling archetypes (temperature, top_p, min_p, penalties) per model × task domain × reasoning effort from real verification, Conclave, Overseer, and user outcomes. Never overrides manual Model Controls sliders.</p>
     </div>
     <button type="button" class="button button-secondary" id="hypertuner-reset-btn">Reset learned</button>
@@ -978,7 +973,7 @@ $('#model-controls').hidden = false;
   </div>
   <p id="hypertuner-summary" class="field-help">Loading HyperTuner telemetry…</p>
   <div id="hypertuner-learned-list" class="hypertuner-learned-list"></div>`;
-  $('#settings-pane-autonomy')?.append(atCard);
+
 
   const apSettingsCard = document.createElement('section');
   apSettingsCard.id = 'autopilot-settings-card';
@@ -988,7 +983,7 @@ $('#model-controls').hidden = false;
       <h4>∞ Conversation Autopilot</h4>
       <p>Right-click any conversation in the sidebar (or use <code>/autopilot</code> or the chat <code>···</code> menu) to put a thread on a timed or milestone-driven self-prompting loop.</p>
     </div>
-    <button type="button" class="button button-secondary" id="settings-autopilot-open-loops">Open Loops Hub</button>
+    <button type="button" class="button button-secondary" id="settings-autopilot-open-loops">Open Loops</button>
   </div>
   <div class="setting-row">
     <label for="settings-autopilot-default-twin">Default Autopilot to Overseer Twin<small>Automatically use your local Overseer Twin persona as the self-prompter whenever you activate Autopilot (right-click quick-start, dialog, <code>/autopilot</code>, or agent tools).</small></label>
@@ -1011,7 +1006,16 @@ $('#model-controls').hidden = false;
     <span id="settings-autopilot-twin-status" class="field-help">Checking Overseer Twin profile…</span>
     <button type="button" class="button button-quiet autopilot-twin-synth" id="settings-autopilot-synth-btn">✦ Synthesize Twin</button>
   </div>`;
-  $('#settings-pane-autonomy')?.append(apSettingsCard);
+
+  for (const autonomyId of ['#ultra-router-section', '#race-options', '#overseer-section', '#model-groups-section']) {
+    const node = $(autonomyId);
+    if (node) {
+      node.removeAttribute('data-model-subtab');
+      node.classList.remove('model-subtab-hidden');
+      $('#settings-pane-autonomy')?.append(node);
+    }
+  }
+  $('#settings-pane-autonomy').append(atCard, apSettingsCard);
 
   $('#settings-autopilot-default-twin')?.addEventListener('change', async (event) => {
     const checked = Boolean(event.target.checked);
@@ -1057,16 +1061,29 @@ $('#model-controls').hidden = false;
     $('#settings-dialog')?.close();
     window.G0DLoops?.open?.('twin');
   });
-
-  for (const autonomyId of ['#ultra-router-section', '#model-groups-section', '#race-options', '#overseer-section']) {
-    const node = $(autonomyId);
-    if (node) {
-      node.removeAttribute('data-model-subtab');
-      node.classList.remove('model-subtab-hidden');
-      $('#settings-pane-autonomy')?.append(node);
-    }
-  }
 }
+
+// Keep one instance of each editor, including its draft and event listeners.
+function foldSettings(selector, title, hint) {
+  const section = $(selector);
+  const group = document.createElement('details');
+  group.className = 'settings-fold';
+  const summary = document.createElement('summary');
+  summary.textContent = title;
+  const detail = document.createElement('small');
+  detail.textContent = hint;
+  summary.append(detail);
+  section.before(group);
+  group.append(summary, section);
+}
+foldSettings('#settings-section-shortcuts', 'Keyboard shortcuts', 'Keyboard and slash command reference');
+$('#ultra-router-section').insertAdjacentHTML('beforebegin', '<h4 class="settings-shared-heading">Routing &amp; supervision · All chats</h4>');
+foldSettings('#hypertuner-card', 'HyperTuner', 'Learn sampling preferences by model and task');
+foldSettings('#autopilot-settings-card', 'Autopilot defaults', 'Duration and Overseer Twin for new loops');
+foldSettings('#model-groups-section', 'Model priority', 'Fallback order and model preferences');
+foldSettings('#overseer-section', 'Overseer', 'Review, consensus, security scans and suggestions');
+foldSettings('#hooks-section', 'Project hooks', 'Local scripts triggered by project events');
+foldSettings('#mcp-registry-section', 'MCP servers', 'Connect tools or install the command line app');
 
 let hyperTunerState = null;
 let hyperTunerReqSeq = 0;
@@ -1313,7 +1330,7 @@ let globalPermissionsState = { rules: [], presets: {}, defaultSafePreset: [] };
 let memorySearchTimer = null;
 const settingsCheckDrafts = new Map();
 let settingsSubTimer = null;
-const SETTINGS_SUB_DEFAULT = 'Changes save automatically on this device.';
+const SETTINGS_SUB_DEFAULT = 'Preferences for this device';
 const settingsFeedback = (text, error = false, { neutral = false } = {}) => {
   if (error && !document.getElementById('settings-dialog')?.open && window.G0DLoops?.isOpen?.()) window.toast?.(text);
   setText('#settings-feedback', text);
@@ -1495,7 +1512,7 @@ function renderPermissionsSection() {
     : 'Applies to new chats and existing chats that inherit defaults.';
   const autoOverseerHint = preset === 'auto'
     ? (!ovReady
-      ? ' Overseer mode requires an Overseer model to be enabled (Autonomy & Tuning or sidebar Overseer); otherwise screened actions pause for manual confirmation.'
+      ? ' Overseer mode requires an Overseer model to be enabled (Agent behavior or sidebar Overseer); otherwise screened actions pause for manual confirmation.'
       : ovIsCli
         ? ' Note: your Overseer is a CLI model (10–18s per screened action) — a fast API or local model makes Overseer mode feel instant.'
         : '')
@@ -1607,8 +1624,8 @@ async function applyPermissionPreset(preset, explicitTask = undefined) {
     const label = PERMISSION_PRESET_LABELS[preset] || preset;
     const ovState = overseerData || state.overseer || null;
     if (preset === 'auto' && !ovState?.ready) {
-      settingsFeedback('Permission gate set to Overseer — enable an Overseer model in Autonomy & Tuning for automatic risk judging.');
-      toast('Overseer mode active (enable an Overseer model in Autonomy & Tuning to auto-approve)');
+      settingsFeedback('Permission gate set to Overseer — enable an Overseer model in Agent behavior for automatic risk judging.');
+      toast('Overseer mode active (enable an Overseer model in Agent behavior to auto-approve)');
     } else {
       settingsFeedback(`Permission gate set to ${label}.`);
       toast(`Permission gate: ${label}`);
@@ -2383,7 +2400,7 @@ function selectModelsSubtab(subtab) {
         emptyEl = document.createElement('div');
         emptyEl.id = 'models-catalog-empty';
         emptyEl.className = 'settings-card';
-        emptyEl.innerHTML = '<div class="settings-card-head"><h4>No browsable catalogs connected yet</h4><p>Connect an <strong>OpenAI</strong>, <strong>Anthropic</strong>, <strong>xAI</strong>, <strong>Gemini</strong>, <strong>Meta AI</strong>, <strong>OpenRouter</strong>, or <strong>Venice</strong> API key in <strong>Connections &amp; Keys</strong> to browse and pin available models.</p></div><button type="button" class="button button-secondary" data-models-subtab="connections">Go to Connections &amp; Keys</button>';
+        emptyEl.innerHTML = '<div class="settings-card-head"><h4>No browsable catalogs connected yet</h4><p>Connect an <strong>OpenAI</strong>, <strong>Anthropic</strong>, <strong>xAI</strong>, <strong>Gemini</strong>, <strong>Meta AI</strong>, <strong>OpenRouter</strong>, or <strong>Venice</strong> API key in <strong>Connections</strong> to browse and pin available models.</p></div><button type="button" class="button button-secondary" data-models-subtab="connections">Go to Connections</button>';
         $('#settings-pane-models')?.append(emptyEl);
       }
       emptyEl.hidden = false;

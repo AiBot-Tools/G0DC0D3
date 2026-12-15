@@ -537,7 +537,7 @@ export async function judgePermissionRisk({ provider, backupProviders = [], tool
   });
   if (!res.ok || !res.json) {
     const reason = res.timedOut
-      ? `${res.error} Confirm manually or pick a faster API/local Overseer model in Settings → Autonomy & Tuning.`
+      ? `${res.error} Confirm manually or pick a faster API/local Overseer model in Settings → Agent behavior.`
       : (res.error || 'Overseer unavailable; requiring manual confirmation.');
     return { ok: false, decision: 'ask', riskLevel: 'medium', reason };
   }

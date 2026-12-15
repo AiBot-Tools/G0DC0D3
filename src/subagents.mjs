@@ -1269,7 +1269,7 @@ export async function driveSubagentSession(session, {
             const overseer = typeof runtime?._resolveOverseer === 'function' ? runtime._resolveOverseer() : null;
             if (!overseer) {
               subEffectiveAction = 'ask';
-              subEffectiveReason = 'AI Screened mode requires Overseer to be enabled in Settings → Autonomy & Tuning';
+              subEffectiveReason = 'AI Screened mode requires Overseer to be enabled in Settings → Agent behavior';
             } else {
               const verdict = await judgePermissionRisk({
                 provider: overseer.provider,

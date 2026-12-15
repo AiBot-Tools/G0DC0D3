@@ -9,26 +9,23 @@ function updateSettingsNavBadges() {
     el.className = `settings-nav-badge${text ? '' : ' hidden'}${cls ? ` ${cls}` : ''}`;
   };
   const liveCount = (state.providers || []).filter(p => p.kind !== 'scripted' && p.available !== false).length;
-  setBadge('settings-badge-models', liveCount > 0 ? String(liveCount) : '0', liveCount > 0 ? 'is-ok' : 'is-warn');
+  setBadge('settings-badge-models', liveCount ? `${liveCount} available` : 'No models', liveCount > 0 ? 'is-ok' : 'is-warn');
   const task = settingsTask();
   const view = RecoveryUI.presentation(task, Date.now(), newConversationProviders());
   const htMode = String(hyperTunerState?.mode || state.hypertuner?.mode || 'passive').toLowerCase();
-  setBadge('settings-badge-autonomy', view.enabled ? (htMode === 'active' ? 'ON · HT' : 'ON') : 'OFF', view.enabled ? 'is-accent' : '');
+  setBadge('settings-badge-autonomy', view.enabled ? (htMode === 'active' ? 'Godmode + HyperTuner' : 'Godmode on') : 'Godmode off', view.enabled ? 'is-accent' : '');
   const { rules } = activePermissionRulesForScope();
   const { preset } = permissionSelection(rules);
   const ps = state.privacy?.settings;
-  const privTag = ps?.securityProfile === 'lockdown' ? 'Lockdown'
+  const privTag = ps?.privateOnly ? (ps.localOnly ? 'Private + local' : 'Private')
+    : ps?.securityProfile === 'lockdown' ? 'Local only'
     : ps?.securityProfile === 'hardened' ? 'Hardened'
-    : ps?.localOnly ? 'Airgap' : '';
+    : ps?.localOnly ? 'Local only' : '';
   const permTag = preset === 'permissive' ? 'Auto' : preset === 'auto' ? 'AI' : preset === 'safe' ? 'Ask Shell' : preset === 'acceptEdits' ? 'Edit' : preset === 'dontAsk' ? 'CI' : preset === 'custom' ? 'Custom' : 'Ask All';
   setBadge('settings-badge-tools', privTag || permTag, privTag ? 'is-ok' : '');
   const ov = transparencyState?.overrideCount;
   const ovTotal = (ov?.prompts || 0) + (ov?.tools || 0) + (ov?.disabledTools || 0) + (ov?.injectionsActive ? 1 : 0);
   setBadge('settings-badge-developer', ovTotal > 0 ? 'Custom' : '', ovTotal > 0 ? 'is-accent' : '');
-  const schedEnabled = Number(state.schedulesSummary?.enabled || 0);
-  const nsRunning = Number((state.northstarSummary?.running || state.northStarSummary?.running) || 0);
-  const runBadge = nsRunning > 0 ? `${nsRunning} live` : schedEnabled > 0 ? String(schedEnabled) : '';
-  setBadge('settings-badge-schedules', runBadge, nsRunning > 0 ? 'is-accent' : schedEnabled > 0 ? 'is-ok' : '');
   if (window.G0DAlerts) {
     const alertTxt = window.G0DAlerts.statusBadgeText();
     setBadge('settings-badge-general', alertTxt === 'Muted' ? 'Muted' : '', alertTxt === 'Muted' ? 'is-warn' : '');
@@ -58,6 +55,18 @@ function directTextOnly(el) {
   }
   return out.replace(/\s+/g, ' ').trim();
 }
+function expandSetting(el) {
+  for (let node = el; node; node = node.parentElement) {
+    if (node.tagName === 'DETAILS') node.open = true;
+  }
+}
+function revealSetting(el) {
+  expandSetting(el);
+  el.scrollIntoView({ block: 'center' });
+}
+function showSettingsPage(id) {
+  for (const panel of $$('.settings-body > [id^="settings-pane-"]')) panel.hidden = panel.id !== 'settings-pane-' + id;
+}
 function renderSettingsSearchResults(rawQuery) {
   const q = String(rawQuery || '').trim().toLowerCase();
   const box = $('#settings-search-results');
@@ -65,17 +74,27 @@ function renderSettingsSearchResults(rawQuery) {
   if (!q) {
     box.classList.add('hidden');
     box.innerHTML = '';
-    $$('#settings-dialog [role="tabpanel"]').forEach(panel => { panel.hidden = panel.id !== `settings-pane-${settingsPane}`; });
+    showSettingsPage(settingsPane);
+    box._targets = [];
     return;
   }
-  $$('#settings-dialog [role="tabpanel"]').forEach(panel => { panel.hidden = true; });
+  showSettingsPage(null);
+  $('.settings-body').scrollTop = 0;
   const matches = [];
   const seen = new Set();
+  // Search shortcuts without opening import discovery or starting a loop.
+  for (const item of [
+    { tabId: 'models', tabLabel: 'Models & connections', subtab: 'connections', title: 'Connected apps', desc: 'Manage Codex, Claude Code and Antigravity connections', targetEl: $('#model-connections') },
+    { tabId: 'import', tabLabel: 'Memory & instructions', title: 'Import history', desc: 'Migrate local chats from Claude Code, Codex, Antigravity, Gemini or a file' },
+    { tabId: 'schedules', tabLabel: 'Loops', title: 'Open Loops', desc: 'Autopilot, Dreams, schedules, cron and North Star' },
+  ]) {
+    if ((item.title + ' ' + item.desc).toLowerCase().includes(q)) matches.push(item);
+  }
   for (const tab of SETTINGS_TABS) {
     const paneEl = $(`#settings-pane-${tab.id}`);
     if (!paneEl) continue;
-    // Also index the tab's own label & hint so searching "privacy", "audit", "airgap", "cron", etc. always surfaces the right section.
-    const tabHay = `${tab.label} ${tab.hint || ''}`.toLowerCase();
+
+    const tabHay = `${tab.label} ${tab.hint || ''} ${tab.legacy || ''}`.toLowerCase();
     if (tabHay.includes(q)) {
       const tabKey = `${tab.id}::__tab__`;
       if (!seen.has(tabKey)) {
@@ -83,8 +102,9 @@ function renderSettingsSearchResults(rawQuery) {
         matches.push({ tabId: tab.id, tabLabel: tab.label, subtab: null, title: tab.label, desc: tab.hint || '', targetEl: paneEl });
       }
     }
-    const candidates = [...paneEl.querySelectorAll('.settings-card, .setting-row, .shortcut-row, .transparency-card, .settings-limits label, .settings-field-block, .privacy-hero, details.settings-disclosure > summary, details.privacy-audit-disclosure > summary')];
+    const candidates = [...paneEl.querySelectorAll('.settings-card, .setting-row, .shortcut-row, .transparency-card, .settings-limits label, .settings-field-block, .privacy-hero, details.settings-fold > summary, details.settings-disclosure > summary, details.privacy-audit-disclosure > summary')];
     for (const el of candidates) {
+      if (el.closest('#memory-list, #prompt-library-list, #skills-list, #privacy-audit-list')) continue;
       if (el.hidden || el.classList.contains('hidden') || el.closest('[hidden]:not([role="tabpanel"])')) continue;
       if (el.classList.contains('settings-card') && el.querySelector('.setting-row')) {
         const head = el.querySelector('.settings-card-head, .permission-gate-header');
@@ -105,7 +125,9 @@ function renderSettingsSearchResults(rawQuery) {
       let desc = '';
       const heading = el.querySelector('h3, h4, strong, legend');
       const label = el.querySelector('label');
-      if (heading) {
+      if (el.tagName === 'SUMMARY') {
+        title = directTextOnly(el);
+      } else if (heading) {
         title = heading.textContent.replace(/\s+/g, ' ').trim();
       } else if (label) {
         title = directTextOnly(label) || label.textContent.replace(/\s+/g, ' ').trim();
@@ -128,6 +150,8 @@ function renderSettingsSearchResults(rawQuery) {
       matches.push({ tabId: tab.id, tabLabel: tab.label, subtab: modelSub || transSub, title, desc, targetEl: el });
     }
   }
+  // Prefer the exact control to a broad category whose hint also mentions it.
+  matches.sort((a, b) => Number(b.title.toLowerCase().includes(q)) - Number(a.title.toLowerCase().includes(q)));
   box._targets = matches;
   box.classList.remove('hidden');
   box.innerHTML = `<header class="settings-pane-head"><h3>Search results</h3><p>${matches.length} matching setting${matches.length === 1 ? '' : 's'} for “${escapeHTML(rawQuery.trim())}”</p></header>` + (matches.length
@@ -146,18 +170,20 @@ async function selectSettingsPane(pane, options = {}) {
     pane = alias.pane;
     if (!scrollTarget) scrollTarget = alias.scrollTo;
   }
-  if (!SETTINGS_TABS.some(t => t.id === pane)) pane = 'general';
+  if (!['import', 'schedules'].includes(pane) && !SETTINGS_TABS.some(t => t.id === pane)) pane = 'general';
   if (pane === 'schedules' && window.G0DLoops) {
     $('#settings-dialog')?.close();
     window.G0DLoops.open('schedules');
     return;
   }
   const searchInput = $('#settings-global-search');
-  if (searchInput && searchInput.value) { searchInput.value = ''; renderSettingsSearchResults(''); }
+  if (searchInput && (searchInput.value || !$('#settings-search-results').classList.contains('hidden'))) { searchInput.value = ''; renderSettingsSearchResults(''); }
   settingsPane = pane;
-  $$('[data-settings-tab]').forEach(button => { const active = button.dataset.settingsTab === pane; button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; });
-  $(`[data-settings-tab="${pane}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  $$('#settings-dialog [role="tabpanel"]').forEach(panel => panel.hidden = panel.id !== `settings-pane-${pane}`);
+  const category = pane === 'import' ? 'memory' : pane;
+  $('#settings-section-picker').value = category;
+  $$('[data-settings-tab]').forEach(button => { const active = button.dataset.settingsTab === category; button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; });
+  $(`[data-settings-tab="${category}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  showSettingsPage(pane);
   $('.settings-body').scrollTop = 0;
   const scopedPanes = new Set(['models', 'autonomy', 'tools']);
   const ctxBar = $('#settings-context-bar');
@@ -166,16 +192,15 @@ async function selectSettingsPane(pane, options = {}) {
     ctxBar.classList.toggle('is-muted', !scopedPanes.has(pane));
   }
   const feedback = {
-    general: 'Appearance, workflow, sounds, and updates save locally on this device.',
-    models: 'Connect keys, CLI subscriptions, and local stacks, or search your unified catalog.',
-    autonomy: 'GODMODƎ recovery, HyperTuner, Ultra-Plinian routing, Conclave, and Overseer.',
-    memory: 'Personal rules, cross-session memory, /skills, and !prompt commands save locally.',
-    import: 'Read-only local discovery across Claude Code, Codex, Antigravity, Gemini CLI, and export files.',
-    schedules: 'Scheduled crons and North Star autonomous runs execute locally in your timezone.',
-    tools: settingsTask() ? 'Permissions & privacy apply immediately. Save checks after editing.' : 'Zero telemetry. Configure permission gates, ZDR, and airgap rules.',
-    developer: 'Wire-level prompt/tool transparency, prefills, backups, and offline diagnostics.',
+    general: 'Changes apply on this device.',
+    models: 'Connecting a provider makes it available across chats.',
+    autonomy: 'Recovery follows the selected scope. Shared settings are labeled below.',
+    memory: 'Memory controls apply across chats. Use Clean Slate for a single chat.',
+    import: 'Review the selection before importing. Original files stay unchanged.',
+    tools: 'Privacy limits apply everywhere, including autonomous runs.',
+    developer: 'Changes to prompts and tools can affect every chat.',
   };
-  settingsFeedback(feedback[pane] || 'Changes save automatically.', false, { neutral: true });
+  settingsFeedback(feedback[pane] || '', false, { neutral: true });
   if (pane === 'general') { window.G0DAlerts?.refreshNativePermission?.(); renderAlertsSettings(); }
   if (pane === 'autonomy') {
     await Promise.all([
@@ -212,6 +237,8 @@ async function selectSettingsPane(pane, options = {}) {
   if (pane === 'tools') { await Promise.all([loadPermissionsSettings(), loadHooksSettings(), loadBrowserSettings(), loadPrivacySettings(), typeof loadMcpRegistry === 'function' ? loadMcpRegistry() : Promise.resolve(), typeof hydrateG0dCliStatus === 'function' ? hydrateG0dCliStatus() : Promise.resolve()]); }
   if (pane === 'memory') { await Promise.all([loadMemorySettings(options.query), loadSkillsSettings(), loadPromptLibrary().catch(() => {}), loadTransparencySettings().then(renderPersonalInstructionsFromTransparency)]); }
   if (pane === 'import') { await loadImportDiscovery(); }
+  if (pane !== settingsPane || searchInput?.value) return;
+  if (scrollTarget) expandSetting($(scrollTarget));
   updateSettingsNavBadges();
   if (scrollTarget) {
     const targetEl = $(scrollTarget);
@@ -351,11 +378,25 @@ async function toggleUltra(task) {
   } finally { recoveryToggleBusy = false; renderSettingsValues(); renderComposer(); }
 }
 $('#settings-open').addEventListener('click', () => openSettings());
+$('#settings-section-picker').addEventListener('change', event => selectSettingsPane(event.target.value));
+$('#settings-import-open').addEventListener('click', () => {
+  void selectSettingsPane('import');
+  $('#settings-import-back').focus();
+});
+$('#settings-import-back').addEventListener('click', () => {
+  void selectSettingsPane('memory');
+  $('#settings-import-open').focus();
+});
+$('#settings-memory-controls').addEventListener('click', () => {
+  void selectSettingsPane('tools', { scrollTo: '#privacy-ephemeral-session' });
+});
 $('#settings-ultra').addEventListener('click', () => toggleUltra(settingsTask()));
 $('#settings-dialog').addEventListener('close', () => {
   const opener = settingsReturnFocus?.isConnected && !settingsReturnFocus.closest('[inert]') && settingsReturnFocus.getClientRects().length ? settingsReturnFocus : $('#composer-input'); opener?.focus({ preventScroll: true });
 });
 $('#settings-dialog').addEventListener('click', async event => {
+  const jump = event.target.closest('[data-settings-jump]');
+  if (jump) { revealSetting(document.getElementById(jump.dataset.settingsJump)); return; }
   const tab = event.target.closest('[data-settings-tab]'); if (tab) { selectSettingsPane(tab.dataset.settingsTab); return; }
   const modelSub = event.target.closest('[data-models-subtab]'); if (modelSub) { selectModelsSubtab(modelSub.dataset.modelsSubtab); return; }
   const hitBtn = event.target.closest('[data-search-hit]');
@@ -364,13 +405,9 @@ $('#settings-dialog').addEventListener('click', async event => {
     const hit = box?._targets?.[Number(hitBtn.dataset.searchHit)];
     if (hit) {
       await selectSettingsPane(hit.tabId, hit.subtab ? { subtab: hit.subtab } : {});
-      if (hit.targetEl) {
-        let ancestor = hit.targetEl.parentElement;
-        while (ancestor && ancestor !== $('#settings-dialog')) {
-          if (ancestor.tagName === 'DETAILS') ancestor.open = true;
-          ancestor = ancestor.parentElement;
-        }
-        hit.targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (hit.tabId === 'import') $('#settings-import-back').focus();
+      if (hit.targetEl?.isConnected && settingsPane === hit.tabId) {
+        revealSetting(hit.targetEl);
         hit.targetEl.classList.remove('settings-jump-pulse');
         void hit.targetEl.offsetWidth;
         hit.targetEl.classList.add('settings-jump-pulse');
@@ -747,6 +784,17 @@ $('#qol-clear-recent')?.addEventListener('click', () => {
   window.G0DQol?.clearRecentModels?.();
   settingsFeedback('Recent models list cleared.');
   toast('Recent models cleared.');
+});
+$('#settings-global-search').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && event.target.value.trim()) {
+    event.preventDefault();
+    $('.settings-search-hit')?.click();
+  }
+  if (event.key === 'Escape' && event.target.value) {
+    event.preventDefault();
+    event.target.value = '';
+    renderSettingsSearchResults('');
+  }
 });
 $('#settings-global-search')?.addEventListener('input', event => {
   renderSettingsSearchResults(event.target.value);

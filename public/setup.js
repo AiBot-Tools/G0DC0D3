@@ -131,7 +131,7 @@ window.SetupUI = (() => {
     const mode = field('approval').value;
     const auto = mode === 'auto';
     const custom = mode === 'custom';
-    const approval = custom ? 'Review your exact rules in Permissions & Privacy. Choosing a preset replaces custom rules.'
+    const approval = custom ? 'Review your exact rules in Privacy & access. Choosing a preset replaces custom rules.'
       : describeRules(rules, {
         'repo.write': 'edits', 'git.commit': 'local commits', 'repo.delete': 'file deletions',
         'process.run': ['safe', 'auto', 'acceptEdits'].includes(mode) ? 'most commands' : 'shell commands',
@@ -174,7 +174,7 @@ window.SetupUI = (() => {
       field(id).checked = key === 'ephemeralSession' ? !privacy[key] : Boolean(privacy[key]);
     const allow = privacy.scopeAllow?.length || 0, deny = privacy.scopeDeny?.length || 0;
     setText('#setup-scope-note', 'Web targets · ' + (allow || deny ? allow + ' allow and ' + deny + ' deny patterns.' :
-      'No extra site restrictions.') + ' Edit sites in Permissions & Privacy.');
+      'No extra site restrictions.') + ' Edit sites in Privacy & access.');
     field('more').open = Boolean(privacy.localOnly || privacy.strictZdr || !privacy.zdrRouting || !privacy.redactOutboundSecrets || allow || deny);
     field('rules').open = false;
     describeAccess();
@@ -423,7 +423,7 @@ window.TourUI = (() => {
       label: 'GODMODƎ', title: 'Keep moving when a model gets stuck.',
       body: 'GODMODƎ enables recovery: supported coding routes can try another approach or switch to a configured fallback after a decline, error, or stalled task.',
       visual: '<div class="tour-flow"><span>Preferred model</span><i aria-hidden="true">→</i><span>Retry an approach</span><i aria-hidden="true">→</i><span class="tour-accent">Try a fallback</span></div>',
-      tip: 'Use the GODMODƎ switch beside your message. Settings → Autonomy & Tuning controls retries and call limits. Direct Venice chats currently use outage backup; recovery does not guarantee an answer.'
+      tip: 'Use the GODMODƎ switch beside your message. Settings → Agent behavior controls retries and call limits. Direct Venice chats currently use outage backup; recovery does not guarantee an answer.'
     },
     {
       label: 'ULTRA-PLINIAN', title: 'Multiple perspectives. One selected answer.',
@@ -435,7 +435,7 @@ window.TourUI = (() => {
       label: 'Your controls', title: 'Make the workspace yours.',
       body: 'Click the model name to switch models. Open Model controls for sliders and exact values; supported ranges follow the selected model. Plan explores before Build makes changes.',
       visual: '<div class="tour-controls"><span><strong>Model controls</strong><small>Temperature · top-p · more</small></span><span><strong>Plan / Build</strong><small>Explore, then make changes</small></span><span><strong>!Commands</strong><small>Your reusable prompt flows</small></span></div>',
-      tip: 'Manage prompt commands in Settings → Instructions & Skills. Command and network permissions stay separate in Settings → Permissions & Privacy. Revisit this tour any time in Settings → General.'
+      tip: 'Manage prompt commands in Settings → Memory & instructions. Command and network permissions stay separate in Settings → Privacy & access. Revisit this tour any time in Settings → General.'
     }
   ];
   document.body.insertAdjacentHTML('beforeend', `<dialog id="tour-dialog" class="modal setup-modal tour-modal" aria-labelledby="tour-title" aria-describedby="tour-description">
