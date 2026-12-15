@@ -109,7 +109,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
         </div>
         <div class="setting-row">
           <div>
-            <h3>Installed version <span class="meta-chip" id="settings-app-version">v0.4.3</span></h3>
+            <h3>Installed version <span class="meta-chip" id="settings-app-version">v0.4.4</span></h3>
             <p id="settings-update-summary">Checks GitHub Releases automatically on launch and every 6 hours.</p>
           </div>
           <button type="button" class="button button-secondary" id="settings-check-updates">Check for updates</button>

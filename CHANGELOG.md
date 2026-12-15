@@ -2,7 +2,12 @@
 
 All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
 
-## 0.4.3 (unreleased)
+## 0.4.4 (unreleased)
+
+- Keep the browser close button in view as you resize the panel or window. Reset Layout now restores the browser width too.
+- Add Private mode to the top bar. It limits routing to the built-in local engine and eligible Venice Private models, pauses active work and clears connected app controls when enabled.
+- Group Settings into five everyday sections plus Advanced. Search opens folded controls, and Godmode scans for chat history only when you open Import.
+- Add suggested project checks, direct harness messaging and on-demand plan balances where supported.
 
 - Show local harnesses in Conclave before a project is attached. Keep session access separate from discovery.
 - Improve automatic model routing, reasoning effort labels, Conclave Race and artifact previews.

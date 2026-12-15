@@ -11,6 +11,8 @@ test('desktop and UI version metadata matches the package version', async () => 
   const read = file => fs.readFile(new URL('../' + file, import.meta.url), 'utf8');
   const { version } = JSON.parse(await read('package.json'));
   for (const [file, marker] of [
+    ['src/version.mjs', "let resolved = '" + version + "'"],
+    ['native/main.swift', '?? "' + version + '"'],
     ['native/Info.plist', '<key>CFBundleShortVersionString</key><string>' + version + '</string>'],
     ['native/windows/G0DM0D3.csproj', '<Version>' + version + '</Version>'],
     ['public/settings.js', 'id="settings-app-version">v' + version + '</span>'],
