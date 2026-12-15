@@ -18,7 +18,7 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     await rm(dir, { recursive: true, force: true, maxRetries: 4 });
   });
   const url = await app.listen(0);
-  for (const width of [1280, 390]) {
+  for (const width of [1280, 390, 320]) {
     const id = 'settings-' + width;
     const evaluate = async expr => JSON.parse((await pool.evaluate(id, {
       expression: `(async () => JSON.stringify((await (${expr})) ?? null))()`,
@@ -40,7 +40,7 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     })()`);
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-settings-tab]'), t => t.dataset.settingsTab)"),
       ['general', 'models', 'autonomy', 'tools', 'memory', 'developer']);
-    assert.equal(await evaluate("document.querySelector('#settings-section-picker').checkVisibility()"), width === 390);
+    assert.equal(await evaluate("document.querySelector('#settings-section-picker').checkVisibility()"), width <= 390);
     for (const pane of ['general', 'models', 'autonomy', 'tools', 'developer', 'memory']) {
       await evaluate(`selectSettingsPane('${pane}')`);
       assert.equal(await evaluate(`document.querySelector('#settings-pane-${pane}').checkVisibility() &&
@@ -63,8 +63,14 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
       input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
     })()`);
     await waitFor(() => evaluate("document.querySelector('#hypertuner-card').checkVisibility()"), 'search expands tuning');
+    await evaluate("openSettings('overseer')");
+    assert.equal(await evaluate("document.querySelector('#overseer-backup-select').checkVisibility()"), true);
     await evaluate("openSettings('overwatch')");
     assert.equal(await evaluate("document.querySelector('#overwatch-panel').checkVisibility()"), true);
+    assert.equal(await evaluate(`['#overseer-backup-select', '#overwatch-sweep-model', '[data-overwatch-mode="scheduled"]'].every(selector => {
+      const el = document.querySelector(selector);
+      return el && el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 2;
+    })`), true, width + ' / supervision controls');
     await evaluate("openSettings('schedules')");
     await waitFor(() => evaluate("!document.querySelector('#settings-dialog').open && G0DLoops.isOpen()"), 'legacy schedules shortcut');
     await pool.closeAll();

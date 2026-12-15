@@ -23,6 +23,7 @@ const SETTINGS_TAB_ALIASES = Object.freeze({
   notifications: { pane: 'general', scrollTo: '#settings-section-notifications' },
   shortcuts: { pane: 'general', scrollTo: '#settings-section-shortcuts' },
   hypertuner: { pane: 'autonomy', scrollTo: '#hypertuner-card' },
+  overseer: { pane: 'autonomy', scrollTo: '#overseer-section' },
   overwatch: { pane: 'autonomy', scrollTo: '#overwatch-panel' },
   advisor: { pane: 'autonomy', scrollTo: '#advisor-panel' },
   recovery: { pane: 'autonomy', scrollTo: '#settings-section-recovery' },
