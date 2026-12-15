@@ -1,3 +1,4 @@
+import { APP_VERSION } from './version.mjs';
 import { randomUUID } from 'node:crypto';
 import { planWidgetRequest, parseDurationSeconds, parseWidgetNumber, WIDGET_CAPABILITY_INSTRUCTIONS } from './widget-contract.mjs';
 import { veniceEndpoint } from './venice-catalog.mjs';
@@ -1005,7 +1006,7 @@ async function fetchJson(url, { timeoutMs = 8000, headers = {}, assertAllowed = 
   assertAllowed();
   const res = await fetch(url, {
     method: 'GET',
-    headers: { 'User-Agent': 'G0DC0D3-Widget/0.4.2', Accept: 'application/json', ...headers },
+    headers: { 'User-Agent': `G0DC0D3-Widget/${APP_VERSION}`, Accept: 'application/json', ...headers },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     redirect: 'error',
   });

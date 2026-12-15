@@ -7,9 +7,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
+test('desktop and UI version metadata matches the package version', async () => {
+  const read = file => fs.readFile(new URL('../' + file, import.meta.url), 'utf8');
+  const { version } = JSON.parse(await read('package.json'));
+  for (const [file, marker] of [
+    ['native/Info.plist', '<key>CFBundleShortVersionString</key><string>' + version + '</string>'],
+    ['native/windows/G0DM0D3.csproj', '<Version>' + version + '</Version>'],
+    ['public/settings.js', 'id="settings-app-version">v' + version + '</span>'],
+    ['README.md', 'source-v' + version + '-']
+  ]) assert.ok((await read(file)).includes(marker), file + ' needs version ' + version);
+});
+
 test('release policy enforces tag format, prerelease channel isolation, and explicit unsigned opt-in', () => {
   assert.equal(validateReleasePolicy({ tag: 'v0.4.0' }).allowUnsignedMac, false);
-  assert.equal(validateReleasePolicy({ tag: 'v0.4.2', allowUnsignedMac: true }).allowUnsignedMac, true);
+  assert.equal(validateReleasePolicy({ tag: 'v0.4.3', allowUnsignedMac: true }).allowUnsignedMac, true);
   assert.throws(() => validateReleasePolicy({ tag: 'v0.4.0-rc.1' }), /stable channel/);
   assert.throws(() => validateReleasePolicy({ tag: 'v0.4.0-dev.1', allowUnsignedMac: true }), /stable channel/);
   assert.equal(validateReleasePolicy({ tag: 'v0.4.0-dev.1', prerelease: true, allowUnsignedMac: true }).prerelease, true);
@@ -50,10 +61,10 @@ test('release gate rejects an existing tag on a different commit', async t => {
 
 test('publish gate checks the channel and both final DMG names', () => {
   const files = tag => ['arm64', 'x64'].map(arch => `G0DM0D3-${tag}-macos-${arch}.dmg`);
-  const stable = { tag: 'v0.4.2', signing: 'developer-id', prerelease: false, files: files('0.4.2') };
+  const stable = { tag: 'v0.4.3', signing: 'developer-id', prerelease: false, files: files('0.4.3') };
   verifyPublishAssets(stable);
   verifyPublishAssets({ ...stable, signing: 'adhoc' });
-  verifyPublishAssets({ tag: 'v0.4.2-dev.1', signing: 'adhoc', prerelease: true, files: files('0.4.2-dev.1') });
+  verifyPublishAssets({ tag: 'v0.4.3-dev.1', signing: 'adhoc', prerelease: true, files: files('0.4.3-dev.1') });
   for (const fields of [{ signing: '' }, { files: files('0.4.1') },
     { files: stable.files.slice(1) }, { files: [...stable.files, 'unexpected.dmg'] }]) {
     assert.throws(() => verifyPublishAssets({ ...stable, ...fields }));
