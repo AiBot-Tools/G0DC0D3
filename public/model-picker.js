@@ -282,6 +282,8 @@ function modelEligibilityReason(p, task) {
   if (!p) return 'Unavailable';
   if (p.available === false) return 'Unavailable';
   if (!isProviderPrivacyAllowed(p) && !task?.fixtureId) {
+    if (state.privacy?.settings?.privateOnly || (state.privacy?.settings?.strictZdr && (catalogId(p.id) || p.catalogProvider === 'venice')))
+      return 'Blocked by privacy policy';
     // Unregistered Venice and OpenRouter catalog entries inherit their
     // connection's policy until a model ID has its own server-side record.
     const alias = catalogId(p.id) || p.catalogAdd;
@@ -345,7 +347,7 @@ function selectableModels(task) {
       }
     }
   }
-  return base;
+  return state.privacy?.settings?.privateOnly ? base.filter(isProviderPrivacyAllowed) : base;
 }
 
 function positionModelPicker() {

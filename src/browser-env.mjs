@@ -9,7 +9,7 @@ import {
   KEY_MAP, parseKeySpec, SNAPSHOT_SCRIPT, CONTAINMENT_INIT_SCRIPT, TARGET_POINT_SCRIPT,
   FOCUSED_FIELD_SCRIPT, GROUNDING_SCRIPT, SELECT_SCRIPT, SCROLL_SCRIPT, FOCUS_TARGET_SCRIPT, WAIT_MATCH_SCRIPT,
 } from './browser-interaction.mjs';
-import { DEFAULT_PRIVACY_SETTINGS, checkTargetScope } from './privacy.mjs';
+import { networkLocked, DEFAULT_PRIVACY_SETTINGS, checkTargetScope } from './privacy.mjs';
 import { isPrivateIp } from './network-addresses.mjs';
 import { createExecutionProxy } from './execution-network.mjs';
 import { discoverBrowserPageTarget } from './browser-startup.mjs';
@@ -279,7 +279,7 @@ export function assertBrowserUrlAllowed(rawUrl, { privacy = DEFAULT_PRIVACY_SETT
     throw fault(scopeCheck.code, scopeCheck.message);
   }
   const local = isLoopbackHost(host);
-  if (!local && privacy?.localOnly) {
+  if (!local && networkLocked(privacy)) {
     onOutbound?.({
       providerId: 'browser',
       host,
@@ -288,9 +288,9 @@ export function assertBrowserUrlAllowed(rawUrl, { privacy = DEFAULT_PRIVACY_SETT
       zdrFlags: ['ephemeral-profile'],
       secretsRedacted: 0,
       blocked: true,
-      reason: 'Blocked by Local-Only privacy mode (localhost dev servers remain allowed).',
+      reason: 'Privacy settings block external browsing. Local previews remain available.',
     });
-    throw fault('PRIVACY_LOCAL_ONLY', `Local-Only mode blocks external browser navigation to "${host}". Localhost dev servers remain allowed.`);
+    throw fault('PRIVACY_LOCAL_ONLY', `${privacy?.privateOnly ? 'Private' : 'Local-Only'} mode blocks external browser navigation to "${host}". Localhost dev servers remain allowed.`);
   }
   if (!local) {
     onOutbound?.({

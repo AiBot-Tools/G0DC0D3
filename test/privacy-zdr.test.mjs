@@ -151,7 +151,7 @@ test('Honest provider ZDR classification, request shaping (OpenRouter ZDR + Open
   const anthProv = new HttpProvider({ id: 'anthropic:m', model: 'claude-sonnet-4-6', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', credential: 'test-key' });
 
   assert.equal(classifyProviderZdr(localProv).zdrClass, 'local-only');
-  assert.equal(classifyProviderZdr(veniceProv).zdrClass, 'native-zdr');
+  assert.equal(classifyProviderZdr(veniceProv).label, 'UNVERIFIED');
   assert.equal(classifyProviderZdr(orProv).zdrClass, 'zdr-enforced');
   assert.equal(classifyProviderZdr(openaiProv).zdrClass, 'no-store');
   assert.equal(classifyProviderZdr(anthProv).zdrClass, 'provider-policy');
@@ -171,10 +171,10 @@ test('Honest provider ZDR classification, request shaping (OpenRouter ZDR + Open
   applyZdrRequestPolicy(openaiProv, oaBody, { zdrRouting: true, strictZdr: false, localOnly: false, redactOutboundSecrets: true });
   assert.equal(oaBody.store, false);
 
-  // Strict ZDR Gate allows Local, Venice, OpenRouter — blocks Anthropic & OpenAI API (unless ZDR addendum)
+  // Strict ZDR Gate allows Local, verified Venice Private and routed OpenRouter — blocks Anthropic & OpenAI API (unless ZDR addendum)
   const strict = { zdrRouting: true, strictZdr: true, localOnly: false, redactOutboundSecrets: true };
   assert.equal(checkProviderPrivacyAllowed(localProv, strict).allowed, true);
-  assert.equal(checkProviderPrivacyAllowed(veniceProv, strict).allowed, true);
+  assert.equal(checkProviderPrivacyAllowed(veniceProv, strict).allowed, false, 'No catalog evidence yet');
   assert.equal(checkProviderPrivacyAllowed(orProv, strict).allowed, true);
   assert.equal(checkProviderPrivacyAllowed(anthProv, strict).allowed, false);
   assert.equal(checkProviderPrivacyAllowed(anthProv, strict).code, 'PRIVACY_STRICT_ZDR');

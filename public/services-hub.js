@@ -1043,6 +1043,7 @@ async function updateOverseerSettings(patch) {
   }
 }
 
+let lastHarnessPrivacy;
 function syncSecurityPostureChrome(privacyData = null) {
   if (privacyData) state.privacy = privacyData;
   if (selectedData?.task) renderSovereigntySummary(selectedData.task, selectedData.events || []);
@@ -1050,6 +1051,15 @@ function syncSecurityPostureChrome(privacyData = null) {
   const headerAirgap = $('#header-airgap-pill');
   const s = (privacyData || state.privacy)?.settings || {};
   const isAirgap = Boolean(s.localOnly);
+  const isPrivate = Boolean(s.privateOnly);
+  const restricted = isPrivate || isAirgap;
+  const harnessPrivacy = [isPrivate, isAirgap, Boolean(s.strictZdr)].join('/');
+  if (lastHarnessPrivacy !== harnessPrivacy) {
+    lastHarnessPrivacy = harnessPrivacy;
+    window.dispatchEvent(new Event('godmode:privacy-change'));
+  }
+  const privateToggle = $('#net-pop-private');
+  if (privateToggle) privateToggle.checked = isPrivate;
   const prof = isAirgap ? 'lockdown' : (s.securityProfile || (s.strictZdr && s.ephemeralSession ? 'hardened' : 'standard'));
   const allowLen = Array.isArray(s.scopeAllow) ? s.scopeAllow.length : 0;
   const denyLen = Array.isArray(s.scopeDeny) ? s.scopeDeny.length : 0;
@@ -1059,14 +1069,17 @@ function syncSecurityPostureChrome(privacyData = null) {
   const shellEnabled = activeTask
     ? Boolean(activeTask.execution?.enabled)
     : Boolean(state.executionAvailable && !selectedId && savedPrefs.executionEnabled === true);
-  const shellNetOn = Boolean(!isAirgap && !activeTask?.planMode && state.executionAvailable && activeTask?.execution?.enabled && activeTask?.execution?.network);
+  const shellNetOn = Boolean(!restricted && !activeTask?.planMode && state.executionAvailable && activeTask?.execution?.enabled && activeTask?.execution?.network);
   if (headerAirgap) {
     headerAirgap.classList.remove('hidden');
     headerAirgap.classList.toggle('is-airgap', isAirgap);
-    headerAirgap.classList.toggle('is-web-on', !isAirgap);
+    headerAirgap.classList.toggle('is-private', isPrivate);
+    headerAirgap.classList.toggle('is-web-on', !restricted);
     headerAirgap.classList.toggle('is-net-full', shellNetOn);
-    setText('#header-network-label', isAirgap ? 'Local Only' : 'Network');
-    headerAirgap.title = isAirgap ? 'Local Only · Review network access' : 'Review cloud, web and command network access';
+    const networkLabel = isAirgap ? 'Local Only' : isPrivate ? 'Private' : 'Privacy';
+    setText('#header-network-label', networkLabel);
+    headerAirgap.title = networkLabel + ' · Review private mode, cloud, web and shell access';
+    headerAirgap.setAttribute('aria-label', headerAirgap.title);
     const rules = activeTask?.permissionRules ?? state.permissions?.rules;
     const label = typeof permissionSummary === 'function' ? permissionSummary(rules) : 'Loading…';
     setText('#net-pop-rules', 'Tool approvals · ' + label + (activeTask?.permissionRules ? ' · This chat' : ' · Global'));
@@ -1088,14 +1101,21 @@ function syncSecurityPostureChrome(privacyData = null) {
         : 'Sandboxed Shell OFF — click to enable (remembered for new chats)';
   }
   const webToggle = $('#net-pop-web');
-  if (webToggle) webToggle.checked = !isAirgap;
+  if (webToggle) {
+    webToggle.checked = !restricted;
+    webToggle.disabled = isPrivate;
+  }
+  setText('#net-web-label', isPrivate ? 'Other cloud access' : 'Allow cloud access');
+  setText('#net-web-note', isPrivate
+    ? (isAirgap ? 'Local Only also applies. Only the built-in engine is available.' : 'Private mode allows only Venice Private for cloud inference.')
+    : 'App-wide. Turns off Local Only for models, installed apps and web tools. Tool approval rules still apply.');
   const shellToggle = $('#net-pop-shell');
   if (shellToggle) {
     shellToggle.checked = shellNetOn;
-    shellToggle.disabled = isAirgap || !activeTask || activeTask.planMode || !shellEnabled || !state.executionAvailable;
+    shellToggle.disabled = restricted || !activeTask || activeTask.planMode || !shellEnabled || !state.executionAvailable;
   }
-  setText('#net-pop-badge', isAirgap ? 'Local Only' : shellNetOn ? 'Cloud + shell' : 'Cloud allowed');
-  setText('#net-pop-shell-note', isAirgap
+  setText('#net-pop-badge', isAirgap ? 'Local Only' : isPrivate ? 'Private' : shellNetOn ? 'Cloud + shell' : 'Cloud allowed');
+  setText('#net-pop-shell-note', isPrivate ? 'Blocked while Private mode is on.' : isAirgap
     ? 'Blocked while Local-Only Airgap is active.'
     : !activeTask
       ? 'Open or start a chat to enable shell command network.'

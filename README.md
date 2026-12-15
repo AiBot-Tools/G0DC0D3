@@ -71,6 +71,15 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 
 Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Permissions & Privacy** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
 
+### Private mode
+
+Open the shield in the top bar and turn on **Private mode**. Godmode pauses active work and limits chats, fallbacks and background requests to two destinations.
+
+- **Built-in local engine** runs the model on this computer. External servers are excluded because they can forward requests, even on localhost.
+- **Venice Private** sends prompts to Venice for inference. Godmode checks the exact model against the current catalog and blocks anonymized, unrated and stale entries. Retention depends on [Venice’s published policy](https://venice.ai/faqs/all). Turn on **Local Only** as well to exclude Venice.
+
+External web tools, connected AI apps, shell networking and network downloads are blocked. Local files and previews remain available. Saved chats and memory preferences stay unchanged. The switch cannot retract earlier requests or control unrelated apps.
+
 ## What Makes It Different
 
 - **Unified Context & Per-Chat Clean Slate**: Every chat has a 1-click composer toggle between **Memory** (Unified Context across saved memories, active projects, and recent chats) and **Clean Slate** (zero memory, zero cross-chat history, zero auto-learning, and stripped `memory.*` tools — built for clean model evals and red-teaming).

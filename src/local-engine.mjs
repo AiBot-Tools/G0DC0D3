@@ -6,6 +6,7 @@
  * and auto-registers the loaded model directly into G0DM0D3's local providers —
  * zero Ollama, zero LM Studio server setup, zero ports to configure.
  */
+import { networkLocked } from './privacy.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants as fsConstants, existsSync, promises as fs, statSync } from 'node:fs';
 import net from 'node:net';
@@ -359,7 +360,7 @@ export function createLocalEngineManager({
 
   function isLocalOnly() {
     const p = getPrivacy?.();
-    return Boolean(p?.localOnly || p?.settings?.localOnly);
+    return networkLocked(p);
   }
 
   async function explicitExternalBinary(receipt, managedInstall) {
@@ -737,7 +738,7 @@ export function createLocalEngineManager({
           label: `${alias} · Local GPU`.slice(0, 120),
           stack: 'llamacpp',
           tier: 'local',
-        });
+        }, () => child === proc && proc.exitCode === null && !proc.signalCode);
         providerId = reg?.registered?.[0] || reg?.provider?.id || '';
       }
 
@@ -938,7 +939,7 @@ export function createLocalEngineManager({
           stack: 'llamacpp',
           tier: 'local',
           ...(recommendedParameters ? { recommendedParameters } : {}),
-        });
+        }, () => child === proc && proc.exitCode === null && !proc.signalCode);
         providerId = reg?.registered?.[0] || reg?.provider?.id || '';
       }
 

@@ -25,7 +25,7 @@ import { active, terminal, fault } from './runtime-helpers.mjs';
 export class RuntimeOverseerOpsMixin {
   _privacyFilteredProviders() {
     const settings = this.getPrivacy().settings;
-    if (!settings.strictZdr && !settings.localOnly) return this.providers;
+    if (!settings.privateOnly && !settings.strictZdr && !settings.localOnly) return this.providers;
     const filtered = new Map();
     for (const [pid, provider] of this.providers.entries()) {
       if (checkProviderPrivacyAllowed(provider, settings).allowed) filtered.set(pid, provider);
@@ -1178,8 +1178,8 @@ export class RuntimeOverseerOpsMixin {
     try { settings = normalizePrivacySettings(stored || DEFAULT_PRIVACY_SETTINGS); }
     catch { settings = { ...DEFAULT_PRIVACY_SETTINGS }; }
     const providers = [...this.providers.values()].map(provider => {
-      const posture = classifyProviderZdr(provider);
       const gate = checkProviderPrivacyAllowed(provider, settings);
+      const posture = gate.posture;
       return {
         ...posture,
         postureLabel: posture.label,

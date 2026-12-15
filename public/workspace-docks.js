@@ -1397,6 +1397,7 @@ function renderSelected(data, force = false, opts = {}) {
     (task.pendingMessages || []).length,
     (task.deferredMessages || []).length,
     Boolean(state.privacy?.settings?.localOnly),
+    Boolean(state.privacy?.settings?.privateOnly),
     Boolean(state.privacy?.settings?.ephemeralSession),
   ]);
   if (!force && signature === detailSignature) return;
@@ -2530,8 +2531,10 @@ async function refresh() {
       state.fixtures = Array.isArray(data.fixtures) ? data.fixtures : [];
       window.G0DAlerts?.observeTasks(state.tasks);
       window.G0DAlerts?.observeSchedulesSummary(state.schedulesSummary);
-      if (state.veniceConnectionId && veniceCatalogConnection !== state.veniceConnectionId) {
-        veniceCatalogConnection = state.veniceConnectionId;
+      const mode = state.privacy?.settings;
+      const catalogKey = [state.veniceConnectionId, mode?.privateOnly, mode?.strictZdr, mode?.localOnly].join('|');
+      if (state.veniceConnectionId && veniceCatalogConnection !== catalogKey) {
+        veniceCatalogConnection = catalogKey;
         await loadVeniceCatalog();
         if (versionAtStart !== selectionVersion) { reschedule = true; return; }
       } else if (!state.veniceConnectionId) {

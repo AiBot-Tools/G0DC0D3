@@ -268,6 +268,9 @@ export async function handleLoopsRoutes({
     return true;
   }
 
+  if (req.method === 'POST' && url.pathname.startsWith('/api/dreams/local/') && runtime.getPrivacy().settings.privateOnly) {
+    throw Object.assign(new Error('Private mode blocks connections to external model servers. Use the built-in local engine.'), { status: 403 });
+  }
   if (req.method === 'POST' && url.pathname === '/api/dreams/local/start-stack') {
     const body = await readBody(req);
     const stack = String(body.stack || 'ollama').trim().toLowerCase();

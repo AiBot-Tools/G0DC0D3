@@ -2,7 +2,7 @@ import { APP_VERSION } from './version.mjs';
 import { randomUUID } from 'node:crypto';
 import { planWidgetRequest, parseDurationSeconds, parseWidgetNumber, WIDGET_CAPABILITY_INSTRUCTIONS } from './widget-contract.mjs';
 import { veniceEndpoint } from './venice-catalog.mjs';
-import { checkProviderPrivacyAllowed } from './privacy.mjs';
+import { networkLocked, checkProviderPrivacyAllowed } from './privacy.mjs';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -998,7 +998,7 @@ function setCached(key, value, ttlMs) {
 
 function widgetPrivacyBlocked(outboundOpts) {
   const privacy = typeof outboundOpts?.getPrivacy === 'function' ? outboundOpts.getPrivacy() : outboundOpts?.privacy;
-  return privacy?.localOnly === true || privacy?.settings?.localOnly === true
+  return networkLocked(privacy)
     || privacy?.mode === 'local_only' || privacy?.settings?.mode === 'local_only';
 }
 

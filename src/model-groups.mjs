@@ -67,7 +67,7 @@ export const MODEL_GROUP_PRESETS = Object.freeze([
     id: 'zdr-fortress',
     name: 'ZDR-Only Waterfall',
     shortName: 'ZDR-Only',
-    description: 'Strictly Zero Data Retention endpoints (Local, Venice Native ZDR, OpenRouter ZDR).',
+    description: 'Eligible routes include trusted local endpoints, Venice Private models and OpenRouter ZDR routes.',
     sortBy: 'intelligence',
     filter: meta => meta.zdr.strictZdrEligible === true
   },

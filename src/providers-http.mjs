@@ -23,7 +23,7 @@ import {
   CLI_NO_TELEMETRY_ENV,
   DEFAULT_PRIVACY_SETTINGS,
   withPolicySignal,
-  applyZdrRequestPolicy,
+  applyZdrRequestPolicy, privateRoute,
   checkProviderPrivacyAllowed,
   environmentSecrets,
   extractHost,
@@ -390,6 +390,17 @@ async function fetchProviderResponse(url, options) {
   return new Response(response.body.pipeThrough(new TransformStream(), { signal: options.signal }), {
     status: response.status, statusText: response.statusText, headers: response.headers,
   });
+}
+
+// A catalog refresh can revoke a model while the first request is in flight.
+// Check again before every compatibility retry, including continuations.
+function providerTransport(provider, privacy) {
+  if (!privacy?.privateOnly && !privacy?.strictZdr) return fetchProviderResponse;
+  return (url, options) => {
+    const gate = checkProviderPrivacyAllowed(provider, privacy);
+    if (!gate.allowed) throw Object.assign(new Error(gate.message), { code: gate.code, retryable: false });
+    return fetchProviderResponse(url, options);
+  };
 }
 
 const httpCredentials = new WeakMap();
@@ -875,7 +886,7 @@ export class HttpProvider {
     const clonedSpec = resolveCatalogEntry({ id, model, baseUrl: this.baseUrl });
     const clonedCeiling = Math.min(this.explicitOutputCeiling ?? 200000, Math.max(16000, Number(clonedSpec?.maxOutput || 64000)));
     const clonedInitial = Math.min(this.maxOutputTokens, clonedCeiling);
-    return new HttpProvider({
+    const cloned = new HttpProvider({
       id,
       label: label || `${model} · ${this.label}`,
       protocol: this.protocol,
@@ -890,13 +901,15 @@ export class HttpProvider {
       inferenceStack: this.inferenceStack,
       remoteInference: model === this.model && this.remoteInference,
     });
+    cloned[privateRoute] = this[privateRoute];
+    return cloned;
   }
   async draft(messages, signal, draftLimit = 4096, parameters = {}, opts = {}) {
     signal = withPolicySignal(signal, opts.policySignal);
     const bound = Math.min(this.maxOutputTokensCeiling || draftLimit, draftLimit);
     if (this.protocol === 'openai-chat') {
       return this.plainChat(
-        { id: this.id, label: this.label, model: this.model, protocol: this.protocol, baseUrl: this.baseUrl, tier: this.tier, inferenceStack: this.inferenceStack, remoteInference: this.remoteInference, maxOutputTokens: bound, maxOutputTokensCeiling: this.maxOutputTokensCeiling },
+        { [privateRoute]: this[privateRoute], id: this.id, label: this.label, model: this.model, protocol: this.protocol, baseUrl: this.baseUrl, tier: this.tier, inferenceStack: this.inferenceStack, remoteInference: this.remoteInference, maxOutputTokens: bound, maxOutputTokensCeiling: this.maxOutputTokensCeiling },
         messages,
         signal,
         { ...parameters, max_tokens: Math.min(parameters?.max_tokens ?? bound, bound) },
@@ -1035,7 +1048,7 @@ export class HttpProvider {
     const boosted = Math.min(this.maxOutputTokensCeiling || 32768, Math.max(draftLimit, 24576));
     const contMessages = [...messages, { role: 'assistant', content: partialText }, { role: 'user', content: AUTO_CONTINUE_PROMPT }];
     return this.plainChat(
-      { id: this.id, label: this.label, model: this.model, protocol: this.protocol, baseUrl: this.baseUrl, tier: this.tier, maxOutputTokens: boosted, maxOutputTokensCeiling: this.maxOutputTokensCeiling },
+      { [privateRoute]: this[privateRoute], id: this.id, label: this.label, model: this.model, protocol: this.protocol, baseUrl: this.baseUrl, tier: this.tier, maxOutputTokens: boosted, maxOutputTokensCeiling: this.maxOutputTokensCeiling },
       contMessages,
       signal,
       { ...parameters, max_tokens: Math.min(parameters?.max_tokens ?? boosted, boosted) },
@@ -1129,7 +1142,7 @@ export class HttpProvider {
     signal = withPolicySignal(signal, opts.policySignal);
     if (this.closed) return { type: 'error', code: 'provider_configuration', message: 'Provider is closed.', retryable: false };
     const privacy = opts.privacy || DEFAULT_PRIVACY_SETTINGS;
-    const gate = checkProviderPrivacyAllowed(choice, privacy);
+    const gate = checkProviderPrivacyAllowed({ ...choice, baseUrl: this.baseUrl, protocol: this.protocol }, privacy);
     if (!gate.allowed) {
       opts.onOutbound?.({ providerId: choice.id, host: extractHost(choice.baseUrl), protocol: choice.protocol, zdrClass: gate.posture.zdrClass, zdrFlags: [], secretsRedacted: 0, blocked: true, reason: gate.message });
       return { type: 'error', code: gate.code, message: gate.message, retryable: false };
@@ -1208,6 +1221,7 @@ export class HttpProvider {
       applyReasoningPolicy(choice, body, { effort: opts.taskEffort, reasoningCap: opts.requestProfile?.reasoningCap });
     }
     const { zdrFlags } = applyZdrRequestPolicy(choice, body, privacy);
+    const sendRequest = providerTransport(choice, privacy);
     const catalogEndpoint = this.baseUrl + '/chat/completions';
     const recordRequest = (requestBody, reason) => {
       const requestSnapshot = buildRedactedOutboundSnapshot({ endpoint: catalogEndpoint, headers, body: requestBody,
@@ -1219,13 +1233,13 @@ export class HttpProvider {
     recordRequest(body);
     const reqTimeout = AbortSignal.timeout(Number.isFinite(opts.turnTimeoutMs) && opts.turnTimeoutMs > 0 ? Math.max(this.timeoutMs, opts.turnTimeoutMs) : this.timeoutMs);
     const reqSignal = (signal && typeof signal === 'object' && 'aborted' in signal) ? AbortSignal.any([signal, reqTimeout]) : reqTimeout;
-    let res = await fetchProviderResponse(catalogEndpoint, {
+    let res = await sendRequest(catalogEndpoint, {
       method: 'POST', redirect: 'error', signal: reqSignal, headers,
       body: JSON.stringify(body),
     });
     res = await retryMlxHighEffort(choice, res, body, key, async adapted => {
       recordRequest(adapted, 'Compatibility retry: local template explicitly requires xhigh reasoning effort.');
-      return fetchProviderResponse(catalogEndpoint, { method: 'POST', redirect: 'error', signal: reqSignal, headers, body: JSON.stringify(adapted) });
+      return sendRequest(catalogEndpoint, { method: 'POST', redirect: 'error', signal: reqSignal, headers, body: JSON.stringify(adapted) });
     });
     // Surgical HTTP 400 fallback:
     // Pass 1: strip optional hints (reasoning_effort, stream_options, prefill, incompatible sampling params) while KEEPING tools intact.
@@ -1245,7 +1259,7 @@ export class HttpProvider {
       delete step1.stream_options;
       currentBody = step1;
       recordRequest(currentBody, 'Compatibility retry: optional controls or tools removed after HTTP 400.');
-      res = await fetchProviderResponse(catalogEndpoint, {
+      res = await sendRequest(catalogEndpoint, {
         method: 'POST', redirect: 'error', signal: reqSignal, headers,
         body: JSON.stringify(currentBody),
       });
@@ -1259,7 +1273,7 @@ export class HttpProvider {
       delete step1b.stream_options;
       currentBody = step1b;
       recordRequest(currentBody, 'Compatibility retry: optional controls or tools removed after HTTP 400.');
-      res = await fetchProviderResponse(catalogEndpoint, {
+      res = await sendRequest(catalogEndpoint, {
         method: 'POST', redirect: 'error', signal: reqSignal, headers,
         body: JSON.stringify(currentBody),
       });
@@ -1272,7 +1286,7 @@ export class HttpProvider {
       toolsActiveForParse = null;
       currentBody = step2;
       recordRequest(currentBody, 'Compatibility retry: optional controls or tools removed after HTTP 400.');
-      res = await fetchProviderResponse(catalogEndpoint, {
+      res = await sendRequest(catalogEndpoint, {
         method: 'POST', redirect: 'error', signal: reqSignal, headers,
         body: JSON.stringify(currentBody),
       });
@@ -1712,6 +1726,7 @@ export class HttpProvider {
     if (effectiveCtxForClamp) clampMaxTokensToContextWindow(body, effectiveCtxForClamp, this.protocol);
     applyReasoningPolicy(this, body, { effort: taskEffort, reasoningCap: profile.reasoningCap,
       allowThinking: !prefillMeta?.rawPrefill && (!nativeReplay || nativeReplay.allToolTurnsHaveSignedThinking !== false) });
+    const sendRequest = providerTransport(this, privacy);
     const { zdrFlags } = applyZdrRequestPolicy(this, body, privacy);
     if(onDelta){
       body.stream=true;
@@ -1728,10 +1743,10 @@ export class HttpProvider {
     const baseTimeoutMs = Number.isFinite(turnTimeoutMs) && turnTimeoutMs > 0 ? Math.max(this.timeoutMs, turnTimeoutMs) : this.timeoutMs;
     const effectiveTimeoutMs = (this.tier === 'local' && taskEffort === 'fast') ? Math.min(baseTimeoutMs, 300_000) : baseTimeoutMs;
     const timeout=AbortSignal.timeout(effectiveTimeoutMs);
-    let response=await fetchProviderResponse(endpoint,{method:'POST',headers,body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,timeout]):timeout,redirect:'error'});
+    let response=await sendRequest(endpoint,{method:'POST',headers,body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,timeout]):timeout,redirect:'error'});
     response = await retryMlxHighEffort(this, response, body, key, async adapted => {
       recordRequest(adapted, 'Compatibility retry: local template explicitly requires xhigh reasoning effort.');
-      return fetchProviderResponse(endpoint, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers, body: JSON.stringify(adapted) });
+      return sendRequest(endpoint, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers, body: JSON.stringify(adapted) });
     });
     // Stage-1 graceful HTTP 400 downgrade: preserve reasoning.effort & prompt_cache_key if only summary/xhigh/extra_body/chat_template_kwargs/enable_thinking/reasoning_budget was rejected.
     if (response.status === 400 && (body.reasoning?.summary || body.reasoning?.effort === 'xhigh' || body.thinking || body.extra_body || body.chat_template_kwargs || body.enable_thinking !== undefined || body.reasoning_effort === 'none' || body.reasoning_budget_tokens !== undefined || body.thinking_token_budget !== undefined || body.output_config?.effort !== undefined)) {
@@ -1760,7 +1775,7 @@ export class HttpProvider {
         if (gLevel && !softBody.reasoning_effort) softBody.reasoning_effort = gLevel;
       }
       recordRequest(softBody, 'Compatibility retry: reduced reasoning controls after HTTP 400.');
-      response = await fetchProviderResponse(endpoint, { method: 'POST', headers, body: JSON.stringify(softBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect:'error' });
+      response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(softBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect:'error' });
     }
     // Stage-2 defensive HTTP 400 fallback: strip all injected reasoning/cache/stream/prefill/sampling params
     // and fall back from native multi-turn replay to portable JSON handoff if an upstream proxy rejected it.
@@ -1781,12 +1796,12 @@ export class HttpProvider {
         prefillMeta = null;
       }
       recordRequest(retryBody, 'Compatibility retry: optional request controls removed after HTTP 400.');
-      response = await fetchProviderResponse(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+      response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
       if (response.status === 400 && hasOptionalSamplingParams(retryBody)) {
         await response.body?.cancel?.().catch(() => {});
         retryBody = stripOptionalSamplingParams(retryBody);
         recordRequest(retryBody, 'Compatibility retry: optional sampling removed after HTTP 400.');
-        response = await fetchProviderResponse(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+        response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
       }
     }
     if(body.stream&&response.ok&&response.body&&!(response.headers?.get('content-type')||'').toLowerCase().includes('application/json')) {
@@ -2337,6 +2352,7 @@ export class HttpProvider {
     const effectiveCtxForClamp = this.contextWindow || (this.tier === 'local' ? this.modelMetadata?.contextWindow : null);
     if (effectiveCtxForClamp) clampMaxTokensToContextWindow(body, effectiveCtxForClamp, this.protocol);
     applyReasoningPolicy(this, body, { effort: context.task?.effort, reasoningCap: profile.reasoningCap });
+    const sendRequest = providerTransport(this, privacy);
     const { zdrFlags } = applyZdrRequestPolicy(this, body, privacy);
     if (onDelta) {
       body.stream = true;
@@ -2352,10 +2368,10 @@ export class HttpProvider {
     recordRequest(body);
     const effectiveTimeoutMs = Number.isFinite(turnTimeoutMs) && turnTimeoutMs > 0 ? Math.max(this.timeoutMs, turnTimeoutMs) : this.timeoutMs;
     const timeout = AbortSignal.timeout(effectiveTimeoutMs);
-    let response = await fetchProviderResponse(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+    let response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
     response = await retryMlxHighEffort(this, response, body, key, async adapted => {
       recordRequest(adapted, 'Compatibility retry: local template explicitly requires xhigh reasoning effort.');
-      return fetchProviderResponse(endpoint, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers, body: JSON.stringify(adapted) });
+      return sendRequest(endpoint, { method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers, body: JSON.stringify(adapted) });
     });
     if (response.status === 400 && (hasReasoningPolicy(body) || body.stream_options || hasIncompatibleSamplingParams(this.model, this.protocol, body) || hasOptionalSamplingParams(body))) {
       await response.body?.cancel?.().catch(() => {});
@@ -2363,12 +2379,12 @@ export class HttpProvider {
       stripReasoningPolicy(retryBody);
       delete retryBody.stream_options;
       recordRequest(retryBody, 'Compatibility retry: optional request controls removed after HTTP 400.');
-      response = await fetchProviderResponse(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+      response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
       if (response.status === 400 && hasOptionalSamplingParams(retryBody)) {
         await response.body?.cancel?.().catch(() => {});
         retryBody = stripOptionalSamplingParams(retryBody);
         recordRequest(retryBody, 'Compatibility retry: optional sampling removed after HTTP 400.');
-        response = await fetchProviderResponse(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+        response = await sendRequest(endpoint, { method: 'POST', headers, body: JSON.stringify(retryBody), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
       }
     }
     if (!response.ok) {

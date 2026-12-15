@@ -2,7 +2,7 @@ import { promises as fs, readFileSync, constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
+import { networkLocked, checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 
 const MASTER_BENCHMARKS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'model-benchmarks.json');
 
@@ -897,7 +897,7 @@ export async function createModelCatalog({ dataDir, fetchImpl = globalThis.fetch
       return doRefresh(opts);
     },
     async ensureFresh({ privacy = DEFAULT_PRIVACY_SETTINGS, onOutbound, force = false } = {}) {
-      if (privacy?.localOnly) {
+      if (networkLocked(privacy)) {
         return {
           entries: liveEntries.slice(),
           updatedAt,

@@ -276,11 +276,12 @@ function describeEffectiveBoundary(task, { localOnly, globalRules } = {}) {
 
   const requested = net.requested ?? task.execution?.network;
   const cmdEnabled = net.commandExecution ?? task.execution?.enabled;
-  const airgap = localOnly ?? state?.privacy?.settings?.localOnly ?? net.localOnly;
+  const airgap = state?.privacy?.settings?.privateOnly || (localOnly ?? state?.privacy?.settings?.localOnly ?? net.localOnly);
   const inPlanMode = Boolean(appr.planMode ?? task.planMode);
   let networkLine = 'Not granted for commands';
   if (requested === true) {
     if (cmdEnabled !== true) networkLine = 'Granted, but command execution is disabled';
+    else if (state?.privacy?.settings?.privateOnly) networkLine = 'Blocked by Private mode';
     else if (airgap === true) networkLine = 'Granted, but blocked by Local-Only airgap';
     else if (inPlanMode) networkLine = 'Granted, but command execution is blocked in Plan Mode';
     else if (ws.sandboxEnforced === false) networkLine = 'Granted, but the command sandbox is unavailable';

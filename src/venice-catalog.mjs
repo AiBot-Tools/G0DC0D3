@@ -1,3 +1,4 @@
+import { privateRoute } from './privacy.mjs';
 // Catalog choices are explicit chat or patch selections. Connected routes keep
 // their own identities and credentials when the public catalog refreshes.
 export const veniceEndpoint = 'https://api.venice.ai/api/v1';
@@ -7,6 +8,21 @@ export const isCatalogModel = id => typeof id === 'string' && id.startsWith(pref
 export function createVeniceCatalog(providers, fetchCatalog = fetch, privacySettings = () => ({})) {
   const source = () => [...providers.values()].find(p => p.baseUrl === veniceEndpoint && p.protocol === 'openai-chat' && p.available && !p.closed && p.catalogChoice);
   let records = new Map(), expires = 0, pending, warning = '', fetchedAt = null;
+  // Look up the exact model again at dispatch. Old choices lose access on
+  // expiry, a failed refresh, removal or a rating change, including retries.
+  const rating = p => !warning && Date.now() < expires ? records.get(prefix + p.model)?.privacy : null;
+  const allowed = (p, settings) => {
+    // Retain cached local-only choices for audit. The send gate blocks them
+    // and records the refusal, without contacting the provider.
+    if (settings.localOnly) return !settings.privateOnly;
+    return !(settings.privateOnly || settings.strictZdr) || rating(p) === 'private';
+  };
+  function choiceFor(s, entry, settings = privacySettings()) {
+    if (!s || !entry || !allowed(entry, settings)) return;
+    const choice = s.catalogChoice(entry);
+    if (choice) choice[privateRoute] = rating;
+    return choice;
+  }
   async function refresh() {
     try {
       const headers = source()?.catalogHeaders?.() || {};
@@ -63,7 +79,8 @@ export function createVeniceCatalog(providers, fetchCatalog = fetch, privacySett
           supportsFunctionCalling: Boolean(supportsFunctionCalling),
           ...(Number.isInteger(spec.availableContextTokens) && spec.availableContextTokens > 0 ? { contextWindow: spec.availableContextTokens } : {}),
           ...(Number.isInteger(spec.maxCompletionTokens) && spec.maxCompletionTokens > 0 ? {maxCompletionTokens:spec.maxCompletionTokens} : {}) };
-        next.set(id, { id, model: entry.id, label: String(spec.name || entry.id).slice(0, 200), limit, supportsReasoning, supportsFunctionCalling, modelMetadata });
+        const privacy = spec.privacy === 'private' || spec.privacy === 'anonymized' ? spec.privacy : 'unknown';
+        next.set(id, { id, model: entry.id, privacy, [privateRoute]: rating, label: String(spec.name || entry.id).slice(0, 200), limit, supportsReasoning, supportsFunctionCalling, modelMetadata });
       }
       if (!next.size) throw new Error();
       records = next;
@@ -76,30 +93,34 @@ export function createVeniceCatalog(providers, fetchCatalog = fetch, privacySett
     }
   }
   return {
+    privacyRevision: () => [fetchedAt, Boolean(warning), Date.now() < expires].join('/'),
     async list(force = false) {
       const connected = Boolean(source());
-      if (privacySettings().localOnly) return { connected, models: connected ? [...records.values()] : [],
+      const initial = privacySettings();
+      if (initial.localOnly) return { connected, models: connected && !initial.privateOnly ? [...records.values()] : [],
         warning: 'Local-only inference is enabled. Catalog refresh is paused.', fetchedAt, stale: true };
       if (connected && (force || Date.now() >= expires)) {
         pending ??= refresh().finally(() => { pending = null; });
         await pending;
       }
       for (const provider of providers.values()) if (provider.baseUrl === veniceEndpoint && provider.protocol === 'openai-chat') {
+        provider[privateRoute] = rating;
         const meta = records.get(prefix + provider.model)?.modelMetadata;
         if (meta) provider.modelMetadata = { ...(provider.modelMetadata || {}), ...meta };
       }
-      return { connected, models: connected ? [...records.values()] : [], warning: connected ? warning : '', fetchedAt, stale: connected && Boolean(warning) };
+      const settings = privacySettings();
+      return { connected, models: connected ? [...records.values()].filter(e => allowed(e, settings)) : [], warning: connected ? warning : '', fetchedAt, stale: connected && Boolean(warning) };
     },
     get(id) {
       const entry = records.get(id);
-      return entry && source()?.catalogChoice(entry);
+      return choiceFor(source(), entry);
     },
     cached() {
       const s = source();
       if (!s) return [];
-      const out = [];
+      const out = [], settings = privacySettings();
       for (const entry of records.values()) {
-        const choice = s.catalogChoice(entry);
+        const choice = choiceFor(s, entry, settings);
         if (choice) out.push(choice);
       }
       return out;

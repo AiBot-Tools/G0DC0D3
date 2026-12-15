@@ -1089,10 +1089,19 @@ body[data-app-mode="godcode"] #composer-ultra-state {
 #model-picker.is-custom-picker #model-picker-params {
   display: none;
 }
+#header-airgap-pill.is-private { color: var(--signal); border-color: var(--signal-line); background: var(--panel-raised); }
+#header-airgap-pill.is-private .header-cap-dot { background: var(--signal); }
+@media (min-width: 980px) {
+  #header-airgap-pill { width: auto; padding-inline: 8px; gap: 5px; }
+  #header-airgap-pill #header-network-label { display: inline; font-size: .78rem; }
+  #header-airgap-pill .header-cap-dot { display: none; }
+}
 .network-popover {
   position: fixed;
   z-index: 60;
-  width: min(304px, calc(100vw - 24px));
+  width: min(344px, calc(100vw - 24px));
+  max-height: calc(100dvh - 96px);
+  overflow: auto;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 12px;

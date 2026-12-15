@@ -5,7 +5,7 @@ import path from 'node:path';
 import { HttpProvider } from './providers.mjs';
 import { localEffortHints } from './provider-reasoning.mjs';
 import { sanitizeDefaultParameters } from './providers-http.mjs';
-import { isLoopbackUrl, isPrivateLanUrl } from './privacy.mjs';
+import { networkLocked, isLoopbackUrl, isPrivateLanUrl, privateRoute } from './privacy.mjs';
 
 const MAX_LOCAL_MODELS = 64;
 const MAX_SAVED_FILE_BYTES = 1024 * 1024;
@@ -864,7 +864,7 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
       return { chat: true, tools: verified, detail: verified ? '' : tool.error || 'Check tool calling and the chat template.' };
     },
 
-    register(input) { return serialize(async () => {
+    register(input, engineAlive) { return serialize(async () => {
       const entry = normalizeLocalInput(input);
       // Only carry over existing saved apiKey when updating the EXACT SAME baseUrl (prevents cross-origin token leak!)
       const existing = entries.get(entry.id);
@@ -924,6 +924,9 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
       if (!entry.apiKey && entry.requiresApiKey && existing?.credentialRef && existing.baseUrl === entry.baseUrl) entry.credentialRef = existing.credentialRef;
       // Construct before mutating durable state or closing the previous provider.
       const provider = buildProvider(entry);
+      if (typeof engineAlive === 'function' && isLoopbackUrl(entry.baseUrl)) {
+        provider[privateRoute] = p => p.model === entry.model && p.baseUrl === entry.baseUrl && engineAlive() ? 'managed' : null;
+      }
       let previousRecord = null;
       let writtenRef = null;
       try {
@@ -1000,7 +1003,7 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
       const rawCustom = String(customBaseUrl || '').trim();
       if (rawCustom) {
         const { parsed, href: parsedCustom, loopback, lan } = parseStrictEndpointUrl(rawCustom, { requireHttpsForRemote: true, label: 'custom scan URL' });
-        if (privacy?.localOnly && !loopback && !lan) {
+        if (networkLocked(privacy) && !loopback && (!lan || privacy?.privateOnly)) {
           throw fault('Local-Only Airgap Mode only allows scanning loopback or private LAN servers.', 403, 'PRIVACY_LOCAL_ONLY');
         }
         const cleanCustom = stripKnownApiSuffix(parsedCustom) || parsedCustom;
@@ -1071,7 +1074,7 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
 
     async inspectHuggingFaceRepo(rawRef, { privacy = null, timeoutMs = DEFAULT_HF_INSPECT_TIMEOUT_MS, filePath = null, revision = null } = {}) {
       const normalized = normalizeHuggingFaceRef(rawRef, { filePath, revision });
-      if (privacy?.localOnly) {
+      if (networkLocked(privacy)) {
         return {
           ...normalized,
           offline: true,
@@ -1229,7 +1232,7 @@ export async function createLocalProviderManager({ dataDir, providers, keychain,
     },
 
     async pullOllamaModel({ model, baseUrl = 'http://127.0.0.1:11434', privacy = null, timeoutMs = DEFAULT_PULL_TIMEOUT_MS, filePath = null, revision = null, recommendedParameters = null } = {}) {
-      if (privacy?.localOnly) {
+      if (networkLocked(privacy)) {
         throw fault('Cannot download models from the internet while Local-Only Airgap Mode is enabled.', 403, 'PRIVACY_LOCAL_ONLY');
       }
       const raw = String(model || '').trim();

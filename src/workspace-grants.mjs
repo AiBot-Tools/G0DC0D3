@@ -1,3 +1,4 @@
+import { networkLocked } from './privacy.mjs';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -607,7 +608,7 @@ export function computeEffectiveBoundary(task, { globalPermissions = null, priva
     ? task.permissionRules
     : (Array.isArray(globalPermissions?.rules) ? globalPermissions.rules : [...PERMISSION_PRESETS.safe]);
   const preset = detectPermissionPresetName(effectiveRules);
-  const localOnly = Boolean(privacy?.settings?.localOnly ?? privacy?.localOnly);
+  const localOnly = networkLocked(privacy);
   const execEnabled = Boolean(task?.execution?.enabled);
   const netRequested = Boolean(task?.execution?.network);
   const netEffective = Boolean(execEnabled && netRequested && !localOnly);

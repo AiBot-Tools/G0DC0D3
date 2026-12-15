@@ -127,6 +127,10 @@ export async function handlePrivacyOpsRoutes({ req, res, url, readBody, readOpti
       delete body.expectedSettings;
     }
     const updated = await runtime.updatePrivacy(body);
+    if ((body.privateOnly || body.strictZdr) && !updated.settings.localOnly) {
+      await runtime.catalog?.list?.();
+      Object.assign(updated, runtime.getPrivacy());
+    }
     if (updated?.settings?.ephemeralSession === true) {
       await runtime.dreams?.pauseAll?.('Paused automatically: Ephemeral / Burn Bag mode active.').catch?.(() => {});
     }

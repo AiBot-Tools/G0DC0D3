@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { HttpProvider } from './providers.mjs';
-import { checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
+import { networkLocked, checkProviderPrivacyAllowed, DEFAULT_PRIVACY_SETTINGS } from './privacy.mjs';
 import { windowsDpapiKeychain } from './win-native.mjs';
 export { windowsDpapiKeychain };
 
@@ -611,7 +611,7 @@ export async function createProviderSettings(providers, keychain, { dataDir, fet
       };
 
       const cached = catalogCache.get(provider);
-      if (privacy?.localOnly) {
+      if (networkLocked(privacy)) {
         const models = buildMerged(cached?.rows || []);
         onOutbound?.({
           providerId: `catalog:${provider}`,
