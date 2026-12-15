@@ -1,3 +1,4 @@
+import { artifactInstructions, isArtifactCheck } from './artifact-checks.mjs';
 /** Versioned controller instructions. Task text, source and learned notes never enter this role. */
 import { TOOL_BATCH_INSTRUCTIONS } from './tool-batch.mjs';
 export const PROMPT_VERSION = 'g0dc0d3-worker/19';
@@ -618,7 +619,8 @@ export function taskContextData(context) {
       },
       tools: (context.tools || []).map(tool => tool.name)
     },
-    ownerChecks: (task.checks || []).map(({ name, command }) => ({ name, command })),
+    ownerChecks: (task.checks || []).filter(c => !isArtifactCheck(c)).map(({ name, command }) => ({ name, command })),
+    artifactContract: artifactInstructions(task) || undefined,
     // Native replay moves volatile environment context here for cache stability.
     // Recalled memory always belongs in reference data, regardless of layout.
     ...(context.nativePrefixStable && (context.detectedStack?.length || files.length) ? { detectedStack: context.detectedStack?.length ? context.detectedStack : detectWorkspaceStack(files) } : {}),
@@ -691,6 +693,9 @@ export function formatCompactTurnContext(context) {
     const ucBlock = formatUnifiedContextBlock(context.unifiedContext, { contextMode: task.contextMode });
     if (ucBlock) parts.push(`<unified_context>\n${ucBlock.trim()}\n</unified_context>`);
   }
+  const fileChecks = artifactInstructions(task);
+  if (fileChecks) parts.push(fileChecks);
+  if (task.recoverySummary?.code === 'ARTIFACT_MISMATCH') parts.push(task.recoverySummary.message);
   parts.push(`<objective>\n${task.objective || ''}\n</objective>`);
   const constraints = task.codeWorkspace ? (task.constraints || []).filter(text => !text.startsWith('No project is attached.')) : task.constraints || [];
   if (constraints.length) parts.push(`<owner_constraints>\n${JSON.stringify(constraints)}\n</owner_constraints>`);

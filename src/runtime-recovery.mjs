@@ -98,6 +98,29 @@ export class RuntimeRecoveryMixin {
     if (!this._current(id, epoch, signal)) return;
     if (this.getOperations(id).some(operation => !['succeeded', 'failed'].includes(operation.status))) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Unresolved command or tool effects require owner review before any retry or model switch.' });
     let task = this.getTask(id);
+    if (incident.code === 'ARTIFACT_MISMATCH') {
+      if (task.pendingMessages?.length) return task;
+      if (task.calls >= task.policy.maxCalls) return this._status(id, epoch, 'paused_budget', {
+        code: 'CALL_BUDGET', message: 'Call budget exhausted. ' + incident.message, lastIncident: incident,
+      });
+      // A different assistant message or an edit to an unrelated file isn't a repair.
+      const fingerprint = sha256(stableJson([task.contractVersion, incident.checks.map(c => [c.command, c.artifactHash])]));
+      if (task.routing?.artifactRepair === fingerprint || ['ask', 'switch_model'].includes(task.policy.mode) || task.policy.autoContinue === false
+        || task.recoveries >= task.policy.maxAttempts || task.pendingApproval) {
+        return this._status(id, epoch, 'waiting_input', { ...incident, retryable: false });
+      }
+      if (!this.crew.reserveRecovery(id)) return this._status(id, epoch, 'blocked', {
+        code: 'CREW_BUDGET', message: 'The shared crew recovery budget is exhausted.', lastIncident: incident,
+      });
+      return this.store.updateTask(id, current => {
+        current.routing ||= {};
+        current.routing.artifactRepair = fingerprint;
+        current.lastIncident = { ...incident, diagnosis: 'verification' };
+        current.recoveries += 1;
+        current.status = 'recovering';
+        return current;
+      }, 'recovery.started', { incident, diagnosis: 'verification', providerId: task.providerId });
+    }
     if (incident.code === 'TOOL_BATCH_LIMIT') {
       // This is a rejected response, not a failed tool execution. Nothing from
       // the batch may be dispatched or truncated before the model repairs it.

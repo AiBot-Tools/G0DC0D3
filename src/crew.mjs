@@ -1,3 +1,4 @@
+import { isArtifactCheck } from './artifact-checks.mjs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -103,7 +104,7 @@ export class CrewController {
     const ownerChecks = parent.checks?.length && parent.checksContractVersion === parent.contractVersion;
     const registered = !parent.followups?.length && (parent.fixtureId || parent.acceptance?.checkType);
     if (!ownerChecks && !registered) throw fault('CREW_CHECKS_REQUIRED', 'Add checks for the current task before using a crew.');
-    if (ownerChecks && !parent.execution?.enabled) throw fault('EXECUTION_DISABLED', 'Enable the task command grant to run its configured checks.');
+    if (ownerChecks && !parent.execution?.enabled && !parent.checks.every(isArtifactCheck)) throw fault('EXECUTION_DISABLED', 'Enable the task command grant to run its configured checks.');
   }
   eligibleModels(parent) {
     const allowed = this.runtime._privacyFilteredProviders();

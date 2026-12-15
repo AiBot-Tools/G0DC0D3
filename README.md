@@ -159,6 +159,27 @@ erase copies in chat transcripts, exports, backups, filesystem snapshots or SSD
 history. Soft “forget” archives a memory; hard delete removes it from the memory
 store. Full Burn Bag additionally removes saved chats when requested.
 
+### Check a saved JSON report
+
+In project **Checks** or **Settings → Shell Execution & Checks**, add one line like this.
+
+```text
+@json report.json violationCount:integer decisions:array
+```
+
+Godmode checks the saved file in the workspace snapshot. This line requires exactly
+the two named top-level fields. Supported types are `integer` (safe integers),
+`number`, `boolean`, `string`, `array`, `object` and `null`. Use a relative JSON
+path without spaces and field names made of letters, digits, dots, underscores
+or hyphens. For nested structure, field values or business rules, add a separate
+owner-controlled test command. Binary and oversized files cannot be certified.
+
+The reserved `@json` check runs without a shell. Ordinary commands still require
+their own grant. With only JSON checks and automatic recovery enabled, the model
+can repair a mismatch within its existing budget. If the same failing files
+remain unchanged, Godmode stops for review. A new owner follow-up requires
+reconfirming the checks. A normal chat needs no configuration.
+
 ### Repeated tool calls
 
 Godmode and its built-in workers compare tool names and canonical JSON arguments

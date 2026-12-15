@@ -1,3 +1,4 @@
+import { isArtifactCheck } from './artifact-checks.mjs';
 import { regexSearch } from './regex-search.mjs';
 import { TOOLS, validateTool } from './tool-schema.mjs';
 import { runCommand, validateExecution, validateChecks } from './runner.mjs';
@@ -1572,10 +1573,10 @@ export class Broker {
         const snapshot = await snapshotWorkspace(task.workspace, { expectedRoot: task.workspace });
         result = { status: 'unknown', code: 'NO_CONFIGURED_CHECKS', snapshotHash: snapshot.snapshotHash, checks: [{ name: 'conversation', status: 'unknown', detail: 'No owner checks are configured. No evaluator or command ran. Answer the request directly; artifacts still require owner review.' }] };
       } else {
-        if (task.checks?.length) {
+        if (task.checks?.some(check => !isArtifactCheck(check))) {
           operation.customCommands = true; operation.status = 'dispatching'; this.store.putOperation(operation);
-          if (this.store.requireTask(taskId).verification) this.store.updateTask(taskId, current => { current.verification = null; return current; });
         }
+        if (task.checks?.length && this.store.requireTask(taskId).verification) this.store.updateTask(taskId, current => { current.verification = null; return current; });
         const before = await snapshotWorkspace(task.workspace, { expectedRoot: task.workspace });
         if (!this.evaluator) result = { status: 'unknown', snapshotHash: before.snapshotHash, checks: [{ name: 'configured evaluator', status: 'unknown', detail: 'No evaluator configured.' }] };
         else result = await evaluateBounded(this.evaluator, this.store.requireTask(taskId), { signal });

@@ -1430,6 +1430,8 @@ export class Runtime {
   updateChecks(id, checks) {
     this._assertOwnerSettingsIdle(id); checks = normalizeChecks(checks);
     return this.store.updateTask(id, current => {
+      if (current.routing) delete current.routing.artifactRepair;
+      if (current.lastIncident?.code === 'ARTIFACT_MISMATCH') current.lastIncident = null;
       current.checks = checks; current.checksContractVersion = current.contractVersion || 1; current.epoch += 1; current.verification = null;
       if (current.status === 'completed') { current.status = 'paused'; current.completionKind = null; delete current.completedAt; delete current.acceptedSnapshotHash; }
       return current;

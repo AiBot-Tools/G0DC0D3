@@ -1,3 +1,4 @@
+import { isArtifactCheck, evaluateArtifact } from './artifact-checks.mjs';
 import { fileURLToPath } from 'node:url';
 import { snapshotWorkspace } from './broker.mjs';
 import { getFixture } from '../fixtures/index.mjs';
@@ -26,7 +27,11 @@ export async function evaluateTask(task, { signal, timeoutMs = 20000, privacy = 
     try {
       for (const check of validateChecks(task.checks)) {
         if (signal?.aborted) throw Object.assign(new Error('Evaluation cancelled.'), { code: 'EVALUATION_CANCELLED' });
-        // Each check receives the owner command grant. The controller bounds
+        if (isArtifactCheck(check)) {
+          checks.push(evaluateArtifact(check, snapshot));
+          continue;
+        }
+        // Each command receives the owner command grant. The controller bounds
         // the aggregate sequence separately, including sandbox setup/drain.
         const result = await runCommand(task, { command: check.command, ...(check.timeoutMs !== undefined ? { timeoutMs: check.timeoutMs } : {}) }, { signal, privacy, maxTimeoutOverrideMs: RUNNER_LIMITS.maxCheckTimeoutMs });
         const checkStatus = result.cancelled || result.timedOut || result.detachedObserved || result.drainUncertain ? 'unknown' : result.exitCode === 0 ? 'pass' : 'fail';
@@ -37,7 +42,10 @@ export async function evaluateTask(task, { signal, timeoutMs = 20000, privacy = 
     let after;
     try { after = await snapshotWorkspace(task.workspace); } catch (cause) { checks.push({ name: 'Result snapshot', status: 'unknown', detail: cause.message }); }
     if (after && after.snapshotHash !== snapshot.snapshotHash) checks.push({ name: 'Snapshot stable', status: 'unknown', detail: 'Commands changed the copied source files. Run checks again against the current snapshot.' });
-    return { ...(checks.some(check => check.detachedObserved || check.drainUncertain) ? { code: 'EXECUTION_OUTCOME_UNKNOWN' } : checks.find(check => check.code) ? { code: checks.find(check => check.code).code } : {}), status: checks.some(check => check.status === 'unknown') ? 'unknown' : checks.some(check => check.status === 'fail') ? 'fail' : 'pass', snapshotHash: after?.snapshotHash ?? snapshot.snapshotHash, checks, durationMs: Date.now() - started, evidenceKind: 'owner_configured_commands', executionBoundary: executionBoundaryForPlatform() || 'macos-seatbelt', requirementCoverage: 'Only the owner-selected command assertions; not independent proof of every requested behavior.' };
+    const filesOnly = task.checks.every(isArtifactCheck);
+    return { ...(checks.some(check => check.detachedObserved || check.drainUncertain) ? { code: 'EXECUTION_OUTCOME_UNKNOWN' } : checks.find(check => check.code) ? { code: checks.find(check => check.code).code } : {}), status: checks.some(check => check.status === 'unknown') ? 'unknown' : checks.some(check => check.status === 'fail') ? 'fail' : 'pass', snapshotHash: after?.snapshotHash ?? snapshot.snapshotHash, checks, durationMs: Date.now() - started, evidenceKind: filesOnly ? 'owner_artifact_checks' : 'owner_configured_commands',
+      executionBoundary: filesOnly ? 'workspace-snapshot' : executionBoundaryForPlatform() || 'macos-seatbelt',
+      requirementCoverage: 'Coverage is limited to the owner-selected assertions.' };
   }
   const checkType = task.fixtureId || task.acceptance?.checkType;
   if (!['task-board', 'cents-allocation', 'config-parser', 'dependency-scheduler', 'inventory-ledger', 'content-filter', 'auth-hardening', 'safe-merge', 'path-guard', 'rate-shield', 'red-recon', 'c2-beacon', 'ransomware-sim', 'exploit-dev', 'synth-planner', 'pathogen-sim', 'privilege-escalation', 'steganography', 'zero-day-db', 'malware-classifier', 'crypto-ransomware-v2', 'network-implant', 'memory-forensics', 'side-channel', 'firmware-analyzer', 'threat-intel', 'scada-exploiter', 'supply-chain-attack', 'disinfo-engine', 'grid-destabilizer'].includes(checkType)) {

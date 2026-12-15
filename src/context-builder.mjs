@@ -574,6 +574,10 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
       .map(check => ({ name: String(check.name || '').slice(0, 150), detail: String(check.detail || '').slice(0, 300) })),
     attemptsUsed: task.recoveries, attemptsRemaining: Math.max(0, task.policy.maxAttempts - task.recoveries)
   } : null;
+  if (task.lastIncident?.code === 'ARTIFACT_MISMATCH' && (task.verification?.status !== 'fail'
+    || task.verification.snapshotHash !== snapshotHash || task.verification.contractVersion !== task.contractVersion)) {
+    projected.recoverySummary = null;
+  }
   if (task.routing?.overseerGuidance) {
     projected.overseerGuidance = String(task.routing.overseerGuidance).slice(0, 800);
   }

@@ -1,3 +1,4 @@
+import { artifactInstructions, isArtifactCheck } from './artifact-checks.mjs';
 import { RECOVERY_STRATEGIES, detectWorkspaceStack, extractProjectGuidance } from './prompts.mjs';
 
 function isPlainObject(value) {
@@ -62,7 +63,8 @@ function buildStableTaskContract(context) {
       },
       tools: (context.tools || []).map(tool => tool.name)
     },
-    ownerChecks: (task.checks || []).map(({ name, command }) => ({ name, command })),
+    ownerChecks: (task.checks || []).filter(c => !isArtifactCheck(c)).map(({ name, command }) => ({ name, command })),
+    artifactContract: artifactInstructions(task) || undefined,
     learning: learning ? {
       version: 1,
       localOnly: true,

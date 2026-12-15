@@ -72,6 +72,7 @@ export function taskOutcome(task) {
   }
   if (!['blocked', 'failed', 'waiting_input'].includes(task.status) || !task.blocker) return null;
   const blocker = task.blocker, code = String(blocker.code || '').toUpperCase();
+  if (code === 'ARTIFACT_MISMATCH') return { kind: 'verification', label: 'Needs review', detail: blocker.message };
   if (code === 'RACE_DECLINED') return {kind:'declined',label:'Comparison stopped',detail:blocker.message};
   if (code === 'VENICE_OUTPUT_LIMIT') {
     const next = task.calls >= task.policy?.maxCalls ? 'Increase the chat’s call budget to continue.' : 'Send a follow-up to continue.';
