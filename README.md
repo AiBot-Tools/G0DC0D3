@@ -71,11 +71,19 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 
 Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Permissions & Privacy** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
 
+### Private mode
+
+Open the shield in the top bar and turn on **Private mode**. Godmode pauses active work and limits chats, fallbacks and background requests to two destinations.
+
+- **Built-in local engine** runs the model on this computer. External servers are excluded because they can forward requests, even on localhost.
+- **Venice Private** sends prompts to Venice for inference. Godmode checks the exact model against the current catalog and blocks anonymized, unrated and stale entries. Retention depends on [Venice’s published policy](https://venice.ai/faqs/all). Turn on **Local Only** as well to exclude Venice.
+
+External web tools, connected AI apps, shell networking and network downloads are blocked. Local files and previews remain available. Saved chats and memory preferences stay unchanged. The switch cannot retract earlier requests or control unrelated apps.
+
 ## What Makes It Different
 
 - **Unified Context & Per-Chat Clean Slate**: Every chat has a 1-click composer toggle between **Memory** (Unified Context across saved memories, active projects, and recent chats) and **Clean Slate** (zero memory, zero cross-chat history, zero auto-learning, and stripped `memory.*` tools — built for clean model evals and red-teaming).
 - **Overseer, AI-Screened Permissions & 8-Phase Overwatch**: Optional **AI Screened** permission gate where Overseer judges shell commands, deletes, and fetches in real time; plus **Overwatch** 8-phase read-only security sweeps (tasks, memories, workspace files, MCP/skills integrity, SSH/credential permissions & unignored `.env` files, shell profile & cron persistence) with expandable forensic history and 1-click **Ask model** triage.
-- **Privacy → Private mode** in the top bar limits inference across chats, fallbacks and background work to Godmode’s running local engine and models currently marked Private in the Venice catalog. Unrated, anonymized and stale routes are blocked, including other providers and external CLIs. Local Only further excludes Venice. Turning the switch on pauses active runs and blocks external web tools, shell networking and network downloads. You can still use local files and previews. Local chat history and memory settings are unchanged. Venice receives requests and handles them under its own retention policy. This switch cannot retract earlier requests or control other apps.
 - **[Conclave → Apps](docs/conclave-workflows.md#use-installed-apps)** starts persistent chats in connected Codex, Claude Code and Antigravity CLIs. Follow three chats at once, steer Codex, queue a follow-up or ask another app to review an answer and send feedback to the lead.
 - **[Conclave quick start](docs/conclave-workflows.md)** — Open Conclave above Loops, describe the mission and assign a lead and specialists. Search a large model list without losing pinned choices. Inspect worker conversations, pause or delegate a step and review a verified copy before adoption.
 - **Saved local model checks** — Choose **Test model** on a saved loopback connection for a synthetic chat and tool-call check. No tools execute and no chat history is sent.
