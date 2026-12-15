@@ -1,4 +1,5 @@
 // Browser globals supplied by app.js and the deferred stage modules.
+declare const VerificationUI: { isFile(command: string): boolean };
 declare function api(path: string, options?: RequestInit): Promise<any>;
 declare function openSettings(tab: string, options: { subtab?: string, scrollTo?: string }): Promise<void>;
 declare function openCreate(fixtureId: string | undefined, options: {source: 'project', projectChat: boolean, objective?: string}): void;

@@ -1,9 +1,18 @@
 // A reserved line in the owner's check list. No shell, workspace imports or
 // second filesystem read. Field types describe the top-level JSON object only.
-export const isArtifactCheck = check => /^\s*@json\b/i.test(check?.command || '');
+export const isArtifactCheck = check => /^\s*@(?:json|file)\b/i.test(check?.command || '');
 
 export function parseArtifactCheck(check) {
-  const [marker, path, ...fields] = check.command.trim().split(/\s+/);
+  const line = check.command.trim();
+  const [marker, path, ...fields] = line.split(/\s+/);
+  if (marker.toLowerCase() === '@file') {
+    const file = line.slice(5).trim();
+    if (!file || /[\r\n]/.test(check.command) || check.timeoutMs !== undefined
+        || file.split('/').some(part => !/^[\w.-][\w. -]*$/.test(part) || ['.', '..', '.git', '.g0dc0d3', 'node_modules'].includes(part.toLowerCase()))) {
+      throw Object.assign(new Error('Use @file with a relative path such as docs/report.pdf.'), { code: 'INVALID_CHECKS' });
+    }
+    return { path: file, expected: null };
+  }
   const invalid = () => { throw Object.assign(new Error(
     'Use @json report.json count:integer results:array with a relative path and unique field names. Types are integer, number, string, boolean, array, object and null.'
   ), { code: 'INVALID_CHECKS' }); };
@@ -22,9 +31,10 @@ export function parseArtifactCheck(check) {
 export function evaluateArtifact(check, snapshot) {
   const { path, expected } = parseArtifactCheck(check);
   const file = snapshot.files.find(f => f.path === path);
-  const result = (status, detail) => ({ ...check, kind: 'json', status, detail: path + ' — ' + detail,
+  const result = (status, detail) => ({ ...check, kind: expected ? 'json' : 'file', status, detail: path + ' — ' + detail,
     artifactPath: path, artifactHash: file?.sha256 || null });
   if (!file) return result('fail', 'File missing from the workspace snapshot.');
+  if (!expected) return result('pass', 'File exists in the workspace snapshot. Contents were not checked.');
   if (typeof file.content !== 'string') return result('unknown', 'File is binary or exceeds the snapshot text limit.');
   let value;
   try { value = JSON.parse(file.content); }
@@ -54,5 +64,5 @@ export function artifactInstructions(task) {
   if (!task?.checks?.length || task.checksContractVersion !== (task.contractVersion || 1)) return '';
   const specs = task.checks.filter(isArtifactCheck).map(c => c.command);
   if (!specs.length) return '';
-  return 'Owner file checks (controller assertions, never shell commands). Save a JSON object with exactly the named top-level fields and types. ' + JSON.stringify(specs);
+  return 'Owner file checks (controller assertions, never shell commands). For @file, save the named file. For @json, save an object with exactly the named top-level fields and types. ' + JSON.stringify(specs);
 }

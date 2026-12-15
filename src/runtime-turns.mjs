@@ -2073,11 +2073,11 @@ export class RuntimeTurnsMixin {
         }
       }
       // Only read-only file checks can trigger this repair. Never replay a
-      // command or uncertain effect as part of a JSON correction.
+      // command or uncertain effect as part of a file correction.
       if (evaluation.status === 'fail' && evaluation.evidenceKind === 'owner_artifact_checks'
         && evaluation.checks.some(check => check.status === 'fail')) {
         const failures = evaluation.checks.filter(check => check.status === 'fail');
-        const message = 'Fix the saved JSON file before finishing. ' + failures.map(check => check.detail).join(' / ').slice(0, 850);
+        const message = 'Fix the saved file before finishing. ' + failures.map(check => check.detail).join(' / ').slice(0, 850);
         await this._recover(id, epoch, { code: 'ARTIFACT_MISMATCH', message, checks: failures });
         continue;
       }

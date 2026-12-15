@@ -150,11 +150,8 @@
   .composer-mention-pill .mention-at { color: #215999; }
   .composer-mention-pill .mention-dir { color: #64606c; }
   .composer-mention-pill .mention-remove:hover { background: rgba(33, 89, 153, .14); color: #1a1a1e; }
-  .suggested-checks { background: #f6f4fa; border-color: #ddd6ea; }
   .check-chip { background: #fff; border-color: #c4c0cc; color: #1a1a1e; }
   .check-chip:hover { background: #ede6f7; border-color: #9e82d8; }
-  .check-chip.is-added { background: #dff2e4; border-color: #a6d6b4; color: #1f6835; }
-  .check-chip.is-added .check-chip-plus { color: #1f6835; }
   .checkpoint-item { background: #fff; border-color: #e4dff0; }
   .checkpoint-item.is-current { border-color: #b59de3; background: #f3eefc; }
   .checkpoint-hash { background: #ede6f7; color: #54378c; }
@@ -274,11 +271,8 @@
   .composer-mention-pill .mention-at { color: #215999; }
   .composer-mention-pill .mention-dir { color: #64606c; }
   .composer-mention-pill .mention-remove:hover { background: rgba(33, 89, 153, .14); color: #1a1a1e; }
-  .suggested-checks { background: #f6f4fa; border-color: #ddd6ea; }
   .check-chip { background: #fff; border-color: #c4c0cc; color: #1a1a1e; }
   .check-chip:hover { background: #ede6f7; border-color: #9e82d8; }
-  .check-chip.is-added { background: #dff2e4; border-color: #a6d6b4; color: #1f6835; }
-  .check-chip.is-added .check-chip-plus { color: #1f6835; }
   .checkpoint-item { background: #fff; border-color: #e4dff0; }
   .checkpoint-item.is-current { border-color: #b59de3; background: #f3eefc; }
   .checkpoint-hash { background: #ede6f7; color: #54378c; }

@@ -568,7 +568,11 @@ $('#permission-rule-add-form')?.addEventListener('submit', event => {
     if ($('#perm-rule-reason')) $('#perm-rule-reason').value = '';
   });
 });
-$('#checks-form').addEventListener('submit', event => { event.preventDefault(); saveSetting('checks', { checks: $('#settings-checks').value.split('\n').map(x => x.trim()).filter(Boolean).map((command, i) => ({ name: `Project check ${i + 1}`, command })) }); });
+$('#checks-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const task = settingsTask();
+  if (task) saveSetting('checks', { checks: VerificationUI.checks($('#settings-checks'), task.checks) }, task);
+});
 $('#memory-search').addEventListener('input', () => {
   clearTimeout(memorySearchTimer);
   memorySearchTimer = setTimeout(() => loadMemorySettings(), 180);

@@ -97,29 +97,6 @@ document.addEventListener('click', (event) => {
   if (event.target.closest('[data-crew-review]')) { openCrewReview(); return; }
   const removeMention = event.target.closest('[data-remove-mention]');
   if (removeMention) { removeDraftMention(removeMention.dataset.removeMention); return; }
-  const addCheck = event.target.closest('[data-add-check]');
-  if (addCheck) {
-    const command = addCheck.dataset.addCheck;
-    const checksInput = $('#create-checks');
-    const execToggle = $('#create-execution');
-    if (command && checksInput) {
-      const existing = checksInput.value.split('\n').map(s => s.trim()).filter(Boolean);
-      if (!existing.includes(command)) {
-        checksInput.value = [...existing, command].join('\n');
-        toast(`Added check: ${command}`);
-      } else {
-        toast(`Check already added: ${command}`);
-      }
-      addCheck.classList.add('is-added');
-      const plus = $('.check-chip-plus', addCheck);
-      if (plus) plus.textContent = '✓';
-    }
-    if (execToggle && !execToggle.disabled && !execToggle.checked) {
-      execToggle.checked = true;
-      execToggle.dispatchEvent(new Event('change'));
-    }
-    return;
-  }
   if (event.target.closest('#conclave-race-btn')) {
     event.stopPropagation();
     toggleUltraPopover();

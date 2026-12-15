@@ -129,7 +129,7 @@ export function computeCompletionLedger(task, events = [], operations = [], { sn
   const registeredChecks = task?.checks || [];
   const passedChecks = registeredChecks.filter(check => verification?.checks?.some(result =>
     result.name === check.name && result.command === check.command && result.status === 'pass'
-    && (isArtifactCheck(check) ? result.kind === 'json' && Boolean(result.artifactHash) && result.artifactHash === files.get(result.artifactPath)?.sha256 : result.exitCode === 0)));
+    && (isArtifactCheck(check) ? result.kind === (/^\s*@file\b/i.test(check.command) ? 'file' : 'json') && Boolean(result.artifactHash) && result.artifactHash === files.get(result.artifactPath)?.sha256 : result.exitCode === 0)));
   const currentVerification = !hasUnresolved && observation?.snapshotHash
     && verification?.snapshotHash === observation.snapshotHash
     && verification.contractVersion === contractVersion

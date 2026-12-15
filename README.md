@@ -75,7 +75,7 @@ Global rules apply to chats that inherit them. Check **Run details** for the act
 
 - **Unified Context & Per-Chat Clean Slate**: Every chat has a 1-click composer toggle between **Memory** (Unified Context across saved memories, active projects, and recent chats) and **Clean Slate** (zero memory, zero cross-chat history, zero auto-learning, and stripped `memory.*` tools — built for clean model evals and red-teaming).
 - **Overseer, AI-Screened Permissions & 8-Phase Overwatch**: Optional **AI Screened** permission gate where Overseer judges shell commands, deletes, and fetches in real time; plus **Overwatch** 8-phase read-only security sweeps (tasks, memories, workspace files, MCP/skills integrity, SSH/credential permissions & unignored `.env` files, shell profile & cron persistence) with expandable forensic history and 1-click **Ask model** triage.
-- **[Conclave → Apps](docs/conclave-workflows.md#use-installed-apps)** starts persistent chats in connected Codex, Claude Code and Antigravity CLIs. Follow three chats at once, steer Codex, queue a follow-up or ask another app to review an answer and send feedback to the lead.
+- **[Conclave → Harnesses](docs/conclave-workflows.md#use-installed-apps)** starts persistent chats in connected Codex, Claude Code and Antigravity CLIs. Follow three chats at once, steer Codex, queue a follow-up or ask another app to review an answer and send feedback to the lead.
 - **[Conclave quick start](docs/conclave-workflows.md)** — Open Conclave above Loops, describe the mission and assign a lead and specialists. Search a large model list without losing pinned choices. Inspect worker conversations, pause or delegate a step and review a verified copy before adoption.
 - **Saved local model checks** — Choose **Test model** on a saved loopback connection for a synthetic chat and tool-call check. No tools execute and no chat history is sent.
 - **Dated recall** — Calendar dates and yesterday use local time. Weeks start on Monday. A dated search with no matches stays empty. Turn off cross-chat recall to keep other conversations out of context.
@@ -159,23 +159,28 @@ erase copies in chat transcripts, exports, backups, filesystem snapshots or SSD
 history. Soft “forget” archives a memory; hard delete removes it from the memory
 store. Full Burn Bag additionally removes saved chats when requested.
 
-### Check a saved JSON report
+### Verification
 
-In project **Checks** or **Settings → Shell Execution & Checks**, add one line like this.
+Use **Verification → Add check** when creating a project or in **Settings → Shell Execution & Checks**.
+Choose a command, a file that must exist, or the exact fields and types required in a JSON report.
+Godmode suggests commands locally from package.json, Python, Cargo, Go and Make project files.
+Selecting one edits the list. It never enables the shell or runs the command. Review project scripts before granting execution.
+Use **Save checks** in Settings. **Edit as text** also accepts one check per line.
 
 ```text
+@file docs/summary.md
 @json report.json violationCount:integer decisions:array
 ```
 
-Godmode checks the saved file in the workspace snapshot. This line requires exactly
+The first line checks only file presence in the saved workspace snapshot. The second requires exactly
 the two named top-level fields. Supported types are `integer` (safe integers),
 `number`, `boolean`, `string`, `array`, `object` and `null`. Use a relative JSON
 path without spaces and field names made of letters, digits, dots, underscores
 or hyphens. For nested structure, field values or business rules, add a separate
-owner-controlled test command. Binary and oversized files cannot be certified.
+owner-controlled test command. Binary and oversized files cannot be checked for JSON structure.
 
-The reserved `@json` check runs without a shell. Ordinary commands still require
-their own grant. With only JSON checks and automatic recovery enabled, the model
+Both file checks run without a shell. Ordinary commands still require
+their own grant. With only file checks and automatic recovery enabled, the model
 can repair a mismatch within its existing budget. If the same failing files
 remain unchanged, Godmode stops for review. A new owner follow-up requires
 reconfirming the checks. A normal chat needs no configuration.

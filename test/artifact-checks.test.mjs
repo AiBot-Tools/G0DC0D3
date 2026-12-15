@@ -207,3 +207,30 @@ test('native replay and catalog HTTP send the current file requirements and repa
   assert.match(request.messages.at(-1).content, /unexpected r8ViolationCount/);
   assert.doesNotMatch(JSON.stringify(catalogMessages({ ...ctx, history: [], task: { ...ctx.task, contractVersion: 2 } })), /violationCount:integer/);
 });
+
+test('file presence checks share snapshot evidence with JSON without requiring a shell', async t => {
+  const task = await fixture(t);
+  task.checks.push({ name: 'Attachment', command: '@file reports/Audit summary.pdf' });
+  await fs.writeFile(path.join(task.workspace, 'report.json'), good);
+  const missing = await evaluateTask(task);
+  assert.equal(missing.status, 'fail');
+  assert.match(missing.checks[1].detail, /File missing/);
+  await fs.mkdir(path.join(task.workspace, 'reports'));
+  const file = path.join(task.workspace, 'reports', 'Audit summary.pdf');
+  await fs.writeFile(file, Buffer.from([0, 22, 255]));
+  const pass = await evaluateTask(task);
+  assert.equal(pass.status, 'pass');
+  assert.equal(pass.executionBoundary, 'workspace-snapshot');
+  assert.equal(pass.checks[1].kind, 'file');
+  const ledger = async () => computeCompletionLedger({ ...task, verification: { ...pass, contractVersion: 1 } },
+    [], [], { snapshot: await snapshotWorkspace(task.workspace) });
+  assert.equal((await ledger()).passedCheckEval, true);
+  await fs.writeFile(file, 'updated');
+  assert.equal((await ledger()).passedCheckEval, false);
+});
+
+test('malformed file references are rejected before command dispatch', () => {
+  for (const command of ['@file', '@file ../x', '@file .git/info', '@file /tmp/x', '@file a\nb', '@file a; echo b', '@file a/../b']) {
+    assert.throws(() => validateChecks([{ ...check, command }]), { code: 'INVALID_CHECKS' }, command);
+  }
+});

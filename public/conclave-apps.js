@@ -25,6 +25,7 @@
         <button type="button" class="button button-quiet" id="na-history" aria-controls="na-archive" aria-expanded="false" hidden>History</button>
         <button type="button" class="button button-quiet" id="na-connect">Connections</button>
         <button type="button" class="button button-secondary" id="na-new" hidden>+ New</button></div>
+      <div id="na-hint" class="na-note">Choose an app to start a project chat. Open this panel with /harness.</div>
       <div id="na-inventory" aria-live="polite" aria-label="Local harnesses">
         <div id="na-devices" class="na-note">Checking local harnesses…</div>
         <div id="na-other" class="na-note" hidden></div>
@@ -67,7 +68,8 @@
             </select></label>
           </div>
           <label class="na-consent"><input id="na-confirm" type="checkbox"> <span id="na-disclosure"></span></label>
-          <button class="button button-primary" id="na-send" disabled>Start chat</button>
+          <div class="na-row na-submit"><small class="na-note" id="na-shortcut"></small>
+            <button class="button button-primary" id="na-send" disabled>Start chat</button></div>
         </div>
         <div class="na-row" id="na-actions" hidden>
           <button type="button" class="button button-quiet" id="na-sync">Refresh history</button>
@@ -82,13 +84,33 @@
     // A separate session picker only ever uses the server's allowed apps.
     const labels = { ready: 'Connected', detected: 'CLI detected', restricted: 'Blocked by privacy settings',
       unavailable: 'Check sign-in', desktop: 'App found · CLI needed', missing: 'CLI not found' };
-    let scanId = 0, pending = false;
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    el('shortcut').textContent = (mac ? '⌘' : 'Ctrl + ') + 'Enter to send';
+    el('send').setAttribute('aria-keyshortcuts', mac ? 'Meta+Enter' : 'Control+Enter');
+    let scanId = 0, pending = false, preferred;
+    const highlight = (id, disabled = false) => {
+      for (const button of el('devices').querySelectorAll('[data-message]')) {
+        button.disabled = disabled;
+        button.setAttribute('aria-pressed', String(button.dataset.message === id));
+      }
+    };
+    const chooseApp = id => {
+      if (!live() || pending) return;
+      preferred = id;
+      highlight(id);
+      if (taskId) view.focusApp();
+      else {
+        view.updateProject();
+        el('attach').focus();
+      }
+    };
+    view.choose = chooseApp;
     async function scan() {
       const request = ++scanId;
       try {
         const data = await api('/api/conclave/harnesses');
         if (!live() || request !== scanId) return;
-        el('devices').replaceChildren(...data.harnesses.map(({ name, status }) => {
+        el('devices').replaceChildren(...data.harnesses.map(({ id, name, status }) => {
           const row = document.createElement('div');
           row.className = 'na-row';
           const label = document.createElement('strong');
@@ -97,8 +119,21 @@
           badge.dataset.status = status;
           badge.textContent = labels[status] || 'Unavailable';
           row.append(label, badge);
+          if (status === 'ready') {
+            const action = document.createElement('button');
+            action.type = 'button';
+            action.className = 'button button-secondary';
+            action.textContent = 'Message';
+            action.dataset.message = id;
+            action.setAttribute('aria-label', 'Message ' + name);
+            action.setAttribute('aria-pressed', String(preferred === id));
+            action.onclick = () => chooseApp(id);
+            row.append(action);
+          }
           return row;
         }));
+        view.updateProject?.();
+        view.syncActions?.();
         el('other').hidden = !data.otherTools.length;
         el('other').textContent = data.otherTools.length
           ? 'Also detected · ' + data.otherTools.join(', ') + '. Native chat control is limited to the three harnesses above.' : '';
@@ -152,19 +187,25 @@
         el('folder').textContent = project
           ? `${project.name} · Start a project chat first. Nothing is sent until you start a harness.`
           : 'Choose a project to start a harness chat.';
+        const name = el('devices').querySelector('[aria-pressed=true]')?.closest('.na-row')?.querySelector('strong')?.textContent;
         attach.textContent = project ? 'Start project chat' : 'Choose project';
+        if (name) el('folder').textContent = project
+          ? project.name + ' · Start a project chat to message ' + name + '. Nothing will be sent yet.'
+          : 'Choose a project to message ' + name + '.';
       };
       view.updateProject();
       attach.hidden = false;
       attach.onclick = async () => {
         const project = pendingProject;
         if (!project) {
-          window.G0DConclave.close();
           requestAnimationFrame(() => toggleProjectPopover(true));
           return;
         }
         attach.disabled = true;
-        try { await startHarnessProject(project); }
+        try {
+          const id = await startHarnessProject(project);
+          if (id && current?.taskId === id && preferred) current.choose(preferred);
+        }
         catch (error) { if (live()) el('error').textContent = error.message; }
         finally { if (live()) attach.disabled = false; }
       };
@@ -186,6 +227,40 @@
     }
     const toolLabel = name => name?.replaceAll('_', ' ').replace(/^./, ch => ch.toUpperCase());
     let selected = '', state, linking = false, seq = 0, handoff, sourceText, lastLog;
+    view.focusApp = () => {
+      if (!state || !preferred) return;
+      const kind = preferred === 'codex-cli' ? 'codex' : preferred === 'claude-code' ? 'claude' : preferred;
+      const provider = state.apps.find(a => a.kind === kind && a.id === el('app').value) || state.apps.find(a => a.kind === kind);
+      if (!provider) {
+        preferred = null;
+        view.syncActions();
+        el('error').textContent = 'This app is unavailable. Check Connections and privacy settings.';
+        el('connect').focus();
+        return;
+      }
+      if (!state.project) {
+        if (el('attach').hidden) el('error').textContent = 'Open a project chat to message ' + provider.name + '.';
+        else {
+          el('folder').textContent = 'Attach a repository to message ' + provider.name + '.';
+          el('attach').focus();
+        }
+        return;
+      }
+      if (selected) { select(''); return; }
+      preferred = null;
+      if (handoff || linking) {
+        view.syncActions();
+        el('error').textContent = 'Finish or cancel the current link or delegation first.';
+        return;
+      }
+      closeHistory();
+      el('error').textContent = '';
+      el('app').value = provider.id;
+      el('review').value = '';
+      el('app').onchange();
+      el('prompt').focus();
+      el('prompt').scrollIntoView({ block: 'center' });
+    };
     const busy = () => state.sessions.filter(s => s.runId).length;
     function options(node, choices) {
       const key = JSON.stringify(choices);
@@ -298,6 +373,11 @@
       options(el('target'), targets);
       el('handoff').hidden = !sourceText || targets.length === 1;
     }
+    view.syncActions = () => {
+      const kind = state?.project && app()?.kind;
+      const id = kind === 'codex' ? 'codex-cli' : kind === 'claude' ? 'claude-code' : kind;
+      highlight(preferred || id, pending || linking || !!handoff);
+    };
     function updateForm() {
       const session = selectedChat(), p = app(), codex = p?.kind === 'codex';
       const canSend = p && state.project && (!session || (session.connected && !session.imported && (session.nativeId || session.runId)));
@@ -370,10 +450,13 @@
           (el('return').checked ? ', then return up to 7,800 characters of feedback for one final turn.' : ' for one review.') +
           ' Both CLIs run outside Godmode’s sandbox and can share project context and use paid quota.'
         : 'Use ' + (p?.name || 'app') + ' outside Godmode’s sandbox. It can share project context with its provider and use paid quota.';
-      el('prompt').placeholder = linking ? 'Paste a Codex chat link or thread ID' : session ? 'Continue this chat…' : 'Give this app a project task…';
+      el('hint').hidden = !!session || linking || !!handoff;
+      el('shortcut').hidden = linking;
+      el('prompt').placeholder = linking ? 'Paste a Codex chat link or thread ID' : session ? 'Continue this chat…' : 'Message ' + (p?.name || 'this app') + ' about this project…';
       el('send').textContent = linking ? 'Link read-only' : session?.queued ? 'Queued' : session?.steering === 'steer' ? 'Steer now'
         : session?.steering === 'queue' ? 'Queue next' : reviewer ? el('return').checked ? 'Review & finalize' : 'Start with review' : handoff ? 'Send to ' + p?.name
-        : interrupted ? 'Continue chat' : session ? 'Send follow-up' : 'Start chat';
+        : interrupted ? 'Continue chat' : session ? 'Send follow-up' : p ? 'Start ' + p.name + ' chat' : 'Start chat';
+      view.syncActions();
       el('send').disabled = !canSend || pending || !!misses || !!waiting || full || blocked || !el('confirm').checked || !el('prompt').value.trim() || (agy && !state.project?.tools);
       for (const name of ['new','target','handoff','cancel','import','mission','app','review','prompt','confirm','return','minutes','retry']) el(name).disabled = pending;
       el('reload').disabled = pending || !!el('reload').dataset.checking;
@@ -468,11 +551,13 @@
         for (const id of drafts.keys()) if (!has(id)) drafts.delete(id);
         for (const [id, source] of handoffs) if (!has(id) || !has(source.id)) handoffs.delete(id);
         if (!has(selected) || (handoff && !has(handoff.id))) return select('', null, true);
-        if (!state && next.running) {
+        if (!state && next.running && !preferred) {
           state = next;
           return select(next.running);
         }
+        const focusRequested = preferred && (!state || next.project);
         paint(next);
+        if (focusRequested) view.focusApp();
         if (next.running) view.timer = setTimeout(load, 900);
       } catch {
         if (!live() || n !== seq) return;
@@ -588,6 +673,13 @@
       select(handoff.id, null, true);
     };
     el('prompt').oninput = el('confirm').onchange = updateForm;
+    el('prompt').onkeydown = event => {
+      if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing || event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!el('send').disabled) el('form').requestSubmit();
+      else if (!el('confirm').checked) el('confirm').focus();
+    };
     el('form').onsubmit = e => { e.preventDefault(); void act(linking ? 'link' : selected ? selectedChat()?.steering || 'send' : 'start'); };
     for (const name of ['stop','forget','sync','unqueue']) el(name).onclick = () => act(name === 'sync' ? 'refresh' : name);
     el('resume').onclick = async () => {
@@ -598,5 +690,5 @@
     };
     void load();
   }
-  window.G0DNativeApps = { show, reset, syncProject: () => current?.updateProject?.() };
+  window.G0DNativeApps = { show, reset, choose: id => current?.choose?.(id), syncProject: () => current?.updateProject?.() };
 })();

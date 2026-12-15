@@ -289,3 +289,13 @@
 #na-ownership { margin: 0; overflow-wrap: anywhere; }
 #na-flow [data-result=done] { color: var(--signal); }
 #na-flow [data-result]:not([data-result=done]) { font-weight: 600; color: var(--text); }
+
+#na-devices [data-message] { padding: 5px 10px; }
+#na-devices .na-row:has([aria-pressed=true]) { background: var(--panel); box-shadow: inset 3px 0 var(--violet); }
+#na-devices { overflow: hidden; }
+#na-input .na-submit { justify-content: flex-end; gap: 10px; }
+@container (max-width: 340px) {
+  #na-devices .na-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 6px; }
+  #na-devices .na-row button { grid-column: 2; grid-row: 1 / span 2; }
+  #na-devices [data-status] { grid-column: 1; }
+}

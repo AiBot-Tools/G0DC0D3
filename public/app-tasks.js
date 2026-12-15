@@ -1048,7 +1048,7 @@ async function executeSlashCommand(raw) {
   }
   if (cmd === '/help') {
     clearInput();
-    toast('Commands: /plan, /build, /compact, /diff, /undo, /fork, /export, /remember, /memory, /skill, /model, /review, /test, /help');
+    toast('Commands: /plan, /build, /compact, /diff, /undo, /fork, /export, /remember, /memory, /skill, /model, /review, /test, /harness, /help');
     dismissDrawers();
     if (!$('#shortcuts-dialog')?.open) $('#shortcuts-dialog')?.showModal();
     return { handled: true };
@@ -1117,6 +1117,18 @@ async function executeSlashCommand(raw) {
     } else {
       window.G0DBrowserLive?.toggle();
     }
+    return { handled: true };
+  }
+  if (cmd === '/harness' || cmd === '/harnesses' || (cmd === '/conclave' && /^harness(es)?$/i.test(arg))) {
+    const target = cmd === '/conclave' ? '' : arg.toLowerCase();
+    const app = new Map([['codex', 'codex-cli'], ['claude', 'claude-code'], ['claude code', 'claude-code'], ['antigravity', 'antigravity-cli']]).get(target);
+    if (target && !app) {
+      toast('Use /harness codex, /harness claude or /harness antigravity. Write your message in Harnesses.');
+      return { handled: true };
+    }
+    clearInput();
+    window.G0DConclave?.open({ lens: 'apps', fromSidebar: true });
+    if (app) window.G0DNativeApps?.choose(app);
     return { handled: true };
   }
   if (cmd === '/conclave' || cmd === '/swarm') {
@@ -1708,7 +1720,10 @@ async function startHarnessProject(attached) {
   if (version !== selectionVersion || attached !== pendingProject) return;
   setPendingProject(null);
   await selectTask(task.id, { carryDraft: true });
-  if (selectedId === task.id && window.G0DConclave?.isOpen()) window.G0DConclave.open({ lens: 'apps' });
+  if (selectedId === task.id && window.G0DConclave?.isOpen()) {
+    window.G0DConclave.open({ lens: 'apps' });
+    return task.id;
+  }
 }
 
 async function startConversation(raw, message = raw.trim()) {

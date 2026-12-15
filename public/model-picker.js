@@ -60,6 +60,7 @@
     { cmd: '/forge', hint: 'Forge a task-specific Megaprompt & rubric into the composer (/forge <prompt>)' },
     { cmd: '/visualize', hint: 'Open bespoke Live Sidecar Visualizer for what the agent is doing (/visualize [refinement])' },
     { cmd: '/browser', hint: 'Open Live Browser mirror (/browser window | headless | close)' },
+    { cmd: '/harness', hint: 'Message a project app · /harness codex, claude or antigravity' },
     { cmd: '/conclave', hint: 'Open The Conclave or launch directly (/conclave <mission> | roster | demo | forge)' },
     { cmd: '/swarm', hint: 'Open The Conclave multi-agent swarm visualizer' },
     { cmd: '/benchmark', hint: 'Run offline harness diagnostics' },

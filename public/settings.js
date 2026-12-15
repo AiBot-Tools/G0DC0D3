@@ -384,7 +384,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <div class="setting-row"><label for="settings-execution">Allow terminal commands<small>Run commands inside this task’s sandboxed working copy.</small></label><input type="checkbox" role="switch" class="toggle" id="settings-execution"></div>
           <div class="setting-row"><label for="settings-network">Allow command network access<small>Let shell commands reach localhost services and the internet (off by default).</small></label><input type="checkbox" role="switch" class="toggle" id="settings-network"></div>
           <div class="setting-row"><label for="settings-command-timeout">Command timeout<small>Maximum seconds a single shell command may run before stopping.</small></label><input id="settings-command-timeout" type="number" min="0.1" max="120" step="0.1" required></div>
-        </form><form id="checks-form"><label class="field-label" for="settings-checks">Automated verification checks</label><textarea id="settings-checks" rows="3" placeholder="npm test&#10;npm run build"></textarea><p class="field-help">One check per line. Enter a command or use <code>@json report.json count:integer results:array</code> to verify exact top-level fields and types without running a shell.</p><button class="button button-secondary" type="submit">Save checks</button></form></section>
+        </form><form id="checks-form"><textarea id="settings-checks" rows="3" aria-label="Verification checks, one per line" placeholder="npm test&#10;@file README.md" hidden></textarea><button class="button button-secondary" type="submit">Save checks</button></form></section>
         <p id="settings-tools-locked" class="field-help"></p>
       </div>
 
@@ -2164,7 +2164,7 @@ function syncSettingsLocks() {
   $$('#settings-dialog [data-policy]').forEach(el => el.disabled = policyLocked);
   $$('[name="settings-mode"], #settings-attempts').forEach(el => el.disabled = policyLocked);
   $('#settings-ultra').disabled = policyLocked || recoveryToggleBusy;
-  $$('#execution-form input, #checks-form textarea, #checks-form button, [name="settings-persona"]').forEach(el => el.disabled = ownerLocked);
+  $$('#execution-form input, #checks-form :is(textarea,button,input,select), [name="settings-persona"]').forEach(el => el.disabled = ownerLocked);
   const permLocked = settingsBusy || task?.status === 'cancelled';
   $$('[data-permission-preset]').forEach(el => el.disabled = permLocked);
   $('#settings-network').disabled = ownerLocked || !$('#settings-execution').checked;
@@ -2209,6 +2209,7 @@ function renderSettingsValues() {
   $('#settings-network').checked = task?.execution?.network === true;
   $('#settings-command-timeout').value = (task?.execution?.timeoutMs || 30000) / 1000;
   $('#settings-checks').value = task && settingsCheckDrafts.has(task.id) ? settingsCheckDrafts.get(task.id) : (task?.checks || []).map(check => check.command).join('\n');
+  VerificationUI.sync('settings', task?.id || '', task ? selectedData?.suggestedChecks : []);
   setVisible('#settings-execution-section', Boolean(task));
   setVisible('#settings-tools-empty', !task);
   setVisible('#effective-prompt-section', Boolean(task));
