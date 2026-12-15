@@ -18,26 +18,31 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     await rm(dir, { recursive: true, force: true, maxRetries: 4 });
   });
   const url = await app.listen(0);
+  const id = 'settings';
+  const evaluate = async expr => JSON.parse((await pool.evaluate(id, {
+    expression: `(async () => JSON.stringify((await (${expr})) ?? null))()`,
+  })).result);
+  await pool.open(id, { url: url + '/', viewport: { width: 1280, height: 800 } });
+  await waitFor(() => evaluate('Boolean(window.G0DApp && window.openSettings && !refreshing && document.readyState === "complete")'),
+    'initial settings and workspace', 20000);
+  await evaluate(`(() => {
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    const fetch = window.fetch;
+    window.fetch = (url, opts) => {
+      if (String(url).includes('/api/import/discover')) {
+        window.scans++;
+        return Promise.resolve(Response.json({ harnesses: [], sessions: [] }));
+      }
+      return fetch(url, opts);
+    };
+  })()`);
   for (const width of [1280, 390, 320]) {
-    const id = 'settings-' + width;
-    const evaluate = async expr => JSON.parse((await pool.evaluate(id, {
-      expression: `(async () => JSON.stringify((await (${expr})) ?? null))()`,
-    })).result);
-    await pool.open(id, { url: url + '/', viewport: { width, height: 800 } });
-    await waitFor(() => evaluate('Boolean(window.openSettings && !refreshing)'), 'settings loaded');
-    await evaluate(`(() => {
-      document.querySelectorAll('dialog[open]').forEach(d => d.close());
-      const fetch = window.fetch;
-      window.scans = 0;
-      window.fetch = (url, opts) => {
-        if (String(url).includes('/api/import/discover')) {
-          window.scans++;
-          return Promise.resolve(Response.json({ harnesses: [], sessions: [] }));
-        }
-        return fetch(url, opts);
-      };
-      return openSettings('general');
-    })()`);
+    await evaluate('window.scans = 0');
+    await evaluate("openSettings('general')");
+    await pool.sessions.get(id).send('Emulation.setDeviceMetricsOverride', {
+      width, height: 800, deviceScaleFactor: 1, mobile: false,
+    });
+    await waitFor(() => evaluate(`window.innerWidth === ${width}`), 'resized settings window');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-settings-tab]'), t => t.dataset.settingsTab)"),
       ['general', 'models', 'autonomy', 'tools', 'memory', 'developer']);
     assert.equal(await evaluate("document.querySelector('#settings-section-picker').checkVisibility()"), width <= 390);
@@ -58,6 +63,7 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     assert.equal(await evaluate("document.querySelector('#settings-import-open').checkVisibility()"), true);
     await evaluate(`(() => {
       const input = document.querySelector('#settings-global-search');
+      document.querySelector('#hypertuner-card').closest('details').open = false;
       input.value = 'HyperTuner';
       input.dispatchEvent(new Event('input'));
       input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
@@ -73,6 +79,6 @@ test('Settings keeps import opt-in, opens folded search hits and fits desktop an
     })`), true, width + ' / supervision controls');
     await evaluate("openSettings('schedules')");
     await waitFor(() => evaluate("!document.querySelector('#settings-dialog').open && G0DLoops.isOpen()"), 'legacy schedules shortcut');
-    await pool.closeAll();
+    await evaluate('G0DLoops.close()');
   }
 });
