@@ -116,7 +116,7 @@
       let action = refresh;
       if (!crewSetup.taskId) {
         action = '<button type="button" class="button button-primary" data-crew-project>Choose project and set checks</button>';
-      } else if (task && (!task.checks?.length || task.checksContractVersion !== task.contractVersion || !task.execution?.enabled)) {
+      } else if (task && (!task.checks?.length || task.checksContractVersion !== task.contractVersion || (!task.execution?.enabled && !task.checks.every(c => VerificationUI.isFile(c.command))))) {
         action = '<button type="button" class="button button-secondary" data-crew-checks>Configure checks</button> ' + refresh;
       }
       return `<div class="cwf-boundary" role="status">${esc(reason)} ${action}</div>${parallel}`;
@@ -313,7 +313,7 @@
         document.getElementById('settings-dialog').addEventListener('close', () => {
           if (mode === 'crew') void loadCrew();
         }, { once: true });
-        void openSettings('tools', { scrollTo: '#settings-execution-section' });
+        void openSettings('tools', { scrollTo: '#checks-form' });
       }
       if (e.target.closest('[data-workflow-refresh]')) void refresh();
       if (e.target.closest('[data-workflow-reset]') && preset) {

@@ -19,7 +19,10 @@ export async function openConclaveFixture(app, pool, sid, root) {
       try {
         return await pool.act(sid, { action: 'click', selector, waitMs }, policy);
       } catch (error) {
-        if (error.code !== 'BROWSER_ELEMENT_OCCLUDED') throw error;
+        if (error.code !== 'BROWSER_ELEMENT_OCCLUDED') {
+          error.message = selector + ' · ' + error.message;
+          throw error;
+        }
         if (Date.now() >= deadline) {
           const { result } = await pool.evaluate(sid, { expression: `(() => {
             const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();

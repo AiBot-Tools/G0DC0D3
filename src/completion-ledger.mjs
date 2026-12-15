@@ -1,3 +1,4 @@
+import { isArtifactCheck } from './artifact-checks.mjs';
 /* Request-anchored completion ledger and canonical journal-derived task status view. */
 import { createHash } from 'node:crypto';
 
@@ -49,8 +50,8 @@ export function buildInitialCompletionLedger(task) {
 
   // Configured acceptance checks
   if (Array.isArray(task?.checks)) {
-    for (const chk of task.checks.slice(0, 6)) {
-      const name = String(chk?.name || chk?.command || 'check').slice(0, 80);
+    for (const chk of task.checks) {
+      const name = String(chk?.name || chk?.command || 'check').slice(0, 100);
       addDeliverable(`check:${name}`, `Pass check: ${name}`, 'check', name);
     }
   }
@@ -127,7 +128,8 @@ export function computeCompletionLedger(task, events = [], operations = [], { sn
   const verification = task?.verification;
   const registeredChecks = task?.checks || [];
   const passedChecks = registeredChecks.filter(check => verification?.checks?.some(result =>
-    result.name === check.name && result.command === check.command && result.status === 'pass' && result.exitCode === 0));
+    result.name === check.name && result.command === check.command && result.status === 'pass'
+    && (isArtifactCheck(check) ? result.kind === (/^\s*@file\b/i.test(check.command) ? 'file' : 'json') && Boolean(result.artifactHash) && result.artifactHash === files.get(result.artifactPath)?.sha256 : result.exitCode === 0)));
   const currentVerification = !hasUnresolved && observation?.snapshotHash
     && verification?.snapshotHash === observation.snapshotHash
     && verification.contractVersion === contractVersion

@@ -60,18 +60,44 @@ try {
   assert.deepEqual(await ev(`Array.from(document.querySelectorAll('#na-devices strong'), n => n.textContent)`),
     ['Codex', 'Claude Code', 'Antigravity']);
   assert.equal(await ev(`document.querySelector('#na-connect').checkVisibility()`), true);
+  assert.equal(await ev(`document.querySelector('#na-plan').hidden`), true);
+  await click('na-usage');
+  await waitFor(`document.querySelectorAll('#na-limits progress').length === 4`);
+  const limits = await ev(`document.querySelector('#na-limits').innerText`);
+  for (const text of ['93% left', '85% left', '20% left', '100% left', '5h', 'Resets', 'Claude & GPT', '/usage'])
+    assert.ok(limits.includes(text), text);
+  assert.equal(await ev(`document.querySelector('#na-plan').scrollWidth <= document.querySelector('#na-plan').clientWidth`), true);
+  await capture('plans');
+  await click('na-refresh');
+  await waitFor(`document.querySelectorAll('#na-limits progress').length === 4`);
+  await click('na-usage');
+  assert.equal(await ev(`document.querySelector('#na-limits').childElementCount`), 0);
   await ev(`(async () => {
     await selectTask('${task.id}');
     G0DConclave.open({ lens: 'apps' });
     return true;
   })()`);
   await waitFor(`document.querySelector('#na-app')?.options.length === 3`);
+  await waitFor("document.querySelectorAll('#na-devices [data-message]').length === 3");
+  await click('na-devices [data-message="claude-code"]');
+  assert.equal(await ev("document.activeElement.id"), 'na-prompt');
+  assert.equal(await ev("document.querySelector('#na-app').value"), 'claude-code');
+  await fill('prompt', 'Unsent draft');
+  await click('na-confirm');
+  await ev("executeSlashCommand('/harness codex')");
+  await waitFor("document.querySelector('#na-app').value === 'codex-cli' && document.activeElement.id === 'na-prompt'");
+  assert.equal(await ev("document.querySelector('#na-prompt').value"), 'Unsent draft');
+  assert.equal(await ev("document.querySelector('#na-confirm').checked"), false);
+  const shortcut = () => ev("document.querySelector('#na-prompt').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', metaKey:true, bubbles:true, cancelable:true}))");
+  await shortcut();
+  assert.equal(await ev('document.activeElement.id'), 'na-confirm');
+  assert.equal(await ev("document.querySelector('#na-chats').childElementCount"), 0);
   await click('na-mission');
   assert.equal(await ev(`document.querySelector('#na-prompt').value`), task.objective);
   assert.equal(await ev(`document.querySelector('#na-send').disabled`), true);
   await fill('prompt', 'slow');
   await click('na-confirm');
-  await click('na-send');
+  await shortcut();
   await waitFor(`document.querySelector('#na-log').textContent.includes('Command')`);
   assert.match(await ev(`document.querySelector('#na-open').href`), /^codex:\/\/threads\/[0-9a-f-]{36}$/);
   await waitFor(`document.querySelector('#na-log').textContent.includes('Codex reply')`);
@@ -109,14 +135,18 @@ try {
     await waitFor(`document.querySelector('#na-log').textContent.includes('${label} reply') && document.querySelector('#na-stop').hidden`);
   }
   assert.match(await ev("document.querySelector('#na-ownership').textContent"), /Managed by CLI.*Only turns captured here/);
+  await click('na-usage');
+  await waitFor(`document.querySelector('#na-limits').innerText.includes('75% left')`);
   for (const width of [320, 390, 768]) {
     await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
-    assert.equal(await ev(`['#na-form','#conclave-view-apps','#na-log','#na-ownership'].every(s => {
+    assert.equal(await ev(`['#na-form','#conclave-view-apps','#na-log','#na-ownership','#na-plan'].every(s => {
       const n = document.querySelector(s);
       return n.clientWidth > 0 && n.scrollWidth <= n.clientWidth+1 && n.getBoundingClientRect().right <= innerWidth+1;
     })`), true, 'Apps fits at ' + width);
-    if (width === 390) await capture('apps-phone');
+    if (width === 390) await capture('plans-phone');
   }
+  await click('na-usage');
+  await capture('apps-phone');
   await switchTo(original);
   await click('na-sync');
   await waitFor(`document.querySelector('#na-log').textContent.includes('History from selected thread')`);
@@ -204,7 +234,7 @@ try {
   assert.equal(await ev(`document.querySelector('#na-prompt').value`), 'Preserve a new handoff');
   assert.equal(await ev(`document.querySelector('#na-app').value`), 'claude-code');
   assert.deepEqual(await ev('appErrors'), []);
-  console.log('PASS · project brief, consent, Codex thread, tools, handoffs, three apps, history refresh, responsive layout, parallel turns, draft isolation, live delegation, steering, queue cancellation, independent stop, review return, draft restoration, folder history and automatic reconnect.');
+  console.log('PASS · Plan usage, Message buttons, /harness, consent-gated shortcut, project brief, consent, Codex thread, tools, handoffs, three apps, history refresh, responsive layout, parallel turns, draft isolation, live delegation, steering, queue cancellation, independent stop, review return, draft restoration, folder history and automatic reconnect.');
 } finally {
   await pool.closeAll();
   await app.close();

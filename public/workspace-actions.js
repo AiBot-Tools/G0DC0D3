@@ -2330,6 +2330,7 @@ $('#create-recent-projects')?.addEventListener('click', (event) => {
   void previewImport();
 });
 $('#create-source-path').addEventListener('input', () => {
+  VerificationUI.sync('create', 'project');
   importPreview = null;
   importPreviewVersion += 1;
   importPreviewBusy = false;

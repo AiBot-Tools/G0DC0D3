@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { claudeLimit, readPlanUsage } from './harness-usage.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { checkProviderPrivacyAllowed, redactOutboundText } from './privacy.mjs';
@@ -44,6 +45,54 @@ export class NativeSessions {
   constructor(runtime) {
     this.runtime = runtime;
     this.running = new Map();
+  }
+
+  // Claude Code reports plan windows during ordinary chats. Never submit a
+  // synthetic prompt, read chat logs or persist the event to check a balance.
+  rememberLimit(cli, policySignal, info) {
+    const limit = claudeLimit(info);
+    if (!limit || policySignal.aborted) return;
+    if (this.claudeUsage?.cli !== cli || this.claudeUsage.policySignal !== policySignal)
+      this.claudeUsage = { cli, policySignal, windows: new Map() };
+    this.claudeUsage.windows.set(limit.group + limit.period, { ...limit, checkedAt: Date.now() });
+  }
+
+  async planUsage() {
+    if (this.checkingUsage) return this.checkingUsage;
+    const rt = this.runtime;
+    const { policySignal, onOutbound, getPrivacy } = rt.outboundOptions();
+    const signal = AbortSignal.any([policySignal, AbortSignal.timeout(15000)]);
+    const providers = [...rt._privacyFilteredProviders().values()].filter(nativeAvailable);
+    const result = {};
+    this.checkingUsage = Promise.all([...nativeApps.keys()].map(async kind => {
+      const cli = providers.find(p => p.kind === kind);
+      if (!cli || signal.aborted || rt.closed) return;
+      const policy = checkProviderPrivacyAllowed(cli, getPrivacy());
+      if (!policy.allowed) return;
+      if (kind === 'claude') {
+        const last = this.claudeUsage;
+        result[kind] = last?.policySignal === policySignal && providers.includes(last.cli)
+          ? [...last.windows.values()].filter(w => Date.now() - w.checkedAt < 900000 && (!w.resetsAt || w.resetsAt > Date.now()))
+          : [];
+        return;
+      }
+      onOutbound({ providerId: cli.id, protocol: 'native-usage', host: 'cli:' + kind,
+        zdrClass: policy.posture.zdrClass, secretsRedacted: 0, blocked: false });
+      const limits = await readPlanUsage(cli, signal).catch(() => []);
+      result[kind] = limits.map(w => ({ ...w, checkedAt: Date.now() }));
+    })).then(() => {
+      if (rt.closed || policySignal.aborted) return {};
+      for (const kind of Object.keys(result)) {
+        const cli = providers.find(p => p.kind === kind);
+        if (rt.providers.get(cli.id) !== cli || !nativeAvailable(cli)) delete result[kind];
+      }
+      for (const limits of Object.values(result)) {
+        const groups = [...new Set(limits.map(w => w.group))];
+        limits.sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group) || Number(b.period === 'Weekly') - Number(a.period === 'Weekly'));
+      }
+      return result;
+    }).finally(() => { this.checkingUsage = null; });
+    return this.checkingUsage;
   }
 
   activeFor(taskId) {
@@ -275,7 +324,8 @@ export class NativeSessions {
       options.onOutbound({ providerId: cli.id, taskId, protocol: 'native-session', host: 'cli:' + cli.kind,
         zdrClass: policy.posture.zdrClass, secretsRedacted: request.count, blocked: false });
       await runNativeTurn({ provider: cli, session: row, cwd: project.cwd, tools: project.tools,
-        signal, prompt: request.text, event, sync, control: run.control, onLinked: save });
+        signal, prompt: request.text, event, sync, control: run.control, onLinked: save,
+        onRateLimit: info => this.rememberLimit(cli, options.policySignal, info) });
       run.accepting = false;
       signal.throwIfAborted();
       if (run.stage === 'final' && !answered) throw problem('No final answer received. Check the lead app before continuing.');
@@ -359,6 +409,10 @@ export class NativeSessions {
 
   async clear(taskId) {
     const pending = [];
+    if (!taskId) {
+      this.claudeUsage = null;
+      if (this.checkingUsage) pending.push(this.checkingUsage);
+    }
     for (const [id, job] of this.running) {
       if (taskId && taskId !== job.taskId) continue;
       this.running.delete(id);
@@ -372,6 +426,7 @@ export class NativeSessions {
   async close() {
     const jobs = [...this.running.values()];
     for (const job of jobs) job.controller.abort();
-    await Promise.allSettled(jobs.map(job => job.promise));
+    await Promise.allSettled([this.checkingUsage, ...jobs.map(job => job.promise)]);
+    this.claudeUsage = null;
   }
 }

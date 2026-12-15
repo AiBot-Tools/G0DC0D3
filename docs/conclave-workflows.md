@@ -16,14 +16,23 @@ Choose the shape that fits the job.
 
 ## Use installed apps
 
-**Conclave → Apps** is opt-in. The ordinary CLI provider and specialist paths
-keep their existing session behavior. The new panel starts native chats only
-when you submit a prompt.
+Open **Conclave → Harnesses**, type `/harness`, or find **Open Harnesses** in
+the command palette (⌘K or Ctrl+K). To pick a particular app, use `/harness codex`,
+`/harness claude` or `/harness antigravity`. These commands open a draft. They never
+send a prompt or start a CLI session.
+
+Choose **Plan usage** to check the weekly and five-hour limits reported by
+connected apps. **Refresh** checks again. Codex reports its own plan and
+Antigravity splits usage by model group. Claude Code shows recent limit
+reports from chats started here, when available. For a missing Claude balance,
+run `/usage` inside Claude Code. Percentages show remaining plan capacity.
+Reset times use your local time zone. No chat is sent to measure usage,
+and Godmode never saves these balances to disk.
 
 1. Connect a signed-in CLI in **Settings → Models → Connections**. Open a project
-   or attach a repository to a chat. Check the folder displayed in Apps. A copy
+   or attach a repository to a chat. Check the folder displayed in Harnesses. A copy
    or worktree uses its own path, which may appear separately in the other app.
-2. Choose a model in **Run in** and type a message. **Use project brief** copies
+2. Select **Message** next to a connected app or choose it under **Run in**. **Use project brief** copies
    the task objective into the draft so you can edit it before sending.
 3. Optionally select **Second opinion**. After a successful answer, Godmode starts
    a new chat in the selected reviewer app. Only the request and final reply
@@ -33,7 +42,8 @@ when you submit a prompt.
    into the original chat. The review and return use the same run slot.
    Stop the review to cancel the return. Expand the transfer in the transcript
    to see the exact message.
-4. Confirm the account and project. Start a chat, then choose **+ New** for
+4. Type your message, review the project and confirm sharing. Use the start button
+   or press **⌘Enter** or **Ctrl+Enter** in the prompt. Choose **+ New** for
    another. Up to three chats can run concurrently per Godmode task. Active
    chats appear first with elapsed time, stage or latest tool. Select a chat
    for its transcript and last activity. A lost connection pauses sending
@@ -47,7 +57,7 @@ when you submit a prompt.
    app chat or an existing conversation in this project. Check the selected
    destination and text before confirming. Only the text you submit is sent.
    Other messages and tool output are never attached automatically. While
-   Apps is open, switching chats preserves ordinary drafts and delegation
+   Harnesses is open, switching chats preserves ordinary drafts and delegation
    edits separately. Cancel a delegation to return to its source.
 7. Open **History** to search recent Godmode app chat titles in this exact
    project folder. Chats from up to 50 recent tasks with saved links are
@@ -56,7 +66,7 @@ when you submit a prompt.
 
 **Limit** defaults to four minutes. Pick 15 or 30 minutes before submitting
 a longer job. The time includes any queued follow-ups, review and final
-answer. Each new submission defaults to four minutes. Closing Apps leaves
+answer. Each new submission defaults to four minutes. Closing Harnesses leaves
 running work alone and clears unsent drafts. Quitting Godmode stops the
 work. After an interruption check the original app before resuming. Godmode
 saves confirmed IDs without replaying the prompt or queue. Avoid concurrent

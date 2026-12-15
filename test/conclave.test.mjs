@@ -294,7 +294,7 @@ test('first-use Conclave keeps both briefs until acceptance and offers setup act
   await click('[data-workflow-mode="crew"]', 0);
   await waitForBrowserState(pool, sid, "Boolean(document.querySelector('[data-crew-project]'))", 'project setup action');
   await click('[data-crew-project]', 0);
-  await waitForBrowserState(pool, sid, "document.querySelector('#create-dialog').open && document.querySelector('#create-checks').checkVisibility()", 'project checks');
+  await waitForBrowserState(pool, sid, "document.querySelector('#create-dialog').open && document.querySelector('#create-form .verify-add').checkVisibility()", 'project checks');
   await run("document.querySelector('#create-dialog').close(); true");
   await click('[data-workflow-mode="guided"]', 0);
   const result = await run(`(async () => {
@@ -345,11 +345,73 @@ test('saving project checks refreshes Coding crew without starting it', async t 
   await click('[data-workflow-mode="crew"]', 0);
   await waitForBrowserState(pool, sid, "Boolean(document.querySelector('[data-crew-checks]'))", 'configure checks');
   await click('[data-crew-checks]', 0);
-  await waitForBrowserState(pool, sid, "document.querySelector('#settings-checks')?.checkVisibility()", 'check settings');
-  await run("document.querySelector('#settings-checks').value = 'npm test'; document.querySelector('#checks-form').requestSubmit(); true");
+  await waitForBrowserState(pool, sid, "document.activeElement.matches('#checks-form .verify-add')", 'focus on Add check after crew settings load', 20000);
+  await click('#checks-form .verify-add', 0);
+  await waitForBrowserState(pool, sid, "document.querySelector('#checks-form .verify-value')?.checkVisibility()", 'command editor');
+  await run("document.querySelector('#checks-form .verify-value').value = 'npm test'; true");
+  await click('#checks-form .verify-apply', 0);
+  await waitForBrowserState(pool, sid, "document.querySelector('#settings-checks').value === 'npm test'", 'command added');
+  await click('#checks-form button[type=submit]', 0);
   await waitForBrowserState(pool, sid, "window.G0DApp.getSelectedData().task.checks?.length === 1", 'saved checks');
   await run("document.querySelector('#settings-dialog').close(); true");
   await waitForBrowserState(pool, sid, "Boolean(document.querySelector('[data-crew-launch]'))", 'start action after saving checks');
   assert.equal(app.runtime.getTask(task.id).calls, 0);
   assert.equal(app.runtime.crew.summary(task.id), null);
+});
+
+test('Verification suggests local checks, keeps commands off and saves structured file checks', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-verify-ui-'));
+  const workspace = path.join(dir, 'repo');
+  await fs.mkdir(workspace);
+  await fs.writeFile(path.join(workspace, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', build: 'echo demo' } }));
+  const provider = { id: 'verify', kind: 'api', model: 'Test', available: true, capabilities: { tools: true } };
+  const app = await createApp({ dataDir: path.join(dir, 'state'), auth: false, providers: new Map([[provider.id, provider]]), startScheduler: false });
+  const pool = new BrowserPool(), sid = 'verification-ui';
+  t.after(async () => {
+    await pool.closeAll();
+    await app.close();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const click = await openConclaveFixture(app, pool, sid, await app.listen(0));
+  const task = await app.runtime.createTask({ workspace, objective: 'Prepare an audit', providers: [provider.id], execution: { enabled: false } });
+  const read = async expr => (await pool.evaluate(sid, { expression: expr })).result;
+  const wait = (expr, label) => waitForBrowserState(pool, sid, expr, label, 20000);
+  await read(`openCreate(undefined, {source:'project', sourcePath:${JSON.stringify(workspace)}}); true`);
+  await wait("document.querySelectorAll('#create-form .check-chip').length === 2", 'project suggestions');
+  await click('#create-form .check-chip:first-of-type', 0);
+  assert.equal(await read("JSON.stringify([$('#create-checks').value,$('#create-execution').checked])"), '["npm test",false]');
+  await read(`(async () => { $('#create-dialog').close(); await selectTask('${task.id}'); await openSettings('tools',{scrollTo:'#checks-form'}); return true; })()`);
+  const pick = selector => click('#checks-form ' + selector, 0);
+  await wait("document.querySelectorAll('#checks-form .check-chip').length === 2", 'task suggestions');
+  await pick('.check-chip:first-of-type');
+  assert.equal(await read("JSON.stringify([$('#settings-checks').value,$('#settings-execution').checked])"), '["npm test",false]');
+  await pick('.verify-remove');
+  const add = async (kind, file) => {
+    await pick('.verify-add');
+    await read(`(() => {const el = $('#checks-form .verify-kind'); el.value='${kind}'; el.dispatchEvent(new Event('change')); $('#checks-form .verify-value').value='${file}';return true;})()`);
+  };
+  await add('file', 'guide.md');
+  await pick('.verify-apply');
+  await add('json', 'audit.json');
+  await pick('.verify-more');
+  await read(`(() => {
+    const [a,b] = document.querySelectorAll('#checks-form .verify-field');
+    a.firstChild.value = b.firstChild.value = 'count';
+    a.querySelector('select').value = 'integer';
+    b.querySelector('select').value = 'array';
+    return true;
+  })()`);
+  await pick('.verify-apply');
+  await wait("$('#checks-form .verify-error').textContent.includes('unique')", 'duplicate field rejected');
+  await read("$('#checks-form .verify-field:last-child input').value='results';true");
+  await pick('.verify-apply');
+  await pick('.verify-text');
+  assert.deepEqual(JSON.parse(await read("JSON.stringify($('#settings-checks').value.split('\\n'))")), ['@file guide.md', '@json audit.json count:integer results:array']);
+  await pick('.verify-text');
+  await pick('button[type=submit]');
+  await wait("selectedData?.task?.checks?.length === 2", 'saved file checks');
+  const saved = app.runtime.getTask(task.id);
+  assert.equal(saved.execution.enabled, false);
+  assert.equal(saved.calls, 0);
+  assert.deepEqual(saved.checks.map(c => c.command), ['@file guide.md', '@json audit.json count:integer results:array']);
 });

@@ -2499,7 +2499,7 @@ function renderControls(task) {
   const crewBudgetLeft = Math.max(0, Number(task.policy?.maxCalls ?? 0) - Number(task.calls ?? 0));
   const crewReason = (!ownerChecks && !registeredChecks)
     ? 'Add checks (or use a fixture/project task with checks) before using a crew.'
-    : (ownerChecks && !task.execution?.enabled)
+    : (ownerChecks && !task.execution?.enabled && !task.checks.every(c => VerificationUI.isFile(c.command)))
       ? 'Enable command execution in Settings → Tools to run configured checks with a crew.'
       : crewBudgetLeft < 3
         ? 'A crew needs at least 3 remaining model calls.'

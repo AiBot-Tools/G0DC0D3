@@ -1,3 +1,4 @@
+import { isArtifactCheck, parseArtifactCheck } from './artifact-checks.mjs';
 import { spawn } from 'node:child_process';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -472,6 +473,7 @@ export function validateChecks(checks = []) {
     if (check.timeoutMs !== undefined && (!Number.isInteger(check.timeoutMs) || check.timeoutMs < 100 || check.timeoutMs > RUNNER_LIMITS.maxCheckTimeoutMs)) {
       throw fault('INVALID_CHECKS', `Check timeoutMs must be an integer between 100 and ${RUNNER_LIMITS.maxCheckTimeoutMs} ms.`);
     }
+    if (isArtifactCheck(check)) parseArtifactCheck(check);
     names.add(check.name);
     return { name: check.name, command: check.command, ...(check.timeoutMs !== undefined ? { timeoutMs: check.timeoutMs } : {}) };
   });

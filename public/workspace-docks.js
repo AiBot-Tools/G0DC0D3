@@ -1179,7 +1179,7 @@ function renderCommands() {
     ]),
     { kind: 'action', title: 'Forge Task Megaprompt (/forge)', detail: 'Synthesize a model-calibrated Megaprompt & acceptance rubric in the composer', keywords: 'forge megaprompt metaprompt metacognition ultra /forge', run: () => { const c = $('#composer-input'); if (c) { c.value = c.value.trim() ? `/forge ${c.value.trim()}` : '/forge '; c.focus(); } } },
     { kind: 'action', title: 'Open The Conclave (Multi-Agent Stage)', aliases: ['conclave', 'multi-agent', 'multi agent'], detail: 'Visualize parallel subagents, Diff Races, and Conclave councils (/conclave)', keywords: 'conclave swarm multi agent subagent crew arena council stage /conclave /swarm', run: () => window.G0DConclave?.open() },
-    { kind: 'action', title: 'Open Harnesses', aliases: ['harness', 'harnesses'], detail: 'Connect local apps and manage native chats', keywords: 'harnesses cli codex claude antigravity', run: () => window.G0DConclave?.open({ lens: 'apps', fromSidebar: true }) },
+    { kind: 'action', title: 'Open Harnesses', aliases: ['harness', 'harnesses'], detail: 'Message Codex, Claude Code or Antigravity · /harness', keywords: 'harnesses cli codex claude antigravity', run: () => window.G0DConclave?.open({ lens: 'apps', fromSidebar: true }) },
     { kind: 'action', title: 'Forge Conclave Agent (Stats Builder)', detail: 'Build a custom specialist with live benchmark radar stats from any API or CLI harness', keywords: 'conclave agent builder stats radar roster codex claude hermes grok antigravity', run: () => { window.G0DConclave?.open({ lens: 'roster' }); window.G0DConclave?.openBuilder(null); } },
     { kind: 'action', title: 'Open Live Browser Mirror (/browser)', detail: 'Watch your agent navigate, click, and test apps live or pop out a real Chromium window', keywords: 'browser live watch screencast window headless non-headless chrome /browser', run: () => window.G0DBrowserLive?.open() },
     { kind: 'action', title: 'Toggle Visible Browser Window', detail: 'Switch the contained agent browser between headless mirror and a real visible Chromium window', keywords: 'browser window visible non-headless popout chrome watch', run: () => { window.G0DBrowserLive?.open(); window.G0DBrowserLive?.toggleWindowMode(); } },
@@ -2698,6 +2698,7 @@ async function previewImport({ silentError = false } = {}) {
   const version = ++importPreviewVersion;
   importPreview = null;
   importPreviewBusy = true;
+  VerificationUI.sync('create', 'project');
   $('#preview-import').disabled = true;
   setText('#preview-import', 'Scanning…');
   setVisible('#create-error', false);
@@ -2710,13 +2711,9 @@ async function previewImport({ silentError = false } = {}) {
     syncCreateWorkspaceModeUI();
     const files = preview.files ?? [];
     const omitted = preview.omitted ?? [];
-    const suggestedChecks = Array.isArray(preview.suggestedChecks) ? preview.suggestedChecks : [];
-    const existingLines = new Set(($('#create-checks')?.value || '').split('\n').map(s => s.trim()).filter(Boolean));
-    const suggestedHtml = suggestedChecks.length
-      ? `<div class="suggested-checks"><span class="suggested-checks-label">Detected project checks (click to add)</span><div class="suggested-checks-list">${suggestedChecks.map(check => `<button type="button" class="check-chip ${existingLines.has(check.command) ? 'is-added' : ''}" data-add-check="${escapeHTML(check.command)}" title="Detected in ${escapeHTML(check.source)}"><span class="check-chip-plus" aria-hidden="true">${existingLines.has(check.command) ? '✓' : '+'}</span><span class="check-chip-name">${escapeHTML(check.name)}</span><code>${escapeHTML(check.command)}</code></button>`).join('')}</div></div>`
-      : '';
+    VerificationUI.sync('create', 'project', preview.suggestedChecks);
     const modeNote = preview.undoBehaviors?.[workspaceMode] || preview.copyPolicy || '';
-    $('#import-preview').innerHTML = `<div class="import-summary"><strong>${files.length} ${files.length === 1 ? 'file' : 'files'} scanned${preview.hasGit ? ' · Git repo' : ' · No Git'}</strong><span>${(Number(preview.totalBytes ?? 0) / 1024).toFixed(1)} KiB · ${omitted.length} omitted</span><p>${escapeHTML(modeNote)}</p></div>${suggestedHtml}<details class="import-file-list"><summary>Included files (${files.length})</summary><ul>${files.map((file) => `<li><code>${escapeHTML(file.path)}</code><span>${escapeHTML(file.bytes ?? '')} B</span></li>`).join('')}</ul></details>${omitted.length ? `<details class="import-file-list"><summary>Omitted paths (${omitted.length})</summary><ul>${omitted.map((file) => `<li><code>${escapeHTML(file.path)}</code><span>${escapeHTML(file.reason)}</span></li>`).join('')}</ul></details>` : ''}`;
+    $('#import-preview').innerHTML = `<div class="import-summary"><strong>${files.length} ${files.length === 1 ? 'file' : 'files'} scanned${preview.hasGit ? ' · Git repo' : ' · No Git'}</strong><span>${(Number(preview.totalBytes ?? 0) / 1024).toFixed(1)} KiB · ${omitted.length} omitted</span><p>${escapeHTML(modeNote)}</p></div><details class="import-file-list"><summary>Included files (${files.length})</summary><ul>${files.map((file) => `<li><code>${escapeHTML(file.path)}</code><span>${escapeHTML(file.bytes ?? '')} B</span></li>`).join('')}</ul></details>${omitted.length ? `<details class="import-file-list"><summary>Omitted paths (${omitted.length})</summary><ul>${omitted.map((file) => `<li><code>${escapeHTML(file.path)}</code><span>${escapeHTML(file.reason)}</span></li>`).join('')}</ul></details>` : ''}`;
     return importPreview;
   } catch (error) {
     if (version === importPreviewVersion && !silentError) errorIn('#create-error', error);
@@ -2734,6 +2731,7 @@ function openCreate(fixtureId, options = {}) {
   window.G0DDictation?.flushAndStop?.();
   captureComposerDraft();
   $('#create-form').reset();
+  VerificationUI.sync('create', 'project', [], true);
   $('#create-form').dataset.projectChat = String(options.projectChat === true);
   setText('#create-submit', options.projectChat ? 'Prepare project' : 'Create task ↗');
   let createPrefs = {};
@@ -2796,7 +2794,7 @@ async function createTask(event) {
       request.liveEditConfirmed = true;
     }
     request.execution = { enabled: $('#create-execution').checked, network: $('#create-network').checked, timeoutMs: 30000 };
-    request.checks = $('#create-checks').value.split('\n').map(x => x.trim()).filter(Boolean).map((command, i) => ({name: `Project check ${i+1}`, command}));
+    request.checks = VerificationUI.checks($('#create-checks'));
   } else request.fixtureId = $('#create-fixture').value;
   const title = $('#create-task-title').value.trim();
   const objective = $('#create-objective').value.trim();

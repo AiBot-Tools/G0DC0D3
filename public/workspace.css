@@ -465,18 +465,33 @@ button.live-rail-thought:hover {
 .composer-mention-pill .mention-name { color: var(--text); font-weight: 500; }
 .composer-mention-pill .mention-remove { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: .875rem; line-height: 1; cursor: pointer; }
 .composer-mention-pill .mention-remove:hover { background: rgba(255, 255, 255, .12); color: var(--text); }
-/* Suggested checks in import preview */
-.suggested-checks { margin: 10px 0 8px; padding: 10px 12px; border: 1px solid var(--line-subtle); border-radius: 8px; background: rgba(193, 175, 255, .05); }
-.suggested-checks-label { display: block; margin-bottom: 8px; color: var(--text-secondary); font-size: .75rem; font-weight: 500; }
-.suggested-checks-list { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Shared project and task verification editor */
+.verify { container-type: inline-size; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; margin-block: 12px; min-width: 0; }
+.verify [hidden], .verify :is(.verify-list,small):empty { display: none !important; }
+.verify :is(input, select, textarea) { width: 100%; min-width: 0; }
+.verify :is(.verify-head,.verify-buttons,.verify-row,.verify-suggest) { display: flex; gap: 6px; align-items: center; }
+.verify .verify-head { justify-content: space-between; font-size: .9rem; }
+.verify .verify-buttons { justify-content: flex-end; }
+.verify :is(.verify-list,.verify-editor,.verify-fields,.verify-json) { display: grid; gap: 6px; grid-template-columns: minmax(0,1fr); }
+.verify .verify-field { display: grid; grid-template-columns: minmax(0,1fr) minmax(85px,34%) auto; align-items: center; gap: 5px; }
+.verify :is(.verify-editor,.verify-row) { padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-raised); }
+.verify .verify-suggest { flex-wrap: wrap; }
+.verify .verify-suggest small { width: 100%; }
+.verify .verify-edit { display: grid; min-width: 0; flex: 1; gap: 2px; padding: 3px; color: var(--text); text-align: left; font: inherit; border: none; background: transparent; cursor: pointer; }
+.verify .verify-edit code { font: .81rem/1.45 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+.verify .verify-edit:hover code { text-decoration: underline; }
+.verify small { color: var(--text-muted); font-size: .78rem; line-height: 1.45; }
+.verify .verify-error { color: var(--red); }
+.verify .button { justify-self: start; padding: 5px 9px; height: auto; min-height: 32px; font-size: .8rem; }
+.verify .check-chip { min-height: 30px; }
+@container (max-width: 310px) {
+  .verify .verify-field { grid-template-columns: minmax(0,1fr) auto; }
+  .verify-field select { grid-row: 2; grid-column: 1 / -1; }
+  .verify-field + .verify-field { padding-top: 6px; border-top: 1px solid var(--line); }
+}
 .check-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font-size: .75rem; cursor: pointer; transition: border-color .15s, background-color .15s, transform .1s; }
 .check-chip:hover { border-color: var(--violet); background: rgba(193, 175, 255, .12); }
 .check-chip:active { transform: scale(.97); }
-.check-chip.is-added { border-color: rgba(168, 217, 178, .5); background: rgba(168, 217, 178, .12); color: var(--lime); }
-.check-chip-plus { font-weight: 700; color: var(--violet); }
-.check-chip.is-added .check-chip-plus { color: var(--lime); }
-.check-chip code { font: .72rem var(--mono); color: var(--text-secondary); }
-.check-chip.is-added code { color: inherit; }
 #composer-input:focus-visible { outline: 0; }
 .composer-option { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 210px; min-height: 2rem; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: .8125rem; line-height: 1.4; flex-shrink: 0; }
 #composer-model, #composer-project { flex-shrink: 1; min-width: 72px; }

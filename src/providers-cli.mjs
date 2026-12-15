@@ -1,3 +1,4 @@
+import { artifactInstructions, isArtifactCheck } from './artifact-checks.mjs';
 /* CLI & ACP Subscription Bridge Providers (split from src/providers.mjs) */
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -1708,7 +1709,7 @@ export class AcpHarnessProvider {
           budget -= f.content.length;
         }
         const checkCmds = Array.isArray(task.checks) && task.checks.length
-          ? task.checks.map(c => c.command).filter(Boolean).join('; ')
+          ? task.checks.filter(c => !isArtifactCheck(c)).map(c => c.command).filter(Boolean).join('; ')
           : '';
         const execProtocol = [
           'Engineering Execution Protocol:',
@@ -1720,6 +1721,7 @@ export class AcpHarnessProvider {
         ].join('\n');
         workspacePreload = [
           `Workspace map (${sortedFiles.length} files): ${fileList}`,
+          artifactInstructions(task),
           checkCmds ? `Controller verification command(s): ${checkCmds}` : '',
           execProtocol,
           inlineBlocks.length
