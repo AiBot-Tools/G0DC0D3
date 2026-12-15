@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import {
   RELEASES_WEB_URL,
   SITE_URL,
@@ -436,4 +437,89 @@ test('a release refresh cannot relabel an in-flight download as a newer installe
   assert.equal(fresh.latestVersion, '1.2.4');
   assert.equal(fresh.manager.state, 'available');
   assert.equal(fresh.manager.stagedFile, null);
+});
+
+test('Mac installer reveals one verified mount, reports Finder failures and preserves signer checks', async t => {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'mac-handoff-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'G0DM0D3.app');
+  const volume = path.join(dir, 'Mounted Image');
+  const app = path.join(volume, 'G0DM0D3.app');
+  await fs.mkdir(target);
+  await fs.mkdir(app, { recursive: true });
+  const payload = Buffer.from('installer');
+  const digest = createHash('sha256').update(payload).digest('hex');
+  const dmg = 'G0DM0D3-0.4.4-macos-arm64.dmg';
+  const adhoc = 'Signature=adhoc\nTeamIdentifier=not set';
+  let installed = adhoc, incoming = adhoc, failOpen = true;
+  let mounts = 0, detaches = 0, reveals = 0, swaps = 0;
+  const manager = createUpdateManager({
+    platform: 'darwin', arch: 'arm64', dataDir: dir, currentVersion: '0.4.3', initialDelayMs: 0,
+    env: { G0D_APP_BUNDLE: target, G0D_NATIVE_PID: '42' },
+    fetchImpl: async url => {
+      if (url.endsWith('/latest')) return Response.json({
+        tag_name: 'v0.4.4', html_url: RELEASES_WEB_URL + '/tag/v0.4.4',
+        assets: [dmg, 'SHA256SUMS.txt'].map(name => ({ name, browser_download_url: RELEASES_WEB_URL + '/download/v0.4.4/' + name })),
+      });
+      return new Response(url.endsWith('.txt') ? digest : payload);
+    },
+    spawnImpl: (program, args) => {
+      assert.equal(program, '/bin/sh');
+      assert.equal(args[3], target);
+      const child = new EventEmitter();
+      child.unref = () => {};
+      queueMicrotask(() => {
+        if (++swaps === 1) child.emit('error', new Error('Could not start helper'));
+        else child.emit('spawn');
+      });
+      return child;
+    },
+    execFileImpl: async (program, args) => {
+      if (program.endsWith('/codesign')) {
+        if (args[0] === '--verify') { assert.equal(args.at(-1), app); return {}; }
+        return { stderr: args.at(-1) === target ? installed : incoming };
+      }
+      if (program.endsWith('/ditto')) { assert.equal(args[0], app); return {}; }
+      if (args[0] === 'attach') {
+        mounts++;
+        assert.ok(args.includes('-readonly'));
+        return { stdout: '<key>mount-point</key><string>' + volume + '</string>' };
+      }
+      if (args[0] === 'detach') { detaches++; return {}; }
+      assert.equal(program, '/usr/bin/open');
+      assert.deepEqual(args, ['-R', app]);
+      if (failOpen) throw new Error('Finder not available');
+      reveals++;
+    },
+  });
+  t.after(() => manager.close());
+  await manager.start();
+  await manager.check({ manual: true });
+  await manager.download();
+  assert.equal(manager.getStatus().canAutoInstall, false);
+  await assert.rejects(manager.install(), /Finder could not show/);
+  assert.equal(manager.getStatus().installerShown, false);
+  assert.equal(detaches, 1);
+  failOpen = false;
+  const first = manager.install();
+  await assert.rejects(manager.install(), { code: 'UPDATE_NOT_READY' });
+  assert.equal((await first).manualMacInstall, true);
+  assert.equal(manager.getStatus().installerShown, true);
+  await manager.install();
+  assert.equal(reveals, 2);
+  assert.equal(mounts, 2); // One failed attempt and one successful mount.
+  await fs.rename(app, app + '.ejected');
+  await fs.mkdir(app);
+  installed = 'Authority=Developer ID Application: Example\nTeamIdentifier=APPTEAM';
+  await assert.rejects(manager.install(), /ad-hoc signature/);
+  incoming = 'Authority=Developer ID Application: Another\nTeamIdentifier=ANOTHER';
+  await assert.rejects(manager.install(), /does not match/);
+  assert.equal(reveals, 2);
+  assert.equal(detaches, 3);
+  assert.equal(swaps, 0);
+  incoming = installed;
+  await assert.rejects(manager.install(), /Could not start helper/);
+  assert.equal(manager.getStatus().state, 'ready');
+  assert.equal((await manager.install()).mode, 'auto_relaunch');
+  assert.equal(swaps, 2);
 });

@@ -259,6 +259,7 @@
   cursor: pointer;
   transition: border-color .15s ease, background .15s ease;
 }
+.alerts-pack-btn.is-active strong::after { content: " ✓"; color: var(--signal); }
 .alerts-pack-btn strong {
   font-size: .82rem;
   font-weight: 600;
@@ -1610,16 +1611,6 @@ body.visualizer-open.sidebar-collapsed .visualizer-dock { grid-column: 2; }
   :root:not([data-theme="dark"]) .viz-status-chip.is-busy { background: #ede9fe; color: #5b21b6; border-color: #c4b5fd; }
   :root:not([data-theme="dark"]) .viz-status-chip.is-error { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
 }
-.update-status-card {
-  margin-top: 12px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
-  background: var(--surface-alt, rgba(255, 255, 255, 0.03));
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 /* Background approvals stay discoverable without displacing the current chat. */
 .approval-inbox { flex-shrink: 0; min-width: 0; }
 .approval-inbox > summary { cursor: pointer; list-style: none; }
@@ -1722,76 +1713,34 @@ body.visualizer-open.sidebar-collapsed .visualizer-dock { grid-column: 2; }
   flex: 0 0 auto;
 }
 
-.update-status-card.is-available {
-  border-color: rgba(167, 139, 250, 0.45);
-  background: rgba(124, 58, 237, 0.08);
-}
-.update-status-card.is-current {
-  border-color: rgba(74, 222, 128, 0.35);
-  background: rgba(22, 163, 74, 0.07);
-}
-.update-status-card.is-error {
-  border-color: rgba(248, 113, 113, 0.4);
-  background: rgba(220, 38, 38, 0.08);
-}
-.update-status-head {
+/* Updates share the Settings card. Only the current action needs emphasis. */
+#settings-updates-card .update-version { padding-top: 0; }
+.update-status-card {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  font-size: 0.88rem;
+  gap: .75rem 1rem;
+  padding-block: 1rem;
+  border-bottom: 1px solid var(--line-subtle);
+  font-size: .9rem;
 }
-.update-status-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-.update-status-badge.is-available { background: rgba(167, 139, 250, 0.22); color: #ddd6fe; }
-.update-status-badge.is-current { background: rgba(74, 222, 128, 0.2); color: #bbf7d0; }
-.update-status-badge.is-error { background: rgba(248, 113, 113, 0.2); color: #fecaca; }
-.update-status-date,
-.update-status-detail {
-  color: var(--text-muted, #9aa0ad);
-  font-size: 0.82rem;
-  margin: 0;
-}
-.update-notes-preview {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.24);
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
-  font-size: 0.78rem;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  max-height: 140px;
-  overflow: auto;
-}
-.update-links {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.update-links a.button {
-  text-decoration: none;
+.update-copy { flex: 1 1 15rem; min-width: 0; overflow-wrap: anywhere; }
+.update-copy strong { font-weight: 600; }
+.update-status-card.is-ready strong::before { content: '✓'; margin-right: .45rem; color: var(--lime); }
+.update-status-card.is-error strong { color: var(--red); }
+#update-detail { margin: .25rem 0 0; color: var(--text-secondary); font-size: .83rem; line-height: 1.5; }
+#update-detail:empty, .update-links:not(:has(> :not(.hidden))) { display: none; }
+.update-links { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+.update-links .button { font-size: .85rem; }
+.update-progress-bar { margin-top: .5rem; }
+@media (max-width: 480px) {
+  .update-links { width: 100%; justify-content: space-between; }
+  .update-links .button { padding-inline: .5rem; }
 }
 .model-picker-option.is-ineligible {
   opacity: 0.48;
   cursor: not-allowed;
 }
-:root[data-theme="light"] .update-status-card.is-available { background: #f3ecff; border-color: #c4b5fd; }
-:root[data-theme="light"] .update-status-card.is-current { background: #ecfdf5; border-color: #86efac; }
-:root[data-theme="light"] .update-status-card.is-error { background: #fef2f2; border-color: #fca5a5; }
-:root[data-theme="light"] .update-status-badge.is-available { background: #ede9fe; color: #5b21b6; }
-:root[data-theme="light"] .update-status-badge.is-current { background: #dcfce7; color: #166534; }
-:root[data-theme="light"] .update-status-badge.is-error { background: #fee2e2; color: #b91c1c; }
-
 /* Auto-updater sidebar pill & native progress bar */
 .update-ready-pill {
   background: var(--signal-surface);
@@ -1833,7 +1782,6 @@ body.visualizer-open.sidebar-collapsed .visualizer-dock { grid-column: 2; }
   background: var(--signal);
   border-radius: 999px;
 }
-:root[data-theme="light"] .update-notes-preview { background: rgba(15, 23, 42, 0.04); }
 /* ── v0.3.1 UI & Settings Declutter ────────────────────────────────────── */
 .sidebar-utility-strip {
   display: grid;

@@ -478,6 +478,7 @@ export function createUpdateManager({
   env = process.env,
   fetchImpl = fetch,
   spawnImpl = spawn,
+  execFileImpl = execFileAsync,
   checkIntervalMs = 6 * 60 * 60 * 1000,
   initialDelayMs = 12 * 1000,
 } = {}) {
@@ -494,6 +495,7 @@ export function createUpdateManager({
   let progress = { bytesDownloaded: 0, totalBytes: 0, percent: 0 };
   let stagedFile = null; // { path, name, version, sha256, verifiedSha256, size }
   let bundleInfo = { bundlePath: null, canAutoInstall: false, reason: 'unknown' };
+  let finder = null;
   let activeCheckPromise = null;
   let activeDownloadPromise = null;
   let installing = false;
@@ -501,6 +503,16 @@ export function createUpdateManager({
   let initialTimer = null;
   let intervalTimer = null;
   let closed = false;
+
+  async function inspectBundle() {
+    const info = await detectAppBundlePath({ env, platform });
+    if (!info.bundlePath) return info;
+    // A writable Applications folder alone does not authorize an unattended swap.
+    const signed = await execFileImpl('/usr/bin/codesign', ['-dvv', info.bundlePath], { timeout: 15000 });
+    const signature = parseMacCodesignDetails([signed.stdout, signed.stderr].join('\n'));
+    return { ...info, signature, canAutoInstall: Boolean(info.canAutoInstall && signature.hasDeveloperId &&
+      signature.teamId && !signature.adhoc && Number(env?.G0D_NATIVE_PID) > 0) };
+  }
 
   async function loadPrefs() {
     if (!prefsPath) return;
@@ -538,6 +550,8 @@ export function createUpdateManager({
       progress: { ...progress },
       stagedFile: stagedFile ? { ...stagedFile } : null,
       canAutoInstall: Boolean(bundleInfo.canAutoInstall),
+      manualMacInstall: Boolean(bundleInfo.bundlePath && !bundleInfo.canAutoInstall),
+      installerShown: Boolean(finder && finder.receipt === stagedFile),
       installMode: bundleInfo.canAutoInstall ? 'auto_relaunch' : 'open_installer',
       error,
     };
@@ -808,6 +822,14 @@ export function createUpdateManager({
     let installDir;
     let keepSnapshot = false;
     try {
+      if (finder?.receipt === receipt) {
+        // Only reveal the same mounted app. An ejected volume requires fresh verification.
+        const stat = await fs.stat(finder.app).catch(() => null);
+        if (stat && stat.dev === finder.dev && stat.ino === finder.ino) {
+          return await revealInstaller(finder.app, receipt);
+        }
+        finder = null;
+      }
       installDir = await fs.mkdtemp(path.join(tmpdir(), 'g0d-verified-update-'));
       const targetPath = path.join(installDir, path.basename(receipt.path));
       const copy = await fs.open(targetPath, 'wx', 0o600);
@@ -822,7 +844,7 @@ export function createUpdateManager({
         throw rejectReceipt('Staged update changed after verification. Download and verify it again before installing.', 'UPDATE_CHECKSUM_MISMATCH', 409);
       }
       const result = await installVerifiedCopy(targetPath, receipt.version);
-      keepSnapshot = result.mode === 'open_installer';
+      keepSnapshot = Boolean(result.stagedPath);
       return result;
     } finally {
       if (!keepSnapshot && installDir) await fs.rm(installDir, { recursive: true, force: true }).catch(() => {});
@@ -831,11 +853,22 @@ export function createUpdateManager({
     }
   }
 
+  async function revealInstaller(app, receipt) {
+    const { dev, ino } = await fs.stat(app);
+    try {
+      await execFileImpl('/usr/bin/open', ['-R', app], { timeout: 15000 });
+    } catch {
+      throw new Error('Finder could not show the installer. Try again or download it from Release notes.');
+    }
+    finder = { app, receipt, dev, ino };
+    return { ok: true, mode: 'open_installer', manualMacInstall: true, version: receipt.version };
+  }
+
   async function installVerifiedCopy(targetPath, version) {
     // Refresh bundle writability right before installing
-    bundleInfo = await detectAppBundlePath({ env, platform });
+    bundleInfo = await inspectBundle();
 
-    if (platform === 'darwin' && bundleInfo.canAutoInstall && targetPath.toLowerCase().endsWith('.dmg')) {
+    if (platform === 'darwin' && bundleInfo.bundlePath && targetPath.toLowerCase().endsWith('.dmg')) {
       state = 'installing';
       error = null;
       let mountPoint = null;
@@ -843,50 +876,33 @@ export function createUpdateManager({
       const targetApp = bundleInfo.bundlePath;
       const stagedApp = path.join(path.dirname(targetApp), `.G0DM0D3.app.update-${stamp}`);
       try {
-        const { stdout: plistXml } = await execFileAsync('hdiutil', ['attach', '-nobrowse', '-readonly', '-plist', targetPath], { timeout: 60000 });
+        const { stdout: plistXml } = await execFileImpl('/usr/bin/hdiutil', ['attach', '-nobrowse', '-readonly', '-plist', targetPath], { timeout: 60000 });
         mountPoint = parseHdiutilMountPoint(plistXml);
         if (!mountPoint) throw new Error('Could not locate mounted DMG volume.');
 
         const mountedApp = path.join(mountPoint, 'G0DM0D3.app');
         await fs.access(mountedApp, fs.constants.R_OK);
 
-        // Verify signature of the mounted bundle before staging (reject ad-hoc / missing Team ID / mismatched team)
-        await execFileAsync('codesign', ['--verify', '--deep', '--strict', mountedApp], { timeout: 30000 });
-        const mountedSigRes = await execFileAsync('codesign', ['-dvv', mountedApp], { timeout: 30000 });
+        // Check the bundle before either revealing it or staging an automatic swap.
+        await execFileImpl('/usr/bin/codesign', ['--verify', '--deep', '--strict', mountedApp], { timeout: 30000 });
+        const mountedSigRes = await execFileImpl('/usr/bin/codesign', ['-dvv', mountedApp], { timeout: 30000 });
         const mountedSigOut = `${mountedSigRes.stdout || ''}\n${mountedSigRes.stderr || ''}`;
-        let installedTeamId = null;
-        let installedAdhoc = false;
-        try {
-          const curSigRes = await execFileAsync('codesign', ['-dvv', targetApp], { timeout: 15000 });
-          const installedSig = parseMacCodesignDetails(`${curSigRes.stdout || ''}\n${curSigRes.stderr || ''}`);
-          installedTeamId = installedSig.teamId;
-          installedAdhoc = Boolean(installedSig.adhoc);
-        } catch {}
-        // If both the currently running app and the SHA-256-verified DMG are confirmed ad-hoc signed,
-        // do not silently auto-replace; cleanly fall back to opening the verified DMG in Finder.
-        if (installedAdhoc && !installedTeamId && parseMacCodesignDetails(mountedSigOut).adhoc) {
-          if (mountPoint) {
-            await execFileAsync('hdiutil', ['detach', mountPoint, '-quiet']).catch(() => {});
-            mountPoint = null;
-          }
-          state = 'ready';
-          const openChild = spawnImpl('open', [targetPath], { detached: true, stdio: 'ignore' });
-          openChild.on('error', () => {});
-          openChild.unref();
-          return {
-            ok: true,
-            mode: 'open_installer',
-            version,
-            stagedPath: targetPath,
-            notice: `Opened SHA-256 verified installer for v${version} (ad-hoc build — drag G0DM0D3 to Applications).`,
-          };
+        const installed = bundleInfo.signature;
+        const incoming = parseMacCodesignDetails(mountedSigOut);
+        const bothAdhoc = installed.adhoc && !installed.teamId && incoming.adhoc && !incoming.teamId;
+        if (!bothAdhoc) {
+          verifyMacAppSignature(mountedSigOut, { requireDeveloperId: true, expectedTeamId: installed.teamId });
         }
-        verifyMacAppSignature(mountedSigOut, { requireDeveloperId: true, expectedTeamId: installedTeamId });
+        if (!bundleInfo.canAutoInstall) {
+          // Reveal the verified, read-only mount itself. Reopening the DMG
+          // detached from this request hid Finder errors and created duplicates.
+          return await revealInstaller(mountedApp, stagedFile);
+        }
 
         // Copy bundle cleanly into sibling staging path on same volume (ensures atomic rename)
-        await execFileAsync('ditto', [mountedApp, stagedApp], { timeout: 120000 });
+        await execFileImpl('/usr/bin/ditto', [mountedApp, stagedApp], { timeout: 120000 });
         // Detach mounted DMG immediately now that ditto has copied the bundle
-        await execFileAsync('hdiutil', ['detach', mountPoint, '-quiet']).catch(() => {});
+        await execFileImpl('/usr/bin/hdiutil', ['detach', mountPoint, '-quiet']).catch(() => {});
         mountPoint = null;
 
         const nativePid = Number(env?.G0D_NATIVE_PID) || 0;
@@ -920,12 +936,15 @@ export function createUpdateManager({
           detached: true,
           stdio: 'ignore',
         });
-        child.on('error', () => {});
+        await new Promise((resolve, reject) => {
+          child.once('error', reject);
+          child.once('spawn', resolve);
+        });
         child.unref();
         return { ok: true, mode: 'auto_relaunch', version, targetApp };
       } catch (err) {
         if (mountPoint) {
-          await execFileAsync('hdiutil', ['detach', mountPoint, '-quiet']).catch(() => {});
+          await execFileImpl('/usr/bin/hdiutil', ['detach', mountPoint, '-quiet']).catch(() => {});
         }
         await fs.rm(stagedApp, { recursive: true, force: true }).catch(() => {});
         state = 'ready';
@@ -948,7 +967,7 @@ export function createUpdateManager({
 
   async function start() {
     await loadPrefs();
-    bundleInfo = await detectAppBundlePath({ env, platform });
+    bundleInfo = await inspectBundle().catch(() => ({ canAutoInstall: false }));
     if (closed || initialDelayMs <= 0) return;
     initialTimer = setTimeout(() => {
       initialTimer = null;

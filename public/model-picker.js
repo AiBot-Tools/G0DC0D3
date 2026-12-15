@@ -357,7 +357,7 @@ function positionModelPicker() {
   const inSettings = $('#settings-dialog')?.open;
   dialog.style.width = `${Math.min(480, window.innerWidth - 24)}px`;
   dialog.style.maxHeight = `${Math.min(560, window.innerHeight - 32)}px`;
-  const left = inSettings || !anchor ? (window.innerWidth - dialog.offsetWidth) / 2 : anchor.left;
+  const left = inSettings || !anchor || window.innerWidth <= 540 ? (window.innerWidth - dialog.offsetWidth) / 2 : anchor.left;
   const top = inSettings || !anchor ? (window.innerHeight - dialog.offsetHeight) / 2 : anchor.top - dialog.offsetHeight - 8;
   dialog.style.left = `${Math.max(12, Math.min(left, window.innerWidth - dialog.offsetWidth - 12))}px`;
   dialog.style.top = `${Math.max(16, Math.min(top, window.innerHeight - dialog.offsetHeight - 16))}px`;
@@ -721,7 +721,12 @@ function renderModelPicker() {
       ? `<p class="model-picker-empty">No matches in this provider filter. <button type="button" class="text-button" data-picker-reset-filter>Search all providers</button></p>`
       : query
         ? '<p class="model-picker-empty">No matching models. Try another name.</p>'
-        : '<p class="model-picker-empty">Connect a provider to choose a model.</p>';
+        : '<p class="model-picker-empty">Add an API key, local model or connected app to get started.</p>';
+  const disconnected = !pickerLoading && !pickerCustomSelect && !models.length && !query && !openrouterCatalog.connected;
+  $('#model-picker').classList.toggle('needs-connection', disconnected);
+  const manage = $('#model-picker-manage');
+  manage.textContent = disconnected ? 'Connect a provider' : 'Manage models';
+  if (disconnected && document.activeElement === $('#model-picker-search')) manage.focus();
   const resultsEl = $('#model-picker-results');
   const nextPickerHtml = pickerModels.length ? rowsHtml + overflowNote : emptyPickerHtml;
   if (resultsEl && resultsEl.dataset.lastHtml !== nextPickerHtml) {
@@ -1115,7 +1120,11 @@ $('#model-picker-params')?.addEventListener('click', async () => {
   $('#model-picker')?.close();
   $('#composer-parameters')?.click();
 });
-$('#model-picker-manage').addEventListener('click', () => {$('#model-picker').close(); openSettings('models');});
+$('#model-picker-manage').addEventListener('click', () => {
+  const connect = $('#model-picker').classList.contains('needs-connection');
+  $('#model-picker').close();
+  openSettings('models', connect ? { subtab: 'connections' } : {});
+});
 $('#settings-pick-model').addEventListener('click', event => openModelPicker(settingsTaskId,event.currentTarget));
 window.addEventListener('resize',positionModelPicker);
 

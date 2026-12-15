@@ -221,8 +221,8 @@
         <div class="welcome-setup hidden" id="welcome-setup">
           <form id="welcome-key-form" autocomplete="off">
             <label for="welcome-key-input">Provider API key</label>
-            <p id="welcome-key-help">Paste an API key (Anthropic, OpenAI, xAI Grok, Gemini, Meta AI, OpenRouter, Nous, Venice) or connect a CLI subscription in Settings → Models.</p>
-            <div class="api-key-row"><input id="welcome-key-input" type="password" aria-describedby="welcome-key-help" placeholder="sk-ant-…, sk-…, xai-…, AIza…, LLM|…, sk-or-v1-…" autocomplete="off" spellcheck="false" maxlength="512"><button type="submit" class="button button-primary">Connect</button></div>
+            <p id="welcome-key-help">Enter your key or connect a subscription in Settings → Models &amp; connections.</p>
+            <div class="api-key-row"><input id="welcome-key-input" type="password" aria-describedby="welcome-key-help" placeholder="Paste your API key" autocomplete="off" spellcheck="false" maxlength="512"><button type="submit" class="button button-primary">Connect</button></div>
             <p class="form-feedback" id="welcome-key-feedback" role="status"></p>
           </form>
         </div>
@@ -245,7 +245,7 @@
         <div class="plan-ready-banner hidden" id="plan-ready-banner" role="region" aria-label="Plan review">
           <div class="plan-ready-copy">
             <span class="plan-ready-badge">Plan Ready</span>
-            <p id="plan-ready-text">Plan ready — refine with a follow-up, or approve to switch to Build Mode and execute.</p>
+            <p id="plan-ready-text">Ask for changes or approve the plan to start building.</p>
           </div>
           <div class="plan-ready-actions">
             <button type="button" class="button button-quiet" id="plan-keep-refining">Keep Refining</button>
@@ -384,7 +384,7 @@
   <dialog id="create-dialog" class="modal create-modal" aria-labelledby="create-title"><form id="create-form">
     <div class="modal-header"><div><h2 id="create-title">New task</h2></div><button class="icon-button dialog-close" type="button" data-close="create-dialog" aria-label="Close new task dialog">×</button></div>
     <p class="modal-intro" id="create-intro">Uses an example copy.</p>
-    <div class="workflow-selector" role="group" aria-label="Effort level"><label class="field-label" for="create-workflow">Workflow</label><select id="create-workflow"><option value="">Custom</option></select><p class="field-help" id="create-workflow-help">Presets adjust recovery depth, execution grants, and call budgets.</p></div>
+    <div class="workflow-selector" role="group" aria-label="Effort level"><label class="field-label" for="create-workflow">Workflow</label><select id="create-workflow"><option value="">Custom</option></select><p class="field-help" id="create-workflow-help">Presets set retry limits, command access, and model call limits.</p></div>
     <div class="create-source-switch" role="group" aria-label="Workspace source"><button type="button" class="source-option active" data-create-source="fixture" aria-pressed="true">Example project</button><button type="button" class="source-option" data-create-source="project" aria-pressed="false">Your project</button></div>
     <div id="create-fixture-fields"><label class="field-label" for="create-fixture">Example</label><select id="create-fixture" required></select><p class="field-help" id="create-fixture-help"></p></div>
     <div id="create-project-fields" class="hidden"><div id="create-recent-projects" class="recent-projects-bar hidden" aria-label="Recent projects"></div><label class="field-label" for="create-source-path">Project folder</label><div class="path-preview-row"><input id="create-source-path" type="text" placeholder="/path/to/my-app" autocomplete="off"><button type="button" class="button button-secondary" id="create-browse" hidden>Browse…</button><button type="button" class="button button-secondary" id="preview-import">Preview</button></div><label class="field-label" for="create-workspace-mode">Workspace mode</label><select id="create-workspace-mode"><option value="copy">Import a copy (default — isolated)</option><option value="live_ro">Open live folder read-only</option><option value="live_rw">Open live folder for editing</option></select><div id="create-live-confirm-box" class="hidden"><label class="checkbox-row"><input id="create-live-edit-confirm" type="checkbox"><span>I confirm this session may edit files directly inside the selected live folder.</span></label><p id="create-live-undo-help" class="field-help"></p></div><p class="field-help">Auto-scans as you pick or type a path. Hidden, generated, credential and linked files are excluded.</p><button type="button" class="button button-quiet" id="create-worktree">Use a Git worktree…</button><div id="import-preview"></div></div>
@@ -400,30 +400,26 @@
   <dialog id="benchmark-dialog" class="modal benchmark-modal" aria-labelledby="benchmark-title"><div class="modal-header"><div><h2 id="benchmark-title">Harness Diagnostics</h2></div><button class="icon-button dialog-close" type="button" data-close="benchmark-dialog" aria-label="Close harness diagnostics">×</button></div><p class="modal-intro">Offline scripted self-tests for controller recovery, budgets, and fixture checks. Live model performance is not measured.</p><div id="benchmark-content"></div><div class="inline-error hidden" id="benchmark-error" role="alert"></div><div class="modal-footer"><button class="button button-primary" type="button" id="benchmark-run">Run diagnostics <span aria-hidden="true">↗</span></button></div></dialog>
 
   <dialog id="about-dialog" class="modal" aria-labelledby="about-title"><div class="modal-header"><div><span class="eyebrow">BUILD NOTES</span><h2 id="about-title"><span class="wordmark" role="img" aria-label="GodMode">GODMODƎ</span></h2></div><button class="icon-button dialog-close" type="button" data-close="about-dialog" aria-label="Close build notes">×</button></div><div id="about-content"></div></dialog>
-  <dialog id="confirm-dialog" class="modal confirm-modal" aria-labelledby="confirm-title"><div class="modal-header"><h2 id="confirm-title">Confirm</h2><button class="icon-button dialog-close" type="button" data-close="confirm-dialog" aria-label="Cancel">×</button></div><p class="modal-intro" id="confirm-message"></p><div class="modal-footer"><button type="button" class="button button-secondary" id="confirm-cancel">Cancel</button><button type="button" class="button button-primary" id="confirm-accept">Confirm</button></div></dialog>
+  <dialog id="confirm-dialog" class="modal confirm-modal" aria-labelledby="confirm-title" aria-describedby="confirm-message"><div class="modal-header"><h2 id="confirm-title">Confirm</h2><button class="icon-button dialog-close" type="button" data-close="confirm-dialog" aria-label="Cancel">×</button></div><p class="modal-intro" id="confirm-message"></p><div class="modal-footer"><button type="button" class="button button-secondary" id="confirm-cancel">Cancel</button><button type="button" class="button button-primary" id="confirm-accept">Confirm</button></div></dialog>
   <dialog id="source-review-dialog" class="modal source-review-modal" aria-labelledby="source-review-title"><div class="modal-header"><div><span class="eyebrow">ORIGINAL PROJECT</span><h2 id="source-review-title">Review source changes</h2></div><button class="icon-button dialog-close" type="button" data-close="source-review-dialog" aria-label="Close source review">×</button></div><p class="source-destination" id="source-review-destination"></p><p class="modal-intro" id="source-review-note" role="status"></p><div id="source-selection" class="source-selection hidden" role="group" aria-label="Choose files to apply"><p id="source-selection-summary" role="status" aria-live="polite"></p><div class="source-selection-actions"><button type="button" class="button button-secondary" id="source-select-all">Select conflict-free</button><button type="button" class="button button-quiet" id="source-select-none">Clear selection</button></div></div><div id="source-review-files"></div><div class="inline-error hidden" id="source-review-error" role="alert"></div><div class="modal-footer"><button type="button" class="button button-secondary" data-close="source-review-dialog">Close review</button><button type="button" class="button button-primary" id="source-review-confirm" disabled>Apply reviewed files</button></div></dialog>
   <dialog id="crew-review-dialog" class="modal source-review-modal" aria-labelledby="crew-review-title"><div class="modal-header"><div><h2 id="crew-review-title">Review candidate</h2></div><button class="icon-button dialog-close" type="button" data-close="crew-review-dialog" aria-label="Close candidate review">×</button></div><p class="modal-intro" id="crew-review-note" role="status"></p><div id="crew-review-checks"></div><div id="crew-review-files"></div><div class="inline-error hidden" id="crew-review-error" role="alert"></div><div class="modal-footer"><button type="button" class="button button-secondary" data-close="crew-review-dialog">Close</button><button type="button" class="button button-primary" id="crew-review-confirm" disabled>Use verified copy</button></div></dialog>
   <div id="model-controls" class="models-stack" hidden>
     <div class="settings-card" data-model-subtab="connections">
-      <div class="settings-card-head">
-        <h4>Active Model</h4>
-        <p>The primary model used for new turns. Click to browse or search every connected model.</p>
-      </div>
-      <button type="button" class="settings-model-button" id="settings-pick-model" aria-haspopup="dialog"><span><small>Active model (click to search all)</small><strong id="settings-pick-model-label">Choose model</strong></span><span aria-hidden="true">⌄</span></button>
+      <button type="button" class="settings-model-button" id="settings-pick-model" aria-haspopup="dialog"><span><small>Active model</small><strong id="settings-pick-model-label">Choose model</strong></span><span aria-hidden="true">⌄</span></button>
       <p class="field-help" id="model-current"></p>
       <p class="form-feedback" id="model-feedback" role="status"></p>
     </div>
     <section id="api-toggles-section" class="settings-card api-toggles-section" data-model-subtab="connections" aria-label="Active API providers" hidden></section>
     <section id="api-key-setup" class="settings-card api-key-setup" data-model-subtab="connections">
       <div class="settings-card-head">
-        <h4>Connect a Provider or Local Server</h4>
-        <p>Paste a cloud API key (auto-detected by prefix, stored in your OS Keychain / Keyring) or register a local OpenAI-compatible server.</p>
+        <h4>Connect a provider or local server</h4>
+        <p>Paste a key or add a local server. Keys are stored in your system keychain.</p>
       </div>
       <div class="api-key-subblock">
         <h5>Cloud API key</h5>
         <p class="field-help" id="api-key-local-only" hidden>Local Only is on. Cloud models stay blocked until you turn off Local endpoints only in Permissions &amp; Privacy. Use a local server below.</p>
         <p class="field-help">Supports Anthropic, OpenAI, xAI (Grok), Google Gemini, Meta AI (Muse / Llama), OpenRouter, Nous Portal, and Venice.</p>
-        <form id="api-key-form" autocomplete="off"><div class="api-key-row"><select id="api-key-provider" class="api-key-provider" aria-label="API key provider"><option value="">Auto-detect</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="xai">xAI (Grok)</option><option value="gemini">Google Gemini</option><option value="meta">Meta AI (Muse / Llama)</option><option value="openrouter">OpenRouter</option><option value="nous">Nous Portal</option><option value="venice">Venice</option></select><input id="api-key-input" aria-label="Provider API key" type="password" placeholder="sk-ant-…, sk-…, xai-…, AIza…, LLM|…, sk-or-v1-…" autocomplete="off" spellcheck="false" maxlength="512"><button type="submit" class="button button-primary" id="api-key-submit">Connect</button></div><p class="form-feedback" id="api-key-feedback" role="status"></p></form>
+        <form id="api-key-form" autocomplete="off"><div class="api-key-row"><select id="api-key-provider" class="api-key-provider" aria-label="API key provider"><option value="">Auto-detect</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="xai">xAI (Grok)</option><option value="gemini">Google Gemini</option><option value="meta">Meta AI (Muse / Llama)</option><option value="openrouter">OpenRouter</option><option value="nous">Nous Portal</option><option value="venice">Venice</option></select><input id="api-key-input" aria-label="Provider API key" type="password" placeholder="Paste your API key" autocomplete="off" spellcheck="false" maxlength="512"><button type="submit" class="button button-primary" id="api-key-submit">Connect</button></div><p class="form-feedback" id="api-key-feedback" role="status"></p></form>
       </div>
       <div id="custom-model-setup" class="custom-model-setup" hidden>
         <h5>Add any model ID to a connected provider</h5>
@@ -666,8 +662,8 @@
         </div>
       </div>
       <div class="autopilot-field">
-        <label for="autopilot-milestone">Milestone / Stop Condition <span class="field-help-inline">(optional — stops early when verified)</span></label>
-        <textarea id="autopilot-milestone" class="input" rows="3" maxlength="1500" placeholder="e.g., All unit tests pass, dark &amp; light screenshots look clean, and every P0 gap is closed."></textarea>
+        <label for="autopilot-milestone">Stop when <span class="field-help-inline">(optional)</span></label>
+        <textarea id="autopilot-milestone" class="input" rows="3" maxlength="1500" placeholder="All tests pass and the dashboard works on mobile."></textarea>
       </div>
       <div class="autopilot-twin-box">
         <label class="autopilot-check-row">
@@ -711,7 +707,7 @@
     </form>
   </dialog>
   <dialog id="command-palette-dialog" class="modal command-modal palette-modal" data-legacy-id="command-dialog" aria-label="Command palette">
-    <div class="command-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="palette-input" type="search" placeholder="Search actions, skills, or conversations…" aria-label="Search actions, skills, or conversations" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" autocomplete="off"><button type="button" class="icon-button" data-close="command-palette-dialog" aria-label="Close command palette">×</button></div>
+    <div class="command-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="palette-input" type="search" placeholder="Search anything…" aria-label="Search actions, skills, or conversations" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" autocomplete="off"><button type="button" class="icon-button" data-close="command-palette-dialog" aria-label="Close command palette">×</button></div>
     <div id="command-results" role="listbox" aria-label="Command palette results"></div><div class="command-footer"><span>↑ ↓ navigate</span><span>↵ open / run</span><span>esc close</span></div>
   </dialog>
   <dialog id="shortcuts-dialog" class="modal shortcuts-modal" aria-labelledby="shortcuts-title">
@@ -727,7 +723,7 @@
         <dt><kbd>⌘⇧S</kbd></dt><dd>Toggle Split View</dd>
         <dt><kbd>Esc</kbd></dt><dd>Stop active turn or close panel/dialog</dd></dl>
       </section>
-      <section><h3>Composer &amp; Slash Commands</h3>
+      <section><h3>Composer</h3>
         <dl><dt><kbd>Enter</kbd></dt><dd>Send message</dd>
         <dt><kbd>Shift+Enter</kbd></dt><dd>New line</dd>
         <dt><kbd>Tab</kbd></dt><dd>Accept slash or @file autocomplete</dd>
@@ -736,13 +732,14 @@
         <dt><kbd>⌘⇧P</kbd></dt><dd>Toggle Plan / Build mode</dd>
         <dt><kbd>⌘⇧G</kbd></dt><dd>Attach folder / project</dd>
         <dt><kbd>⌘⇧M</kbd></dt><dd>Toggle voice dictation (Esc finishes)</dd>
-        <dt><kbd>/</kbd></dt><dd>/godmode, /autopilot, /loops, /conclave, /browser, /visualize, /schedules, /alerts, /mute, /privacy, /system, /prefill, /effort, /plan, /build, /compact, /diff, /undo, /fork, /export, /remember, /memory, /skill, /save-skill, /import, /sweep, /advise, /model, /forge, /help</dd>
+        <dt><kbd>/</kbd></dt><dd>Browse slash commands</dd>
         <dt><kbd>@</kbd></dt><dd>Reference a workspace file</dd></dl>
       </section>
       <section><h3>Workspace</h3>
         <dl><dt><kbd>?</kbd></dt><dd>Show this help</dd>
         <dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Switch to tab 1–5</dd></dl>
       </section>
+      <details class="slash-commands"><summary>Slash commands</summary><div><code>/godmode</code><code>/autopilot</code><code>/loops</code><code>/conclave</code><code>/browser</code><code>/visualize</code><code>/schedules</code><code>/alerts</code><code>/mute</code><code>/privacy</code><code>/system</code><code>/prefill</code><code>/effort</code><code>/plan</code><code>/build</code><code>/compact</code><code>/diff</code><code>/undo</code><code>/fork</code><code>/export</code><code>/remember</code><code>/memory</code><code>/skill</code><code>/save-skill</code><code>/import</code><code>/sweep</code><code>/advise</code><code>/model</code><code>/forge</code><code>/help</code></div></details>
     </div>
   </dialog>
   <div class="toast hidden" id="toast" role="status" popover="manual"></div>

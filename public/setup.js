@@ -87,7 +87,7 @@ window.SetupUI = (() => {
       <section class="setup-permissions" aria-labelledby="setup-permissions-title"><h3 id="setup-permissions-title">Workspace permissions stay separate</h3><p>Attaching a project, allowing commands, and allowing network access are separate controls. <span id="setup-saved-shell"></span> Command network access starts off. Adding a model changes none of those grants.</p></section>
       <p class="setup-note">Chats and settings are saved on this device. Model requests go to the provider you choose. Use of third-party APIs and CLI subscriptions is governed by each provider’s Terms of Service. Recovery can retry requests, and Ultra-Plinian sends context to its selected writers and judge. Models can make mistakes—review code and commands before running them.</p>
     </div>
-    <footer class="setup-footer"><p id="setup-feedback" class="form-feedback" role="status"></p><div class="setup-actions"><button type="button" class="button button-quiet" id="setup-back" hidden>← Defaults</button><span class="setup-actions-spacer"></span><button type="button" class="button button-quiet" id="setup-once" hidden>Close for this session</button><button type="button" class="button button-secondary" id="setup-skip">Not now</button><button type="button" class="button button-primary" id="setup-continue" disabled>Continue</button></div></footer>
+    <footer class="setup-footer"><p id="setup-data-summary" class="field-help" hidden></p><p id="setup-feedback" class="form-feedback" role="status"></p><div class="setup-actions"><button type="button" class="button button-quiet" id="setup-back" hidden>← Defaults</button><span class="setup-actions-spacer"></span><button type="button" class="button button-quiet" id="setup-once" hidden>Close for this session</button><button type="button" class="button button-secondary" id="setup-skip">Not now</button><button type="button" class="button button-primary" id="setup-continue" disabled>Continue</button></div></footer>
   </dialog>`);
   const dialog = $('#setup-dialog');
   // Store only changes through the same permission and privacy APIs as Settings.
@@ -151,6 +151,8 @@ window.SetupUI = (() => {
     }) + (auto && web.value === 'preset' ? ' Local previews may open automatically.' : '');
     const webScope = local ? 'Local Only blocks external web access. ' : web.value === 'deny' ? '' : 'Sites can receive data. ';
     setText('#setup-web-note', webScope + webNote);
+    setText('#setup-data-summary', !field('memory').checked ? 'Memory and cross-chat recall off' :
+      field('recall').checked ? 'Memory on · Other chats may be included in model requests' : 'Memory on · Cross-chat recall off');
     field('recall').disabled = submitting || !field('memory').checked;
     setText('#setup-recall-note', field('memory').checked
       ? 'Include relevant excerpts from other chats in model requests.'
@@ -185,6 +187,7 @@ window.SetupUI = (() => {
     const first = next === 'access';
     dialog.setAttribute('aria-describedby', first ? 'setup-intro' : 'setup-connection-note');
     access.hidden = !first;
+    field('data-summary').hidden = !first || !original;
     $('#setup-connect').hidden = first;
     $('#setup-back').hidden = first;
     setText('#setup-title', first ? 'Choose your defaults' : 'Connect a model');
@@ -277,7 +280,7 @@ window.SetupUI = (() => {
     const available = rows.filter(connection => connection.installed || connection.enabled);
     $('#setup-connections').innerHTML = available.length ? available.map(connection => {
       const prompt = connection.enabled ? 'Already added. Manage or disconnect in Settings → Models.'
-        : connection.authenticated ? `${connection.name} is signed in. Add it as an inference option?` : connection.detail;
+        : connection.authenticated ? 'Use this account for model requests?' : connection.detail;
       const status = connection.enabled ? 'Added' : connection.authenticated ? 'Signed in' : connection.ready ? 'Sign-in unverified' : 'Sign in required';
       return `<label class="setup-connection ${connection.enabled ? 'is-added' : ''}"><input type="checkbox" data-setup-cli="${escapeHTML(connection.id)}" ${chosen.has(connection.id) ? 'checked' : ''} ${connection.enabled || !connection.ready ? 'disabled' : ''}><span><span class="setup-connection-title"><strong>${escapeHTML(connection.name)}</strong><span class="meta-chip">${escapeHTML(status)}</span></span><span class="field-help">${escapeHTML(prompt)}</span></span></label>`;
     }).join('') : '<p class="field-help">No supported CLI was found. You can connect a local model server, use an API key, or sign in to a CLI and check again.</p>';

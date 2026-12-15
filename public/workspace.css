@@ -2174,3 +2174,12 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
 #crew-review-dialog .crew-review-evidence, #crew-review-dialog .crew-review-findings { border-color: var(--border); color: var(--text); }
 #crew-review-dialog .crew-review-evidence summary { cursor: pointer; }
 .local-saved-row:has([data-check-local-model]) { flex-wrap: wrap; }
+
+.slash-commands { grid-column: 1 / -1; font-size: .85rem; }
+.slash-commands summary { cursor: pointer; font-weight: 550; }
+.slash-commands > div { display: flex; flex-wrap: wrap; gap: .45rem .75rem; padding-top: .75rem; color: var(--text-secondary); }
+@media (max-width: 570px) {
+  #command-results .command-result { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .15rem .65rem; }
+  #command-results .command-result .palette-kind { grid-row: 1 / span 2; }
+  #command-results .command-result > :is(.palette-title, small) { grid-column: 2; margin-left: 0; white-space: normal; max-width: none; overflow-wrap: anywhere; }
+}
