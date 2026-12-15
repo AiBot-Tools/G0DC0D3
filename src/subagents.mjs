@@ -789,7 +789,7 @@ export async function driveSubagentSession(session, {
     && (spec.harnessCommand || spec.harnessId)
     && (!spec.model || spec.autonomy === 'external_harness' || !runtime.providers.has(spec.model));
   if (wantsExternalCli) {
-    if (privacy.localOnly || privacy.strictZdr) {
+    if (privacy.localOnly || privacy.privateOnly || privacy.strictZdr) {
       outbound.onOutbound?.({
         providerId: `harness:${spec.harnessId || spec.harnessCommand}`,
         host: `cli:${spec.harnessCommand || spec.harnessId}`,

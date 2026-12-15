@@ -1,4 +1,5 @@
 // @ts-check
+import { networkLocked } from './privacy.mjs';
 import { APP_VERSION } from './version.mjs';
 import path from 'node:path';
 import os from 'node:os';
@@ -250,7 +251,7 @@ async function withMcpProcess(server, { task = null, writablePaths = [], privacy
   try {
     if (!task) {
       const workspace = writablePaths[0] || (temporaryWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-mcp-probe-')));
-      task = { workspace: await fs.realpath(workspace), execution: { enabled: true, network: !privacy?.localOnly }, extraDirectories: [] };
+      task = { workspace: await fs.realpath(workspace), execution: { enabled: true, network: !networkLocked(privacy) }, extraDirectories: [] };
       for (const extra of writablePaths.slice(1)) {
         const canonical = await fs.realpath(extra);
         const st = await fs.stat(canonical);
@@ -510,7 +511,7 @@ export async function probeMcpServer(server, timeoutMs = 15000, { privacy = null
   if (!baseCmd || !ALLOWED_COMMANDS.has(baseCmd)) {
     return { ok: false, serverInfo: null, toolCount: 0, tools: [], toolSchemas: [], error: `Unsupported probe command "${baseCmd || server?.command}".` };
   }
-  if (privacy?.localOnly && !isMcpServerLocalOnlySafe(server)) {
+  if (networkLocked(privacy) && !isMcpServerLocalOnlySafe(server)) {
     return { ok: false, serverInfo: null, toolCount: 0, tools: [], toolSchemas: [], error: `Blocked by Local-Only Airgap: MCP server "${server?.name || baseCmd}" is not verified local-only safe.` };
   }
   return withMcpProcess(server, { privacy, task, signal, timeoutMs, discovery: true }, (executable, args, options) => new Promise((resolve) => {
@@ -635,7 +636,7 @@ export async function callMcpServerTool(server, toolName, toolArgs = {}, { timeo
   if (!baseCmd || !ALLOWED_COMMANDS.has(baseCmd)) {
     return { ok: false, error: { code: 'MCP_INVALID_COMMAND', message: `Unsupported MCP command "${baseCmd || server?.command}".` } };
   }
-  if (privacy?.localOnly && !isMcpServerLocalOnlySafe(server)) {
+  if (networkLocked(privacy) && !isMcpServerLocalOnlySafe(server)) {
     return { ok: false, error: { code: 'LOCAL_ONLY_BLOCKED', message: `Blocked by Local-Only Airgap: MCP server "${server?.name || baseCmd}" is not verified local-only safe.` } };
   }
   if (!toolName || typeof toolName !== 'string' || toolName.length > 160) {

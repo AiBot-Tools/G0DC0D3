@@ -3,12 +3,12 @@ import net from 'node:net';
 import { lookup } from 'node:dns/promises';
 import { randomBytes } from 'node:crypto';
 import { chmod } from 'node:fs/promises';
-import { checkTargetScope, isLoopbackUrl } from './privacy.mjs';
+import { networkLocked, checkTargetScope, isLoopbackUrl } from './privacy.mjs';
 import { decodeMappedIpv4, isPrivateIp } from './network-addresses.mjs';
 
 /** The same network decision is used by foreground commands, daemons and MCP. */
 export function executionNetworkPolicy(execution, privacy) {
-  if (!execution?.network || privacy?.localOnly) return { mode: 'offline' };
+  if (!execution?.network || networkLocked(privacy)) return { mode: 'offline' };
   const scopeAllow = [...(privacy?.scopeAllow || [])];
   const scopeDeny = [...(privacy?.scopeDeny || [])];
   return scopeAllow.length || scopeDeny.length
@@ -49,7 +49,7 @@ export async function createExecutionProxy(policy, { socketPath = null, resolveH
     const explicitAllow = (activePolicy?.scopeAllow || []).filter(pattern => typeof pattern === 'string' && !pattern.includes('*'));
     const decision = checkTargetScope(url.href, activePolicy);
     if (!decision.allowed) throw new Error(decision.code);
-    if (activePolicy?.localOnly && !isLoopbackUrl(url.href)) throw new Error('PRIVACY_LOCAL_ONLY');
+    if (networkLocked(activePolicy) && !isLoopbackUrl(url.href)) throw new Error('PRIVACY_LOCAL_ONLY');
     await checkDestination?.(url, request);
     if (resolving >= 32) throw new Error('Too many pending destinations');
     resolving++;

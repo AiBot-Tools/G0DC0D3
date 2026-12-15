@@ -608,6 +608,10 @@ function isProviderPrivacyAllowed(provider) {
   // classification over model IDs, names or a user-supplied tier.
   if (entry?.allowedByPolicy === false || entry?.allowed === false) return false;
   const posture = entry || provider.zdr;
+  const policy = state.privacy?.settings;
+  if ((policy?.privateOnly || policy?.strictZdr) && !entry && (catalogId(provider.id) || provider.catalogProvider === 'venice'))
+    return !policy.localOnly && provider.privacy === 'private' && !veniceCatalog.stale;
+  if (policy?.privateOnly && entry?.allowedByPolicy !== true) return false;
   if (state.privacy?.settings?.localOnly && !posture?.localOnly) return false;
   if (state.privacy?.settings?.strictZdr && !posture?.strictZdrEligible) return false;
   return true;
@@ -619,23 +623,27 @@ function newConversationProviders() {
   // Copied projects execute configured tool routes. Catalog aliases remain
   // available to ordinary chats, but cannot be their primary or fallback here.
   const allowCatalog = !projectCopy && !state.privacy?.settings?.localOnly;
-  const catalogModels = allowCatalog ? veniceCatalog.models : [];
+  const locked = state.privacy?.settings?.privateOnly || state.privacy?.settings?.strictZdr;
+  const catalogModels = allowCatalog ? veniceCatalog.models.filter(m => !locked || isProviderPrivacyAllowed(m)) : [];
   const veniceConnection = allowCatalog ? state.veniceConnectionId : null;
   const pol = RecoveryUI.policy(null);
   const godmodeOn = pol.mode !== 'ask' && (pol.maxAttempts || 0) > 0;
   const prioMode = godmodeOn ? 'godmode' : 'regular';
   const prio = window.G0DModelPriority?.get?.(prioMode) || { order: [], pinned: [] };
   const liveIds = new Set(live.map(p => p.id));
-  const customChain = [...new Set([...prio.pinned, ...prio.order])].filter(id => liveIds.has(id) || (allowCatalog && catalogId(id)));
+  const canPick = id => liveIds.has(id) || (allowCatalog && catalogId(id) && (!locked || catalogModels.some(m => m.id === id)));
+  const customChain = [...new Set([...prio.pinned, ...prio.order])].filter(canPick);
   const allGroup = Array.isArray(state.modelGroups) ? state.modelGroups.find(g => g.id === 'all-smartest') : null;
   const godmodeDefault = godmodeOn
     ? (RecoveryUI.findVeniceUncensored?.(live, veniceConnection, catalogModels) || RecoveryUI.findOpenRouterGodmode?.(live))
     : null;
   const gemini4Neon = !godmodeOn ? RecoveryUI.findGemini4Neon(live, veniceConnection, catalogModels) : null;
-  const preferred = (allowCatalog || liveIds.has(preferredProvider)) ? preferredProvider : null;
+  const preferred = ((!locked && allowCatalog) || canPick(preferredProvider)) ? preferredProvider : null;
   // Pins and list order rank fallbacks. Only choosing a model changes the primary.
-  const defaultChoice = preferred || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => !projectCopy || liveIds.has(id)) ?? null);
-  const base = RecoveryUI.initialChatRoute(live, defaultChoice, veniceConnection, preferredVeniceBackup, catalogModels, { godmodeWaterfall: godmodeOn });
+  const defaultChoice = preferred || godmodeDefault || gemini4Neon || (allGroup?.providerIds?.find(id => (!projectCopy && !locked) || liveIds.has(id)) ?? null);
+  const base = RecoveryUI.initialChatRoute(live, defaultChoice, veniceConnection, preferredVeniceBackup, catalogModels,
+    { godmodeWaterfall: godmodeOn }).filter(id => !locked || canPick(id));
+  if (locked && !base.length && catalogModels.length) base.push(catalogModels[0].id);
   if (!base.length || base[0]?.startsWith('venice-catalog:')) {
     if (godmodeOn && customChain.length && base.length) {
       const veniceCustom = customChain.filter(id => catalogId(id) && id !== base[0]);

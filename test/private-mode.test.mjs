@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../src/server.mjs';
+import { BrowserPool, assertBrowserUrlAllowed } from '../src/browser-env.mjs';
+import { executionNetworkPolicy } from '../src/execution-network.mjs';
+import { safeWebFetch, safeWebSearch } from '../src/web-fetch.mjs';
+import { HttpProvider } from '../src/providers-http.mjs';
+import { checkProviderPrivacyAllowed, classifyProviderZdr, privateRoute } from '../src/privacy.mjs';
+import { createVeniceCatalog, veniceEndpoint } from '../src/venice-catalog.mjs';
+import { waitFor } from './helpers/wait-for.mjs';
+
+const privacy = { privateOnly: true };
+const provider = model => new HttpProvider({ id: 'venice:' + model, baseUrl: veniceEndpoint, model, credential: 'fixture' });
+const models = (level = 'private') => ({ data: [
+  { id: 'alpha', type: 'text', model_spec: { name: 'Alpha', privacy: level } },
+  { id: 'beta', type: 'text', model_spec: { name: 'Beta', privacy: 'anonymized' } },
+  { id: 'gamma', type: 'text', model_spec: { name: 'Gamma' } },
+  { id: 'e2ee-test', type: 'text', model_spec: { privacy: 'private' } },
+] });
+const ok = p => checkProviderPrivacyAllowed(p, privacy).allowed;
+
+test('Private mode uses live model evidence, rechecks old choices and never falls back to host trust', async t => {
+  const alpha = provider('alpha'), beta = provider('beta');
+  const providers = new Map([[alpha.id, alpha], [beta.id, beta]]);
+  t.after(() => { for (const p of providers.values()) p.close(); });
+  let data = models();
+  const catalog = createVeniceCatalog(providers, async () => Response.json(data), () => privacy);
+  assert.equal(ok(alpha), false);
+  assert.deepEqual((await catalog.list()).models.map(m => m.model), ['alpha']);
+  assert.equal(ok(alpha), true);
+  assert.equal(ok(beta), false);
+  assert.equal(classifyProviderZdr(beta).label, 'ANONYMIZED');
+  assert.equal(ok({ ...alpha, model: 'beta', modelMetadata: { privacy: 'private' } }), false);
+  assert.equal(ok({ ...alpha, baseUrl: 'https://custom.venice.ai/api/v1' }), false);
+  assert.equal(ok({ ...alpha, baseUrl: 'https://openrouter.ai/api/v1' }), false);
+  assert.equal(ok({ ...alpha, baseUrl: 'http://127.0.0.1:11434/v1', tier: 'local' }), false);
+  assert.equal(checkProviderPrivacyAllowed(alpha, { ...privacy, localOnly: true }).allowed, false);
+  const choice = catalog.get('venice-catalog:alpha');
+  const now = t.mock.method(Date, 'now', () => Number(new Date()) + 16 * 60000);
+  assert.equal(ok(choice), false);
+  assert.equal(ok(alpha), false);
+  now.mock.restore();
+  assert.equal(ok(choice), true);
+  assert.equal(catalog.get('venice-catalog:beta'), undefined);
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls++;
+    assert.equal(url, veniceEndpoint + '/chat/completions');
+    assert.equal(JSON.parse(options.body).model, 'alpha');
+    assert.equal(JSON.parse(options.body).venice_parameters, undefined);
+    return Response.json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] });
+  });
+  const draft = (p, args = {}) => p.draft([{ role: 'user', content: 'test' }], undefined, 128, args, { privacy });
+  await assert.rejects(draft(alpha, { model: 'beta' }), { code: 'INVALID_PARAMETERS' });
+  await assert.rejects(draft(alpha, { venice_parameters: { enable_web_search: 'on' } }), { code: 'INVALID_PARAMETERS' });
+  assert.equal((await draft(alpha)).text, 'ok');
+  assert.equal((await draft(choice)).text, 'ok');
+  assert.equal((await draft(beta)).code, 'PRIVACY_STRICT_ZDR');
+  data = models('anonymized');
+  assert.deepEqual((await catalog.list(true)).models, []);
+  assert.equal((await draft(choice)).code, 'PRIVACY_STRICT_ZDR');
+  assert.equal(ok(alpha), false);
+  data = models();
+  await catalog.list(true);
+  assert.equal(ok(alpha), true);
+  data = {};
+  const stale = await catalog.list(true);
+  assert.ok(stale.stale);
+  assert.deepEqual(stale.models, []);
+  assert.equal(ok(alpha), false);
+  assert.equal(ok(choice), false);
+  assert.equal(calls, 2);
+});
+
+test('Private mode keeps offline tools and local previews but blocks search, public URLs and shell networking', async () => {
+  const local = { kind: 'http', baseUrl: 'http://127.0.0.1:7531/v1', [privateRoute]: () => 'managed' };
+  assert.equal(ok(local), true);
+  assert.equal(ok({ ...local, remoteInference: true }), false);
+  assert.equal(ok({ ...local, kind: 'claude' }), false);
+  assert.deepEqual(executionNetworkPolicy({ network: true, enabled: true }, privacy), { mode: 'offline' });
+  const opts = { privacy, fetchImpl: () => assert.fail('unexpected network request') };
+  await assert.rejects(safeWebSearch({ query: 'test' }, opts), { code: 'PRIVACY_LOCAL_ONLY' });
+  await assert.rejects(safeWebFetch({ url: 'https://example.org/' }, opts), { code: 'PRIVACY_LOCAL_ONLY' });
+  assert.throws(() => assertBrowserUrlAllowed('https://example.org/', opts), { code: 'PRIVACY_LOCAL_ONLY' });
+  assert.doesNotThrow(() => assertBrowserUrlAllowed('http://127.0.0.1:8080/', opts));
+});
+
+test('top bar switches the whole app, filters the picker and restores other preferences', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'private-mode-'));
+  const beta = provider('beta');
+  const app = await createApp({ dataDir, auth: false, startScheduler: false, providers: new Map([[beta.id, beta]]),
+    fetchCatalog: async () => Response.json(models()) });
+  const pool = new BrowserPool(), id = 'private-mode';
+  t.after(async () => { await pool.closeAll(); await app.close(); await rm(dataDir, { recursive: true, force: true, maxRetries: 4 }); });
+  const before = app.runtime.getPrivacy().settings;
+  const original = app.runtime.outboundOptions().policySignal;
+  const evaluate = async expression => JSON.parse((await pool.evaluate(id, { expression: 'JSON.stringify(' + expression + ')' })).result);
+  const click = selector => pool.act(id, { action: 'click', selector, waitMs: 80 });
+  await pool.open(id, { url: await app.listen(0), viewport: { width: 1200, height: 800 } });
+  await waitFor(() => evaluate("Boolean(window.G0DApp && !refreshing && veniceCatalog.models.length === 3)"), 'catalog loaded');
+  await evaluate("(() => {document.querySelectorAll('dialog[open]').forEach(d=>d.close());return true})()");
+  await click('#header-airgap-pill');
+  await click('#net-pop-private');
+  await waitFor(() => evaluate("state.privacy.settings.privateOnly && !refreshing && veniceCatalog.models.length === 1"), 'Private mode applied');
+  assert.ok(original.aborted);
+  const rt = app.runtime;
+  assert.equal(rt.getPrivacy().providers.find(p => p.id === beta.id).allowedByPolicy, false);
+  assert.equal(rt.getPrivacy().settings.ephemeralSession, before.ephemeralSession);
+  assert.equal(rt.getPrivacy().settings.recallOtherChats, before.recallOtherChats);
+  assert.equal(app.runtime._privacyFilteredProviders().has(beta.id), false);
+  assert.deepEqual(await evaluate('selectableModels(null).map(p=>p.id)'), ['venice-catalog:alpha']);
+  assert.deepEqual(await evaluate('newConversationProviders()'), ['venice-catalog:alpha']);
+  assert.equal(await evaluate("document.getElementById('net-pop-shell').disabled"), true);
+  assert.equal(await evaluate("document.getElementById('header-network-label').textContent"), 'Private');
+  await click('#net-pop-private');
+  await waitFor(() => evaluate("!state.privacy.settings.privateOnly && veniceCatalog.models.length === 3"), 'restored other models');
+  assert.deepEqual(app.runtime.getPrivacy().settings, before);
+});

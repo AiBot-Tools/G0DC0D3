@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { readBoundedFile, scopedPath, sha256 } from './broker.mjs';
 import { APP_VERSION } from './version.mjs';
 import { evaluatePermission, HARD_DENY_SHELL_RULES, STRICT_DEFAULT_PRESET } from './permissions.mjs';
-import { checkTargetScope, CLI_NO_TELEMETRY_ENV, DEFAULT_PRIVACY_SETTINGS, environmentSecrets, redactDiagnostics, redactOutboundText } from './privacy.mjs';
+import { networkLocked, checkTargetScope, CLI_NO_TELEMETRY_ENV, DEFAULT_PRIVACY_SETTINGS, environmentSecrets, redactDiagnostics, redactOutboundText } from './privacy.mjs';
 import { runCommand } from './runner.mjs';
 import { findWindowsExecutableSync, isPathWithin, killProcessTree, resolveSpawnTarget } from './win-native.mjs';
 
@@ -380,7 +380,7 @@ export function createAcpPermissionHandler({
 
     // Web fetch SSRF & Rules-of-Engagement scope enforcement.
     if (mappedTool === 'web.fetch') {
-      if (privacy?.localOnly) {
+      if (networkLocked(privacy)) {
         const outcome = selectPermissionOption(options, false);
         onPermissionDecision?.({ allowed: false, reason: 'local_only_network_denied', tool: mappedTool, toolCall });
         return { outcome };
@@ -467,7 +467,7 @@ export function createAcpPermissionHandler({
     const args = toolCall.rawInput || toolCall.args || {};
     let verdict;
     if (mappedTool === 'process.run') {
-      if (privacy?.localOnly) {
+      if (networkLocked(privacy)) {
         const outcome = selectPermissionOption(options, false);
         onPermissionDecision?.({ allowed: false, reason: 'local_only_exec_denied', tool: mappedTool, toolCall });
         return { outcome };
@@ -719,7 +719,7 @@ export function createAcpSandboxHandlers({
         workspace: canonicalWs,
         execution: {
           enabled: true,
-          network: Boolean(execution.network) && !privacy?.localOnly,
+          network: Boolean(execution.network) && !networkLocked(privacy),
           timeoutMs: Number(execution.timeoutMs) || 30000,
         },
       };

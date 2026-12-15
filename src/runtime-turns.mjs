@@ -1,7 +1,7 @@
 /* Extracted Runtime turn-execution loop: RuntimeTurnsMixin */
 import { runAnswerRace } from './answer-race.mjs';
 import { stitchContinuation } from './providers.mjs';
-import { isCatalogModel } from './venice-catalog.mjs';
+import { isCatalogModel, veniceEndpoint } from './venice-catalog.mjs';
 import { randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { promises as fs } from 'node:fs';
@@ -149,6 +149,10 @@ export class RuntimeTurnsMixin {
     if (task.crewMember) this._emitStream(task.crewMember.parentId, { type: 'conclave.update', kind: 'crew' });
     const epoch = task.epoch;
     if (isCatalogModel(task.providerId) || task.answerRace) await this.catalog?.list();
+    else if (this.providers.get(task.providerId)?.baseUrl === veniceEndpoint) {
+      const { privateOnly, strictZdr } = this.getPrivacy().settings;
+      if (privateOnly || strictZdr) await this.catalog?.list();
+    }
     const unknown = await this.broker.reconcileTask(id);
     if (unknown.length) return this._status(id, epoch, 'blocked', { code: 'OUTCOME_UNKNOWN', message: 'Inspect unresolved operation effects before continuing.' });
     let lastTurnProvider = null;

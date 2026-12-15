@@ -217,7 +217,7 @@ export function createServiceStatus({
                 ? 'signin'
                 : 'missing';
         const statusLabel = blocked
-          ? (privacy.localOnly ? 'Blocked (Local-Only)' : 'Blocked (Strict ZDR)')
+          ? (privacy.localOnly ? 'Blocked (Local-Only)' : privacy.privateOnly ? 'Blocked (Private)' : 'Blocked (Strict ZDR)')
           : status === 'connected'
             ? 'Connected'
             : status === 'ready'
@@ -250,7 +250,7 @@ export function createServiceStatus({
       });
 
       // 2. Local Inference Engines (Ollama / LM Studio / MLX / vLLM)
-      const localProviders = allLiveProviders.filter(p => classifyProviderZdr(p).localOnly && p.available !== false);
+      const localProviders = allLiveProviders.filter(p => classifyProviderZdr(p).localOnly && p.available !== false && checkProviderPrivacyAllowed(p, privacy).allowed);
       const localService = {
         id: 'local-inference',
         name: 'Local Models (Ollama / MLX)',
@@ -270,7 +270,7 @@ export function createServiceStatus({
             : 'Not detected',
         zdr: { zdrClass: 'local-only', label: 'LOCAL ONLY', strictZdrEligible: true, localOnly: true },
         detail: localProviders.length > 0
-          ? `100% on-device loopback: ${localProviders.map(p => p.model || p.id).slice(0, 3).join(', ')}${localProviders.length > 3 ? ` +${localProviders.length - 3} more` : ''}.`
+          ? `Local endpoints: ${localProviders.map(p => p.model || p.id).slice(0, 3).join(', ')}${localProviders.length > 3 ? ` +${localProviders.length - 3} more` : ''}.`
           : 'Connect Ollama, LM Studio, MLX, or vLLM on 127.0.0.1 for on-device inference.',
         hint: 'ollama pull qwen2.5-coder:32b'
       };
@@ -285,9 +285,10 @@ export function createServiceStatus({
         });
         const matched = allForService.filter(p => p.available !== false);
         const pausedByUser = matched.length === 0 && allForService.length > 0 && allForService.every(p => p.disabledByUser);
-        const zdr = classifyProviderZdr({ baseUrl: svc.baseUrl, kind: 'http' });
-        const privacyCheck = checkProviderPrivacyAllowed({ id: svc.id, label: svc.name, baseUrl: svc.baseUrl, kind: 'http' }, privacy);
-        const blocked = matched.length > 0 && !privacyCheck.allowed;
+        const eligible = matched.filter(p => checkProviderPrivacyAllowed(p, privacy).allowed);
+        const zdr = classifyProviderZdr(eligible.length && eligible.every(p => classifyProviderZdr(p).zdrClass === classifyProviderZdr(eligible[0]).zdrClass)
+          ? eligible[0] : { baseUrl: svc.baseUrl, kind: 'http' });
+        const blocked = matched.length > 0 && !eligible.length;
         return {
           id: svc.id,
           name: svc.name,
@@ -301,9 +302,9 @@ export function createServiceStatus({
           models: (matched.length ? matched : allForService).map(p => p.model || p.label || p.id),
           status: blocked ? 'blocked' : matched.length > 0 ? 'connected' : pausedByUser ? 'paused' : 'unconfigured',
           statusLabel: blocked
-            ? (privacy.localOnly ? 'Blocked (Local-Only)' : 'Blocked (Strict ZDR)')
+            ? (privacy.localOnly ? 'Blocked (Local-Only)' : privacy.privateOnly ? 'Blocked (Private)' : 'Blocked (Strict ZDR)')
             : matched.length > 0
-              ? `Active · ${matched.length} ${matched.length === 1 ? 'model' : 'models'}`
+              ? `Active · ${eligible.length} ${eligible.length === 1 ? 'model' : 'models'}`
               : pausedByUser
                 ? 'Disabled'
                 : 'Not connected',

@@ -468,6 +468,7 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
           <div class="settings-card-head">
             <h4>Zero Data Retention (ZDR) &amp; Local Endpoint Controls</h4>
             <p>Control where prompts are allowed to travel and whether API keys or secrets are scrubbed first.</p>
+            <p id="private-mode-status" hidden>Private mode is on. Only Venice Private and Godmode’s built-in engine are eligible. Use the shield in the top bar to change this.</p>
           </div>
           <div class="setting-row"><label for="privacy-zdr-routing">ZDR request routing<small>Ask providers not to log or train on prompts (OpenRouter <code>provider.zdr=true</code> + <code>data_collection="deny"</code>, OpenAI <code>store=false</code>).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-zdr-routing" data-privacy-toggle="zdrRouting"></div>
           <div class="setting-row"><label for="privacy-strict-zdr">Strict ZDR Gate<small>Block sending or falling back to providers without verified ZDR (sets <code>allow_fallbacks=false</code> on OpenRouter).</small></label><input type="checkbox" role="switch" class="toggle" id="privacy-strict-zdr" data-privacy-toggle="strictZdr"></div>
@@ -2052,6 +2053,8 @@ function renderPrivacySettings(data) {
   const s = privacy.settings || {};
   const setChecked = (sel, val) => { const el = $(sel); if (el) el.checked = Boolean(val); };
   setChecked('#privacy-zdr-routing', s.zdrRouting !== false);
+  const privateNote = $('#private-mode-status');
+  if (privateNote) privateNote.hidden = !s.privateOnly;
   setChecked('#privacy-strict-zdr', s.strictZdr === true);
   setChecked('#privacy-local-only', s.localOnly === true);
   setChecked('#privacy-redact-secrets', s.redactOutboundSecrets !== false);

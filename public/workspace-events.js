@@ -1303,6 +1303,24 @@ $('#header-shell-pill')?.addEventListener('contextmenu', (event) => {
   event.stopPropagation();
   openNetworkPopover($('#header-shell-pill'));
 });
+$('#net-pop-private')?.addEventListener('change', async event => {
+  const toggle = event.target;
+  const privateOnly = toggle.checked;
+  toggle.disabled = true;
+  try {
+    const result = await api('/api/privacy', { method: 'PATCH',
+      body: JSON.stringify({ privateOnly, expectedSettings: state.privacy?.settings }) });
+    syncSecurityPostureChrome(result);
+    if (typeof renderPrivacySettings === 'function') renderPrivacySettings(result);
+    if (typeof renderComposer === 'function') renderComposer();
+    await refresh();
+  } catch (error) {
+    // Cleanup can fail after the policy has already been committed.
+    try { syncSecurityPostureChrome(await api('/api/privacy')); }
+    catch { toggle.checked = !privateOnly; }
+    toast(error.message || 'Could not confirm privacy settings.');
+  } finally { toggle.disabled = false; }
+});
 $('#net-pop-web')?.addEventListener('change', async (event) => {
   const input = event.target;
   const allowWeb = Boolean(input.checked);
@@ -1322,7 +1340,7 @@ $('#net-pop-web')?.addEventListener('change', async (event) => {
 $('#net-pop-shell')?.addEventListener('change', async (event) => {
   const input = event.target;
   const task = selectedData?.task || null;
-  if (!selectedId || task?.id !== selectedId || !task.execution?.enabled || state.privacy?.settings?.localOnly) {
+  if (!selectedId || task?.id !== selectedId || !task.execution?.enabled || state.privacy?.settings?.localOnly || state.privacy?.settings?.privateOnly) {
     input.checked = false;
     return;
   }

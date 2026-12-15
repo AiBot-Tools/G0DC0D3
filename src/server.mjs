@@ -244,12 +244,12 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
   const redact = value => redactDiagnostics(value, allSecrets());
   // Test fixtures may opt into explicit fake CLI executables. Never probe the
   // developer's installed/authenticated CLIs through an ambient test PATH.
-  const cliConnections = await createCliConnections({...(process.env.NODE_ENV === 'test' ? { environment: { PATH: '' } } : {}),...cliDiscovery,dataDir,providers});
   const modelCatalog = await createModelCatalog({dataDir, ...(fetchOpenRouterCatalog ? { fetchImpl: fetchOpenRouterCatalog } : {})});
   const catalog = createVeniceCatalog(providers, fetchCatalog, () => runtime.getPrivacy().settings);
   const runtime = new Runtime({dataDir,providers,evaluator,catalog,startScheduler,schedulerTickMs,overwatchHomeDir,
     autoTitle: Boolean(startScheduler && configuredProviders),
     outboundSecrets: allSecrets});
+  const cliConnections = await createCliConnections({...(process.env.NODE_ENV === 'test' ? { environment: { PATH: '' } } : {}),...cliDiscovery,dataDir,providers, getPrivacy: () => runtime.getPrivacy().settings, policySignal: () => runtime._privacyController.signal });
   const serviceStatus = createServiceStatus({providers,cliConnections,getPrivacy:()=>runtime.getPrivacy().settings});
   const promptCommands = createPromptCommands(runtime.store);
   const setup = createSetup(runtime.store);
@@ -571,6 +571,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           .join('|');
         const activeRunSig = `${[...(runtime.runs?.keys?.() || [])].sort().join(',')}|${[...(runtime.broker?.locks?.keys?.() || [])].sort().join(',')}`;
         const liveInMemorySig = [
+          catalog.privacyRevision(),
           runtime.outboundAudit?.revision || 0,
           Number(Boolean(runtime._overwatchSweepRunning)),
           Number(Boolean(runtime._advisorRunning)),

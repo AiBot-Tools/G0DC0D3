@@ -296,7 +296,7 @@
         ['Overseer', supervisionLabel()],
         ['Overwatch', monitoring || 'Unavailable'],
         ['Advisor', advisor || 'Unavailable'],
-        ['Routing', config?.privacy?.settings?.localOnly ? 'Local Only' : config?.privacy?.settings?.strictZdr ? 'Strict ZDR' : 'Standard'],
+        ['Routing', config?.privacy?.settings?.localOnly ? 'Local Only' : config?.privacy?.settings?.privateOnly ? 'Private' : config?.privacy?.settings?.strictZdr ? 'Strict ZDR' : 'Standard'],
       ])}
       <p class="loops-hw-sub">The driver sends follow-ups. Review settings apply across chats. Starting a loop grants no extra permissions.</p>
       <button type="button" class="button button-secondary" id="loops-review-settings" data-loops-action="review-settings">Review settings</button>

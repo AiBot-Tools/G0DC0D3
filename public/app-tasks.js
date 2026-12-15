@@ -459,7 +459,7 @@ function renderSovereigntySummary(task, events = []) {
     scrubbed += Number(entry.secretsRedacted) || 0;
   }
   const postureTitle = privSettings.localOnly ? 'Local Only' : privSettings.ephemeralSession ? 'Ephemeral session'
-    : privSettings.strictZdr ? 'Strict ZDR' : 'Request history';
+    : privSettings.privateOnly ? 'Private mode' : privSettings.strictZdr ? 'Strict ZDR' : 'Request history';
   const postureTone = privSettings.localOnly ? 'is-local' : privSettings.ephemeralSession ? 'is-ephemeral' : 'is-sovereign';
   if (scrubbed) counts.set('Redactions', scrubbed);
   const chips = [...counts].map(([name, count]) =>
@@ -658,8 +658,8 @@ function renderTaskMetaStrip(task) {
   const showCompactBtn = task.workspaceKind !== 'conversation' || ctxPct >= 50 || turnCount >= 6;
   const priv = state.privacy?.settings || {};
   const provZdr = provider?.zdr?.zdrClass || (tier === 'local' ? 'local-only' : 'provider-policy');
-  const showStrictPrivacy = Boolean(priv.localOnly || priv.strictZdr || provZdr === 'local-only');
-  const privacyLabel = priv.localOnly ? 'Airgap · Local' : (provZdr === 'local-only' ? 'Local model' : 'Strict ZDR');
+  const showStrictPrivacy = Boolean(priv.localOnly || priv.privateOnly || priv.strictZdr || provZdr === 'local-only');
+  const privacyLabel = priv.localOnly ? 'Airgap · Local' : priv.privateOnly ? 'Private mode' : (provZdr === 'local-only' ? 'Local model' : 'Strict ZDR');
   const metaParts = [
     `<span class="strip-meta-item strip-model-name" title="Active model: ${escapeHTML(modelLabel)}">${modelBrandSvg(provider || task.providerId, 12)}<span>${escapeHTML(modelLabel)}</span></span>`,
   ];

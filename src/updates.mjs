@@ -1,3 +1,4 @@
+import { networkLocked } from './privacy.mjs';
 import { createHash } from 'node:crypto';
 import { createWriteStream, promises as fs } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
@@ -186,7 +187,7 @@ export async function checkForUpdates({
   arch = process.arch,
   etag = null,
 } = {}) {
-  if (privacy?.localOnly || privacy?.settings?.localOnly) {
+  if (networkLocked(privacy)) {
     throw Object.assign(
       new Error('Update checks are disabled while Local-Only privacy mode is enabled.'),
       { status: 403, code: 'PRIVACY_LOCAL_ONLY' }
@@ -523,7 +524,7 @@ export function createUpdateManager({
 
   function isLocalOnly() {
     const p = getPrivacy?.();
-    return Boolean(p?.localOnly || p?.settings?.localOnly);
+    return networkLocked(p);
   }
 
   function getStatus() {

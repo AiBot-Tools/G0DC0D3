@@ -68,7 +68,13 @@ export const SECURITY_PROFILES = Object.freeze({
   }),
 });
 
+// Runtime-only evidence. Never trust a label, persisted flag or client-supplied metadata.
+export const privateRoute = Symbol('privateRoute');
+export const networkLocked = privacy => Boolean(privacy?.localOnly || privacy?.privateOnly ||
+  privacy?.settings?.localOnly || privacy?.settings?.privateOnly);
+
 export const DEFAULT_PRIVACY_SETTINGS = Object.freeze({
+  privateOnly: false,
   securityProfile: 'standard',
   zdrRouting: true,
   strictZdr: false,
@@ -101,7 +107,7 @@ export function allowsCrossChatRecall(task, privacy = {}) {
 
 export function privacyPolicyTightened(current, next) {
   if (current.recallOtherChats !== false && next.recallOtherChats === false) return true;
-  if (['localOnly', 'strictZdr', 'ephemeralSession', 'redactOutboundSecrets', 'zdrRouting'].some(key => next[key] === true && current[key] !== true)) return true;
+  if (['privateOnly', 'localOnly', 'strictZdr', 'ephemeralSession', 'redactOutboundSecrets', 'zdrRouting'].some(key => next[key] === true && current[key] !== true)) return true;
   if (next.scopeDeny.some(host => !current.scopeDeny.includes(host))) return true;
   // Host wildcards make general subset comparison subtle. Any changed, nonempty
   // allowlist revokes old grants; clearing it is an explicit relaxation.
@@ -223,7 +229,7 @@ export function normalizePrivacySettings(input = {}, base = DEFAULT_PRIVACY_SETT
     throw Object.assign(new Error('Privacy settings must be an object.'), { code: 'INVALID_PRIVACY', status: 400 });
   }
   const allowed = new Set([...Object.keys(DEFAULT_PRIVACY_SETTINGS), 'applyProfile']);
-  const boolKeys = new Set(['zdrRouting', 'strictZdr', 'localOnly', 'redactOutboundSecrets', 'ephemeralSession', 'recallOtherChats']);
+  const boolKeys = new Set(['privateOnly', 'zdrRouting', 'strictZdr', 'localOnly', 'redactOutboundSecrets', 'ephemeralSession', 'recallOtherChats']);
   for (const key of Object.keys(input)) {
     if (!allowed.has(key)) {
       throw Object.assign(new Error(`Unknown privacy setting: ${key}`), { code: 'INVALID_PRIVACY', status: 400 });
@@ -254,6 +260,7 @@ export function normalizePrivacySettings(input = {}, base = DEFAULT_PRIVACY_SETT
   const scopeAllow = normalizeScopePatterns(input.scopeAllow, 'scopeAllow') ?? [...(base.scopeAllow || [])];
   const scopeDeny = normalizeScopePatterns(input.scopeDeny, 'scopeDeny') ?? [...(base.scopeDeny || [])];
   const merged = {
+    privateOnly: input.privateOnly ?? base.privateOnly ?? false,
     zdrRouting: input.zdrRouting ?? profileSeed.zdrRouting ?? base.zdrRouting ?? true,
     strictZdr: input.strictZdr ?? profileSeed.strictZdr ?? base.strictZdr ?? false,
     localOnly: input.localOnly ?? profileSeed.localOnly ?? base.localOnly ?? false,
@@ -347,6 +354,7 @@ export function classifyProviderZdr(provider) {
   if (isLoopbackUrl(provider.baseUrl)) {
     return {
       zdrClass: 'local-only',
+      managed: provider[privateRoute]?.(provider) === 'managed',
       label: 'LOCAL ENDPOINT',
       detail: 'Loopback API endpoint. Its operator controls whether inference stays on-device or is forwarded; Godmode does not sandbox an externally managed server.',
       strictZdrEligible: true,
@@ -365,11 +373,16 @@ export function classifyProviderZdr(provider) {
     };
   }
   if (host === 'api.venice.ai' || host.endsWith('.venice.ai')) {
+    const level = provider.baseUrl === 'https://api.venice.ai/api/v1' && provider.protocol === 'openai-chat'
+      ? provider[privateRoute]?.(provider) : null;
+    const verified = level === 'private';
     return {
-      zdrClass: 'native-zdr',
-      label: 'NATIVE ZDR',
-      detail: 'Venice zero-retention inference — prompts and responses are not stored server-side.',
-      strictZdrEligible: true,
+      zdrClass: verified ? 'native-zdr' : 'provider-policy',
+      label: verified ? 'VENICE PRIVATE' : level === 'anonymized' ? 'ANONYMIZED' : 'UNVERIFIED',
+      detail: verified ? 'Venice lists this model as Private.'
+        : level === 'anonymized' ? 'The inference provider may retain anonymized prompts.'
+        : 'No current privacy rating for this model. Refresh the Venice catalog.',
+      strictZdrEligible: verified,
       localOnly: false
     };
   }
@@ -420,12 +433,16 @@ export function checkProviderPrivacyAllowed(provider, privacy = DEFAULT_PRIVACY_
       message: `Local endpoints only is enabled. Blocked non-local provider "${provider?.label || provider?.id || 'unknown'}". Switch to a trusted local model endpoint or disable this policy in Settings → Permissions & Privacy.`
     };
   }
+  if (settings.privateOnly && provider?.kind !== 'scripted' && !posture.managed && posture.zdrClass !== 'native-zdr') {
+    return { allowed: false, code: 'PRIVACY_STRICT_ZDR', posture,
+      message: 'Private mode blocked this route. Choose a current Venice Private model or a model running in Godmode’s local engine.' };
+  }
   if (settings.strictZdr && !posture.strictZdrEligible) {
     return {
       allowed: false,
       code: 'PRIVACY_STRICT_ZDR',
       posture,
-      message: `Strict ZDR Gate is enabled. Blocked provider "${provider?.label || provider?.id || 'unknown'}" (${posture.label}). Use a Local, Venice (Native ZDR), or OpenRouter (ZDR-routed) model, or relax Strict ZDR in Settings → Permissions & Privacy.`
+      message: `Strict ZDR Gate is enabled. Blocked provider "${provider?.label || provider?.id || 'unknown'}" (${posture.label}). Use a Local, Venice Private, or OpenRouter (ZDR-routed) model, or relax Strict ZDR in Settings → Permissions & Privacy.`
     };
   }
   return { allowed: true, code: null, posture, message: null };
@@ -445,7 +462,7 @@ export function applyZdrRequestPolicy(provider, body, privacy = DEFAULT_PRIVACY_
     return { posture, zdrFlags };
   }
   if (host === 'api.venice.ai' || host.endsWith('.venice.ai')) {
-    zdrFlags.push('venice:native-zdr');
+    if (posture.zdrClass === 'native-zdr') zdrFlags.push('venice:native-zdr');
     return { posture, zdrFlags };
   }
   if (settings.zdrRouting && (host === 'openrouter.ai' || host.endsWith('.openrouter.ai'))) {

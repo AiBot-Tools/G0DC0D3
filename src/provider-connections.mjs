@@ -386,7 +386,7 @@ export async function readLocalGrokModelsCache(env, home) {
     return null;
   }
 }
-function probe(binary, args, env, timeoutMs) {
+function probe(binary, args, env, timeoutMs, signal) {
   return new Promise(resolve => {
     let target;
     try {
@@ -398,6 +398,7 @@ function probe(binary, args, env, timeoutMs) {
     let child;
     try {
       child = spawn(target.command, target.args, {
+        signal,
         cwd: tmpdir(),
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -435,7 +436,7 @@ function probe(binary, args, env, timeoutMs) {
 }
 
 /** Only local login probes run here. No inference, login flow, token read or credential copying. */
-export async function createCliConnections({ dataDir, providers, environment = process.env, home = homedir(), probeTimeoutMs = 5000 } = {}) {
+export async function createCliConnections({ dataDir, providers, environment = process.env, home = homedir(), probeTimeoutMs = 5000, getPrivacy = () => ({}), policySignal = () => undefined } = {}) {
   if (!dataDir || !(providers instanceof Map)) throw new TypeError('CLI connections require a data directory and provider Map');
   const filename = path.join(path.resolve(dataDir), 'cli-connections.json');
   let preferences = {}, preferenceError = false, cache = null, refreshing = null, writeQueue = Promise.resolve();
@@ -540,6 +541,8 @@ export async function createCliConnections({ dataDir, providers, environment = p
   };
 
   const refresh = async () => {
+    if (getPrivacy().privateOnly) throw fault('Private mode blocks CLI sign-in checks.', 'PRIVACY_STRICT_ZDR', 403);
+    const signal = policySignal();
     if (refreshing) return refreshing;
     refreshing = Promise.all(Object.entries(DEFINITIONS).map(async ([id, definition]) => {
       const kindForId = id === 'codex-cli' ? 'codex' : id === 'claude-code' ? 'claude' : id;
@@ -563,7 +566,8 @@ export async function createCliConnections({ dataDir, providers, environment = p
       if (!binary) { setAvailableForKind(false); return { id, binary: null, installed: false, authenticated: false, detail: `CLI not installed. ${definition.loginHint}` }; }
       const env = id === 'claude-code' ? claudeSubscriptionEnvironment(environment) : id === 'antigravity-cli' ? antigravitySubscriptionEnvironment(environment) : id === 'gemini-cli' ? geminiSubscriptionEnvironment(environment) : id === 'copilot-cli' ? copilotSubscriptionEnvironment(environment) : id === 'grok-cli' ? grokSubscriptionEnvironment(environment) : codexEnvironment(environment);
       const effectiveTimeoutMs = id === 'antigravity-cli' ? Math.max(probeTimeoutMs, 20000) : probeTimeoutMs;
-      const result = await probe(binary, definition.args, env, effectiveTimeoutMs);
+      if (signal?.aborted || getPrivacy().privateOnly) throw fault('Privacy settings changed.', 'PRIVACY_STRICT_ZDR', 403);
+      const result = await probe(binary, definition.args, env, effectiveTimeoutMs, signal);
       let authenticated = false, signInDetected = false;
       if (result.code === 0) {
         if (id === 'codex-cli') authenticated = /logged in.*chatgpt/i.test(result.output);
@@ -689,7 +693,7 @@ export async function createCliConnections({ dataDir, providers, environment = p
       });
     }
   }
-  if (Object.values(preferences).some(pref => pref.enabled)) {
+  if (!getPrivacy().privateOnly && Object.values(preferences).some(pref => pref.enabled)) {
     await refresh();
     // Re-sync live-discovered Antigravity models after initial refresh when user has not pinned customModels
     const agyPref = preferences['antigravity-cli'];
@@ -713,7 +717,15 @@ export async function createCliConnections({ dataDir, providers, environment = p
       const record = cache?.find(c => c.id === id);
       return record?.installed ? Boolean(record.authenticated || record.signInDetected) : null;
     },
-    async status({ refresh: force = false } = {}) { if (!cache || force) await refresh(); return publicStatus(); },
+    async status({ refresh: force = false } = {}) {
+      if (!getPrivacy().privateOnly && (!cache || force)) await refresh();
+      const status = publicStatus();
+      if (getPrivacy().privateOnly) for (const c of status.connections) {
+        c.ready = false;
+        c.detail = 'Blocked by Private mode.';
+      }
+      return status;
+    },
     connect(input) {
       const work = async () => {
         if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['id', 'model', 'models', 'settings', 'consentVersion'].includes(key)) || !Object.hasOwn(DEFINITIONS, input.id)) {

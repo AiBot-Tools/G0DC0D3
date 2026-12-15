@@ -40,7 +40,7 @@ export async function handleProviderRoutes({
       veniceList.models = veniceList.models.map(m => ({
         ...m,
         brand: resolveModelBrand(m),
-        meta: m.meta || classifyModel(m, { catalog: modelCatalog }),
+        meta: m.meta || classifyModel({ ...m, baseUrl: veniceEndpoint, protocol: 'openai-chat' }, { catalog: modelCatalog }),
       }));
     }
     send(res, 200, veniceList);
@@ -276,6 +276,8 @@ export async function handleProviderRoutes({
   }
   if (req.method === 'POST' && url.pathname === '/api/providers/local') {
     const body = await readBody(req);
+    if (runtime.getPrivacy().settings.privateOnly)
+      throw Object.assign(new Error('Private mode permits Godmode’s built-in engine only for local models.'), { status: 403 });
     const result = await localProviders.register(body);
     send(res, 200, { ...result, localProviders: localProviders.list(), providers: [...providers.values()].map(({ id: pid, label: plabel, kind, available = true, accounting, tier: ptier = 'standard' }) => ({ id: pid, label: plabel, kind, available, accounting, tier: ptier })) });
     return true;
