@@ -217,7 +217,7 @@
   function render() {
     if (!host) return;
     const launch = document.getElementById('conclave-launch-btn');
-    if (launch && !launch.disabled) launch.textContent = needsConnection() ? 'Connect model' : 'Launch Conclave';
+    if (launch instanceof HTMLButtonElement && !launch.disabled) launch.textContent = needsConnection() ? 'Connect model' : 'Launch Conclave';
     const tabs = { guided: 'Guided', crew: 'Coding crew', custom: 'Custom team' };
     host.innerHTML = `<div class="cwf-tabs" role="group" aria-label="Conclave setup">${Object.entries(tabs).map(([id, name]) =>
       `<button type="button" data-workflow-mode="${id}" aria-pressed="${mode === id}">${name}</button>`).join('')}</div>`;
@@ -302,7 +302,8 @@
         host.querySelector('[data-team-match]')?.focus();
       }
       if (e.target.closest('[data-crew-project]')) {
-        openCreate(undefined, { source: 'project', projectChat: true, objective: document.getElementById('conclave-mission-input')?.value });
+        const brief = document.getElementById('conclave-mission-input');
+        openCreate(undefined, { source: 'project', projectChat: true, objective: brief instanceof HTMLTextAreaElement ? brief.value : undefined });
         openingCrewProject = true;
         document.getElementById('create-dialog').addEventListener('close', () => {
           if (!window.G0DApp?.getSelectedId?.()) openingCrewProject = false;

@@ -2028,12 +2028,6 @@ function updateLiveStreamSlot() {
   updateLatestButton();
 }
 
-function liveClockLabel(started, retryAt) {
-  if (retryAt > Date.now()) return `Retry in ${Math.ceil((retryAt - Date.now()) / 1000)}s`;
-  const sec = Math.max(0, Math.floor((Date.now() - started) / 1000));
-  return sec >= 60 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${sec}s`;
-}
-
 function syncLiveElapsedTimer(active) {
   if (active && !liveElapsedTimer) {
     liveElapsedTimer = setInterval(() => {
