@@ -480,7 +480,8 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                 let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.3"
                 let serverVer = json["version"] as? String ?? ""
                 let hasModernApi = json["veniceCatalog"] as? Bool == true && json["authRequired"] as? Bool == true && json["acp"] as? Bool == true
-                if hasModernApi && (serverVer == bundleVer || serverVer.isEmpty) {
+                let ownsChild = (self.runtimeProcess?.isRunning == true)
+                if hasModernApi && (ownsChild || serverVer == bundleVer || serverVer.isEmpty) {
                     DispatchQueue.main.async { self.sessionRequired = true }
                     result = .healthy
                 } else if json["desktopWorktrees"] == nil || json["acp"] == nil || (!serverVer.isEmpty && serverVer != bundleVer) {
