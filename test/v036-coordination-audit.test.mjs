@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 import { Runtime } from '../src/runtime.mjs';
 import { createSubagentSession, driveSubagentSession, adoptSubagentWorktree } from '../src/subagents.mjs';
 import { runConclaveSession } from '../src/conclave-engine.mjs';
@@ -422,14 +423,15 @@ test('Smoke: inline progress asides (.agent-aside) and task.todo liveFocus work 
 
   // Verify live browser DOM rendering of .agent-aside vs final assistant message & RecoveryUI.harnessStatus
   const sid = 'aside-smoke';
-  await pool.open(sid, { url: `${baseUrl}/`, viewport: { width: 1280, height: 800 }, waitMs: 700 }, { privacy: { localOnly: false } });
-  await pool.evaluate(sid, {
-    expression: `(() => {
-      const btn = [...document.querySelectorAll('#task-list button, #task-list [data-task-id]')].find(el => (el.textContent || '').includes('Author dataset batch'));
-      if (btn) btn.click();
-    })()`,
-  });
-  await new Promise(r => setTimeout(r, 700));
+  await pool.open(sid, { url: `${baseUrl}/`, viewport: { width: 1280, height: 800 } }, { privacy: { localOnly: false } });
+  const taskButton = JSON.stringify(`#task-list [data-select-task="${task.id}"]`);
+  await waitForBrowserState(pool, sid,
+    `Boolean(window.G0DApp && typeof RecoveryUI !== 'undefined' && !refreshing && document.querySelector(${taskButton}))`,
+    'progress task and recovery UI');
+  await pool.evaluate(sid, { expression: `document.querySelector(${taskButton}).click(); true;` });
+  await waitForBrowserState(pool, sid,
+    `Boolean(selectedData?.task?.id === ${JSON.stringify(task.id)} && document.querySelector('.message.message-assistant'))`,
+    'the completed task timeline');
 
   const dom = JSON.parse((await pool.evaluate(sid, {
     expression: `JSON.stringify((() => {
