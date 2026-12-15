@@ -35,6 +35,20 @@ test('picker priority and local discovery respect explicit model choices', async
   const read = async expression => JSON.parse((await pool.evaluate(id, { expression: `(async () => JSON.stringify(await (${expression})))()` })).result);
   await waitForBrowserState(pool, id, 'Boolean(window.G0DApp && !refreshing && state.providers.length === 2 && document.readyState === "complete")', 'first model list', 20000);
 
+  await t.test('a delayed picker close cannot steal focus from a new message', async () => {
+    const focused = await read(`(async () => {
+      const dialog = document.querySelector('#model-picker');
+      const input = document.querySelector('#composer-input');
+      await openModelPicker(null, document.querySelector('#composer-model'));
+      const closed = new Promise(resolve => dialog.addEventListener('close', () => resolve(true), { once: true }));
+      dialog.close();
+      input.focus();
+      await closed;
+      return document.activeElement === input;
+    })()`);
+    assert.equal(focused, true);
+  });
+
   await t.test('pinning a fallback cannot redirect a draft', async () => {
     const primary = await read('newConversationProviders()[0]');
     const other = [...providers.keys()].find(key => key !== primary);

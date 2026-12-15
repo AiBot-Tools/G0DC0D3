@@ -1086,11 +1086,16 @@ $('#model-picker-results').addEventListener('drop', event => {
   renderModelPicker();
   if (typeof renderModelGroups === 'function' && $('#settings-dialog')?.open) renderModelGroups();
 });
-$('#model-picker').addEventListener('close', () => {
+$('#model-picker').addEventListener('close', event => {
+  // Dialog close is queued. Respect any interaction after it was dismissed.
+  if (event.currentTarget.open) return;
   pickerCustomSelect = null;
   $('#model-picker')?.classList.remove('is-custom-picker');
   $('#composer-model').setAttribute('aria-expanded','false');
-  pickerReturnFocus?.focus({preventScroll:true});
+  const active = document.activeElement;
+  if (active === document.body || active === $('#composer-model') || event.currentTarget.contains(active)) {
+    pickerReturnFocus?.focus({ preventScroll: true });
+  }
 });
 $('#model-picker').addEventListener('click', event => {
   if (event.target !== event.currentTarget) return;
