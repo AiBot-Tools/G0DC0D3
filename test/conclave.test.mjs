@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
-import { waitFor } from './helpers/wait-for.mjs';
+import { openConclaveFixture } from './helpers/conclave-browser.mjs';
 
 test('Conclave parallel agent.spawn fan-out runs concurrently, detects file overlaps, streams SSE events, and supports steer API', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g0d-conclave-unit-'));
@@ -135,10 +135,11 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
   const sid = 'conclave-ui';
 
   try {
-    await pool.open(sid, { url: root + '/', viewport: { width: 1440, height: 900 }, waitMs: 250 }, { privacy: { localOnly: false } });
-    await waitFor(async () => (await pool.evaluate(sid, {
-      expression: `Boolean(window.G0DConclave && window.G0DApp && !refreshing && document.querySelector('#connection.online'))`,
-    })).result === 'true', 'Conclave UI and initial app refresh', 30000);
+    const click = await openConclaveFixture(app, pool, sid, root);
+    // Keep the preview on the chosen workers until the explicit Arena switch.
+    await pool.sessions.get(sid).send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
     await pool.evaluate(sid, {
       expression: `(() => {
         window.__CONCLAVE_ERRORS = [];
@@ -147,11 +148,9 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
         return true;
       })()`,
     });
-    const dlgs = JSON.parse((await pool.evaluate(sid, { expression: `[...document.querySelectorAll('dialog[open]')].map(d => d.id)` })).result);
-    if (dlgs.length) await pool.act(sid, { action: 'press', key: 'Escape', waitMs: 200 }, { privacy: { localOnly: false } });
 
     // Open Conclave via header toggle button
-    await pool.act(sid, { action: 'click', selector: '#conclave-toggle-btn', waitMs: 350 }, { privacy: { localOnly: false } });
+    await click('#conclave-toggle-btn', 350);
     const openCheck = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => ({
         open: window.G0DConclave?.isOpen(),
@@ -164,21 +163,21 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
     assert.equal(openCheck.hasPresets, 2);
 
     // Click Preview Swarm, switch across Cards & Timeline & inspect a worker
-    await pool.act(sid, { action: 'click', selector: '#conclave-demo-btn', waitMs: 350 }, { privacy: { localOnly: false } });
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="cards"]', waitMs: 250 }, { privacy: { localOnly: false } });
+    await click('#conclave-demo-btn', 350);
+    await click('[data-conclave-lens="cards"]', 250);
     const cardCount = JSON.parse((await pool.evaluate(sid, { expression: `document.querySelectorAll('.conclave-card').length` })).result);
     assert.equal(cardCount, 3);
 
     // Inspect first worker & steer in demo mode
     const firstWorkerSelector = await pool.evaluate(sid, { expression: `JSON.stringify('[data-conclave-select="' + CSS.escape(document.querySelector('[data-conclave-select]').dataset.conclaveSelect) + '"]')` });
-    await pool.act(sid, { action: 'click', selector: JSON.parse(firstWorkerSelector.result), waitMs: 250 }, { privacy: { localOnly: false } });
+    await click(JSON.parse(firstWorkerSelector.result), 250);
     const inspectorVisible = JSON.parse((await pool.evaluate(sid, { expression: `!document.querySelector('#conclave-inspector')?.classList.contains('hidden')` })).result);
     assert.equal(inspectorVisible, true);
 
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="timeline"]', waitMs: 250 }, { privacy: { localOnly: false } });
+    await click('[data-conclave-lens="timeline"]', 250);
 
     // Switch to Conclave 3.0 Chamber: verify Living Artifact, Inline Margin Note, Decision Queue & Autonomy Dial
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="chamber"]', waitMs: 250 }, { privacy: { localOnly: false } });
+    await click('[data-conclave-lens="chamber"]', 250);
     const chamberCheck = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => ({
         sections: document.querySelectorAll('#conclave-view-chamber .chamber-section').length,
@@ -199,7 +198,7 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
     assert.equal(chamberCheck.inlineStyles, 0);
 
     // Open margin note on first section, submit a steer note, endorse a section, resolve first decision, nudge council, toggle Autonomy Dial
-    await pool.act(sid, { action: 'click', selector: '[data-chamber-note-open="demo-sec-1"]', waitMs: 150 }, { privacy: { localOnly: false } });
+    await click('[data-chamber-note-open="demo-sec-1"]', 150);
     const chamberInteract = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => {
         const inp = document.querySelector('#conclave-view-chamber [data-chamber-note-input]');
@@ -228,7 +227,7 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
     assert.equal(chamberInteract.resolvedCards, 1);
     assert.equal(chamberInteract.sovereignActive, true);
 
-    await pool.act(sid, { action: 'click', selector: '[data-conclave-lens="stage"]', waitMs: 250 }, { privacy: { localOnly: false } });
+    await click('[data-conclave-lens="stage"]', 250);
 
     // Verify backend Chamber HITL endpoints (autonomy, margin-note, decide)
     const cTask = await app.runtime.createTask({
