@@ -334,41 +334,11 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
     const isPdf = mediaKind === 'pdf';
     const isImage = mediaKind === 'image';
     const isDocument = !isPdf && !isImage;
-    const bundleBadge = fileCount > 1 ? `<span class="meta-chip neutral">${fileCount} files</span>` : '';
-    const kindBadge = isPdf ? '<span class="meta-chip neutral">PDF</span>' : (mediaKind === 'markdown' ? '<span class="meta-chip neutral">MD</span>' : '');
     const iframeTag = isPdf
       ? `<iframe class="artifact-iframe artifact-pdf-frame" title="PDF preview of ${escapeHTML(label)}" src="${escapeHTML(session.url)}"></iframe>`
       : `<iframe class="artifact-iframe" sandbox="allow-scripts allow-pointer-lock" title="Live preview of ${escapeHTML(label)}" src="${escapeHTML(session.url)}"></iframe>`;
     dock.innerHTML = `
-      <header class="artifact-toolbar">
-        <div class="artifact-title-group" title="${escapeHTML(session.entry)}">
-          <span class="live-browser-dot" aria-hidden="true"></span>
-          <code>${escapeHTML(label)}</code>
-          ${kindBadge}
-          ${bundleBadge}
-        </div>
-        ${isDocument ? `
-        <div class="artifact-mode-switch" role="group" aria-label="View mode">
-          <button type="button" class="artifact-mode-btn active" data-artifact-mode="preview" aria-pressed="true">Preview</button>
-          <button type="button" class="artifact-mode-btn" data-artifact-mode="code" aria-pressed="false">Code</button>
-        </div>
-        <div class="live-browser-viewports" role="group" aria-label="Viewport size">
-          <button type="button" class="live-vp-btn${artifactDockState.viewport === 'desktop' ? ' active' : ''}" data-preview-vp="desktop" aria-pressed="${artifactDockState.viewport === 'desktop'}" title="Desktop (100%)">Desktop</button>
-          <button type="button" class="live-vp-btn${artifactDockState.viewport === 'tablet' ? ' active' : ''}" data-preview-vp="tablet" aria-pressed="${artifactDockState.viewport === 'tablet'}" title="Tablet (768px)">Tablet</button>
-          <button type="button" class="live-vp-btn${artifactDockState.viewport === 'mobile' ? ' active' : ''}" data-preview-vp="mobile" aria-pressed="${artifactDockState.viewport === 'mobile'}" title="Mobile (390px)">Mobile</button>
-        </div>` : ''}
-        <div class="live-browser-actions">
-          ${isDocument ? `<button type="button" class="button button-quiet live-browser-btn" data-preview-qa title="Run automated Chromium QA check on Desktop &amp; Mobile viewports (console errors, overflow, broken images, a11y)">✦ Auto-QA</button>` : ''}
-          ${isDocument ? `<button type="button" class="button button-quiet live-browser-btn" data-preview-inspect aria-pressed="false" title="Click any element in the preview to reference it in chat">⌖ Inspect</button>` : ''}
-          <button type="button" class="button button-quiet live-browser-btn" data-preview-reload title="Reload preview">↻</button>
-          ${isDocument ? `<button type="button" class="button button-quiet live-browser-btn" data-preview-export="pdf" title="Export rendered PDF via headless Chromium">↓ PDF</button>` : ''}
-          ${isDocument ? `<button type="button" class="button button-quiet live-browser-btn" data-preview-export="png" title="Export full-page PNG screenshot">↓ PNG</button>` : ''}
-          <button type="button" class="button button-quiet live-browser-btn" data-preview-download title="Download file">↓ Save</button>
-          ${isDocument ? `<button type="button" class="button button-quiet live-browser-btn" data-preview-console aria-expanded="false">Console · <span class="live-console-count">0</span></button>` : ''}
-          <button type="button" class="button button-quiet live-browser-btn" data-preview-fullscreen aria-pressed="false" title="Toggle fullscreen (Esc exits)">⛶ Fullscreen</button>
-          <button type="button" class="icon-button" data-preview-close aria-label="Close live preview">×</button>
-        </div>
-      </header>
+      ${G0DPreviewTabs.toolbar({ label, entry: session.entry, fileCount, isDocument, viewport: artifactDockState.viewport })}
       <div class="artifact-stage vp-${isDocument ? escapeHTML(artifactDockState.viewport) : 'desktop'}">
         ${iframeTag}
       </div>
@@ -403,7 +373,7 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
       if (inspectBtn) {
         inspectBtn.classList.toggle('is-inspecting', artifactDockState.inspectMode);
         inspectBtn.setAttribute('aria-pressed', String(artifactDockState.inspectMode));
-        inspectBtn.textContent = artifactDockState.inspectMode ? '⌖ Picking…' : '⌖ Inspect';
+        G0DPreviewTabs.setTool(inspectBtn, artifactDockState.inspectMode ? 'Stop inspecting' : 'Inspect');
       }
       if (notifyFrame) {
         try { iframe?.contentWindow?.postMessage({ type: 'g0d-preview-inspect-mode', token: session.token, enabled: artifactDockState.inspectMode }, '*'); } catch {}
@@ -429,7 +399,7 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
       dock.classList.toggle('is-fullscreen', artifactDockState.fullscreen);
       if (fullscreenBtn) {
         fullscreenBtn.setAttribute('aria-pressed', String(artifactDockState.fullscreen));
-        fullscreenBtn.textContent = artifactDockState.fullscreen ? '✕ Exit full' : '⛶ Fullscreen';
+        G0DPreviewTabs.setTool(fullscreenBtn, next ? 'Exit fullscreen' : 'Fullscreen', next ? 'shrink' : 'expand');
       }
     };
 
@@ -496,12 +466,13 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
 
     dock.onclick = event => {
       if (event.target.closest('[data-preview-close]')) { closeArtifactDock({ recordDismiss: true }); return; }
+      if (event.target.closest('.preview-options button')) G0DPreviewTabs.closeMenu(true);
       const qaBtn = event.target.closest('[data-preview-qa]');
       if (qaBtn) {
         const tId = artifactDockState.taskId || selectedId;
         if (!tId || !session?.url) { toast('Open a task preview to run Auto-QA.'); return; }
         qaBtn.disabled = true;
-        qaBtn.textContent = '✦ Auditing…';
+        qaBtn.textContent = 'Running Auto-QA…';
         api(`/api/tasks/${encodeURIComponent(tId)}/browser/qa-preview`, {
           method: 'POST',
           body: JSON.stringify({ url: session.url }),
@@ -537,7 +508,7 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
           toast(err?.message || 'Auto-QA failed.');
         }).finally(() => {
           qaBtn.disabled = false;
-          qaBtn.textContent = '✦ Auto-QA';
+          qaBtn.textContent = 'Run Auto-QA';
         });
         return;
       }
@@ -559,6 +530,7 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
       const vpBtn = event.target.closest('[data-preview-vp]');
       if (vpBtn) {
         artifactDockState.viewport = vpBtn.dataset.previewVp;
+        G0DPreviewTabs.setTool(dock.querySelector('.preview-picker summary'), 'Viewport · ' + G0DPreviewTabs.devices[artifactDockState.viewport], artifactDockState.viewport);
         stage.className = `artifact-stage vp-${artifactDockState.viewport}${artifactDockState.viewMode === 'code' ? ' hidden' : ''}`;
         dock.querySelectorAll('[data-preview-vp]').forEach(b => {
           const active = b.dataset.previewVp === artifactDockState.viewport;
@@ -597,7 +569,7 @@ async function openLivePreview({ taskId, entry, html, files, title, artifactKey,
         const exportTitle = label;
         const origLabel = exportBtn.textContent;
         exportBtn.disabled = true;
-        exportBtn.textContent = format === 'pdf' ? '↓ PDF…' : '↓ PNG…';
+        exportBtn.textContent = 'Exporting ' + format.toUpperCase() + '…';
         fetch('/api/preview/export', {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-g0d-request': '1' },

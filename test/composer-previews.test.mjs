@@ -315,11 +315,56 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.deepEqual(result, ['Fixture draft', 'Copied']);
   });
 
+  await t.test('the compact preview keeps controls reachable and dismisses menus before closing the dock', async () => {
+    await ev('document.querySelectorAll("dialog[open]").forEach(d => d.close())');
+    const resize = width => pool.sessions.get(sid).send('Emulation.setDeviceMetricsOverride',
+      { width, height: 760, deviceScaleFactor: 1, mobile: false });
+    const click = selector => pool.act(sid, { action: 'click', selector, waitMs: 50 });
+    try {
+      await resize(482);
+      await ev(`openLivePreview({ html: '# Example', title: 'long-project-notes-for-the-review-team.md', artifactKey:'menu-test' })`);
+      for (const width of [482, 320, 390]) {
+        await resize(width);
+        const layout = await ev(`(() => {
+          const bar = document.querySelector('.preview-bar');
+          const rect = bar.getBoundingClientRect();
+          const close = bar.querySelector('[data-preview-close]').getBoundingClientRect();
+          return [bar.scrollWidth <= bar.clientWidth, rect.height <= 55,
+            close.right <= innerWidth && close.width > 0, document.querySelector('.preview-tabs').offsetHeight];
+        })()`);
+        assert.deepEqual(layout, [true, true, true, 0], 'preview toolbar at ' + width);
+      }
+      await click('.preview-picker summary');
+      await click('[data-preview-vp="mobile"]');
+      assert.equal(await ev('document.querySelector(".preview-picker summary").dataset.hint'), 'Viewport · Mobile');
+      assert.ok(await ev('document.querySelector(".artifact-stage").classList.contains("vp-mobile")'));
+      await click('.preview-more summary');
+      assert.deepEqual(await ev(`[...document.querySelectorAll('.preview-more button')].filter(b=>b.offsetWidth).map(b=>b.dataset.previewExport || b.textContent.trim())`), ['Run Auto-QA', 'Console 0', 'Save file', 'pdf', 'png']);
+      await pool.act(sid, { action: 'press', key: 'Escape', waitMs: 60 });
+      assert.deepEqual(await ev('[artifactDockState.open, document.querySelector(".preview-more").open, document.activeElement.matches(".preview-more summary")]'), [true, false, true]);
+      await click('.preview-more summary');
+      await click('[data-preview-console]');
+      assert.ok(await ev('artifactDockState.consoleOpen && !document.querySelector(".preview-more").open'));
+      await click('[data-artifact-mode="code"]');
+      assert.equal(await ev('artifactDockState.viewMode'), 'code');
+      await click('[data-artifact-mode="preview"]');
+      await click('[data-preview-fullscreen]');
+      assert.equal(await ev('document.querySelector("[data-preview-fullscreen]").dataset.hint'), 'Exit fullscreen');
+      await click('[data-preview-fullscreen]');
+      await click('[data-preview-close]');
+      assert.equal(await ev('artifactDockState.open'), false);
+    } finally {
+      await ev('closeArtifactDock()');
+      await pool.sessions.get(sid).send('Emulation.clearDeviceMetricsOverride');
+    }
+  });
+
   await t.test('preview tabs switch, close and clear when leaving the chat', async () => {
     await ev('document.querySelectorAll("dialog[open]").forEach(d => d.close())');
     await ev(`openLivePreview({html:'<!doctype html><h1>First build</h1>',title:'first.html',artifactKey:'first'})`);
     await ev(`openLivePreview({html:'<!doctype html><h1>Second build</h1>',title:'second.html',artifactKey:'second'})`);
     assert.equal(await ev('document.querySelectorAll(".preview-tab").length'), 2);
+    assert.ok(await ev('document.querySelector(".preview-tabs").offsetHeight > 0 && !document.querySelector(".preview-name").offsetWidth'));
     await pool.act(sid, { action: 'click', selector: '[data-preview-tab="first"]' }, { privacy: { localOnly: false } });
     for(let i=0;i<100 && await ev('artifactDockState.key') !== 'first';i++) await new Promise(r=>setTimeout(r,25));
     assert.equal(await ev('artifactDockState.key'), 'first');

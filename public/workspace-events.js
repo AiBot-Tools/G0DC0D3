@@ -1312,7 +1312,6 @@ function openNetworkPopover(anchorBtn) {
 // Keep one hint visible across pointer and keyboard input. The buttons
 // retain their accessible names and states even when no hint is showing.
 {
-  const actions = document.querySelector('.header-actions');
   let active;
   function hideHint() {
     active?.removeAttribute('data-hint-edge');
@@ -1320,18 +1319,27 @@ function openNetworkPopover(anchorBtn) {
   }
   function showHint(button) {
     hideHint();
+    const group = button.closest('.header-actions, .preview-bar');
+    if (!group || group.querySelector('details[open]')) return;
     const rect = button.getBoundingClientRect();
+    const bounds = group.getBoundingClientRect();
     const center = rect.left + rect.width / 2;
-    button.dataset.hintEdge = center < 108 ? 'left' : actions.getBoundingClientRect().right - center < 108 ? 'right' : 'center';
+    button.dataset.hintEdge = bounds.right - center < 108 ? 'right' : center - bounds.left < 108 ? 'left' : 'center';
     active = button;
   }
-  actions?.querySelectorAll('button[data-hint]').forEach(button => {
-    button.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') showHint(button); });
-    button.addEventListener('focus', () => { if (button.matches(':focus-visible')) showHint(button); });
-    for (const event of ['pointerleave', 'blur', 'click', 'contextmenu']) {
-      button.addEventListener(event, () => { if (active === button) hideHint(); });
+  for (const root of document.querySelectorAll('.header-actions, #artifact-dock')) {
+    root.addEventListener('pointerenter', e => {
+      if (e.pointerType !== 'touch' && e.target.matches('[data-hint]')) showHint(e.target);
+    }, true);
+    root.addEventListener('focusin', e => {
+      if (e.target.matches('[data-hint]:focus-visible')) showHint(e.target);
+    });
+    for (const event of ['pointerleave', 'focusout', 'click', 'contextmenu']) {
+      root.addEventListener(event, e => {
+        if (event === 'pointerleave' ? active === e.target : active?.contains(e.target)) hideHint();
+      }, true);
     }
-  });
+  }
   window.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || !active) return;
     // Dismissing a keyboard hint must not also pause a running task.
