@@ -8,7 +8,7 @@ import { validateTool } from '../src/tool-schema.mjs';
 import { buildContext } from '../src/context-builder.mjs';
 import { Store } from '../src/store.mjs';
 import { Broker } from '../src/broker.mjs';
-import { validateMessage, messageCharLimit } from '../src/runtime-helpers.mjs';
+import { validateMessage, messageCharLimit, validateAttachments } from '../src/runtime-helpers.mjs';
 
 test('decideTurnAction breaks runaway research/inspection loops with zero file writes', () => {
   const baseTask = { id: 't1', calls: 15, policy: { maxCalls: 300, mode: 'adaptive', maxAttempts: 15 } };
@@ -106,10 +106,12 @@ test('Broker repo.read gives actionable hints on API screenshot URLs and .g0dc0d
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
-test('validateMessage supports long 250k plain messages and 500k attached-file pastes', () => {
+test('validateMessage supports long 250k plain messages and 2M attached-file pastes', () => {
   assert.doesNotThrow(() => validateMessage('x'.repeat(60000)));
   assert.doesNotThrow(() => validateMessage('<attached_file name="pasted-1.txt">\n' + 'y'.repeat(300000) + '\n</attached_file>'));
-  assert.equal(messageCharLimit('<attached_file name="a.txt">hi</attached_file>', 250000), 500000);
+  assert.equal(messageCharLimit('<attached_file name="a.txt">hi</attached_file>', 250000), 2000000);
+  assert.throws(() => validateMessage('x'.repeat(250001)), { code: 'INVALID_MESSAGE' });
+  assert.throws(() => validateMessage('<attached_file ' + 'x'.repeat(2000000)), { code: 'INVALID_MESSAGE' });
 });
 
 test('buildContext sanitizes refusal text from recovery.started, model.switched, and recoverySummary', () => {
@@ -171,4 +173,29 @@ test('scopedPath allows explicit dist/build/normal paths while blocking protecte
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
+});
+
+test('small contexts preserve instructions and fair excerpts of every attachment without changing stored text', () => {
+  const file = (name, body) => '<attached_file name="' + name + '">\n' + body + '\n</attached_file>';
+  const task = {id:'large',title:'Review',policy:{maxCalls:10,maxAttempts:2},calls:0,
+    objective:'Compare all files.\n' + file('a.txt','α'.repeat(700000)) + '\n' + file('b.txt','b'.repeat(750000)),
+    followups:[{message:'Also consider this.\n' + file('c.txt','short')} ]};
+  const ctx = buildContext({task, history:[], files:[], byteLimit:96*1024});
+  assert.match(ctx.task.objective, /^Compare all files\./);
+  assert.match(ctx.task.objective, /α{1000}/);
+  assert.match(ctx.task.objective, /b{1000}/);
+  assert.match(ctx.task.objective, /excerpt to fit model context/);
+  assert.match(ctx.task.followups[0].message, /Also consider this\.[\s\S]+short/);
+  assert.ok(ctx.manifest.bytes <= 96*1024);
+  assert.ok(task.objective.length > 1400000);
+  assert.doesNotMatch(task.objective, /excerpt to fit model context/);
+});
+
+test('sixteen images are accepted while encoded individual and combined sizes stay bounded', () => {
+  const image = { mediaType:'image/png', dataUrl:'data:image/png;base64,AAAA' };
+  assert.equal(validateAttachments(Array(16).fill(image)).length, 16);
+  assert.throws(() => validateAttachments(Array(17).fill(image)), /16 images/);
+  const large = { ...image, dataUrl: image.dataUrl + 'A'.repeat(3 * 1024 * 1024) };
+  assert.throws(() => validateAttachments(Array(11).fill(large)), /32 MB combined/);
+  assert.throws(() => validateAttachments([{ ...image, dataUrl: large.dataUrl + 'A'.repeat(1024 * 1024) }]), /4 MB/);
 });

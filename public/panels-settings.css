@@ -1609,13 +1609,17 @@
 }
 @media (max-width: 680px) { .permission-rule-add-form { grid-template-columns: 1fr 1fr; } }
 /* Composer Vision Image Attachments */
+#composer-attachment-notice { padding: 6px 10px 0; font-size: .78rem; color: var(--text-secondary); }
 .composer-attachments {
+  max-height: min(22vh, 9rem);
+  overflow-y: auto;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   padding: 6px 10px 0;
 }
 .attachment-chip {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1630,7 +1634,7 @@
 .attachment-file-icon { font-size: .85rem; line-height: 1; }
 .attachment-file-size { font-family: var(--mono); font-size: .68rem; color: var(--muted); }
 .attachment-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attachment-remove { width: 18px; height: 18px; font-size: .8rem; }
+.attachment-remove { flex: none; width: 18px; height: 18px; font-size: .8rem; }
 .composer-attach-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .composer-form.is-drop-target { outline: 2px dashed var(--violet); outline-offset: -3px; }
 .terminal-live-block { border-color: var(--violet); }

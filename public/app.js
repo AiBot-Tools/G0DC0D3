@@ -901,7 +901,7 @@ function renderComposer() {
   if (sendBtn) {
     sendBtn.dataset.composerStop = canStop ? '1' : '';
     sendBtn.classList.toggle('is-stop-mode', canStop);
-    sendBtn.disabled = canStop ? Boolean(actionBusy) : (!online || loading || task?.draining || task?.sourceBusy || sourceActionBusy || isCrewBusy(task) || cancelled || busy || (Boolean(selectedId) && actionBusy) || !hasPayload);
+    sendBtn.disabled = canStop ? Boolean(actionBusy) : (attachmentReads > 0 || !online || loading || task?.draining || task?.sourceBusy || sourceActionBusy || isCrewBusy(task) || cancelled || busy || (Boolean(selectedId) && actionBusy) || !hasPayload);
     const sendLabel = canStop ? 'Stop generation' : busy ? 'Sending message' : queueing ? ($('#composer-delivery')?.value === 'steer' ? 'Steer current turn' : $('#composer-delivery')?.value === 'parallel' ? 'Run parallel sidecar' : 'Queue next message') : 'Send message';
     sendBtn.setAttribute('aria-label', sendLabel);
     sendBtn.title = canStop ? 'Stop current turn (Esc)' : sendLabel;

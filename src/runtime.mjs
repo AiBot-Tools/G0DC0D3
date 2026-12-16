@@ -1,3 +1,4 @@
+import { attachmentLimits } from './attachment-limits.mjs';
 import { NativeSessions } from './native-sessions.mjs';
 import { runAnswerRace, validateAnswerRace } from './answer-race.mjs';
 import { cleanInstantTitle } from './title-gen.mjs';
@@ -979,7 +980,7 @@ export class Runtime {
     if (!messages.length) return task;
     if (this.getOperations(id).some(operation => !['succeeded', 'failed'].includes(operation.status))) throw fault('OUTCOME_UNKNOWN', 'Reconcile unresolved operations before applying queued instructions.');
     const appliedAt = new Date().toISOString();
-    const queuedAttachments = messages.flatMap(m => (Array.isArray(m.attachments) ? m.attachments : [])).slice(-4);
+    const queuedAttachments = messages.flatMap(m => (Array.isArray(m.attachments) ? m.attachments : [])).slice(-attachmentLimits.images);
     const additions = messages.map((message, index) => {
       const { attachments: _droppedAttachments, ...restMessage } = message;
       return { ...restMessage, appliedAt, contractVersion: (task.contractVersion || 1) + index + 1 };

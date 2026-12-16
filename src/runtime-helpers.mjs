@@ -1,10 +1,12 @@
 /* Shared pure helpers and status constants for Runtime domain modules. */
+import { attachmentLimits, messageCharLimit } from './attachment-limits.mjs';
 import { isCatalogModel } from './venice-catalog.mjs';
 import { join, sep } from 'node:path';
 import { promises as fs, constants as fsConstants } from 'node:fs';
 import { snapshotWorkspace } from './broker.mjs';
 import { replyOutcome } from './outcomes.mjs';
 
+export { messageCharLimit };
 export const active = new Set(['running', 'recovering', 'verifying']);
 export const terminal = new Set(['completed', 'cancelled']);
 export const turnFinished = task => task.status === 'completed' || (task.status === 'waiting_input' && task.blocker?.code === 'UNREGISTERED_ACCEPTANCE');
@@ -23,14 +25,17 @@ export const taskSnapshot = workspace => snapshotWorkspace(workspace, { expected
 export function validateAttachments(raw) {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw fault('INVALID_ATTACHMENT', 'Attachments must be an array.');
-  if (raw.length > 4) throw fault('INVALID_ATTACHMENT', 'At most 4 image attachments are allowed per message.');
+  if (raw.length > attachmentLimits.images) throw fault('INVALID_ATTACHMENT', `At most ${attachmentLimits.images} images per message.`);
+  let total = 0;
   const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
   return raw.map((item, idx) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw fault('INVALID_ATTACHMENT', `Attachment ${idx} must be an object.`);
     const mediaType = String(item.mediaType || '').toLowerCase();
     if (!allowedTypes.has(mediaType)) throw fault('INVALID_ATTACHMENT', 'Supported image types: PNG, JPEG, WebP, GIF.');
     const dataUrl = typeof item.dataUrl === 'string' ? item.dataUrl : '';
-    if (!/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 4 * 1024 * 1024) {
+    total += dataUrl.length;
+    if (total > attachmentLimits.totalImageMB * 1024 * 1024) throw fault('INVALID_ATTACHMENT', 'Encoded images exceed 32 MB combined.');
+    if (dataUrl.length > attachmentLimits.imageMB * 1024 * 1024 || !/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) {
       throw fault('INVALID_ATTACHMENT', 'Each image attachment must be a valid base64 data URL up to 4 MB.');
     }
     const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 120) : `image-${idx + 1}`;
@@ -38,9 +43,6 @@ export function validateAttachments(raw) {
   });
 }
 
-export function messageCharLimit(message, base) {
-  return typeof message === 'string' && message.includes('<attached_file ') ? Math.max(500000, base) : base;
-}
 export function validateMessage(message, messageId) {
   const limit = messageCharLimit(message, 250000);
   if (typeof message !== 'string' || !message.trim() || message.length > limit) throw fault('INVALID_MESSAGE', `Follow-up must contain 1–${limit} characters.`);

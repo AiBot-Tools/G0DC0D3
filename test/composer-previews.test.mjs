@@ -143,24 +143,61 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.equal(copiedTask.providerId, 'venice:choice-140');
   });
 
-  await t.test('large text attachments accept 20 MB and disclose bounded excerpts', async () => {
+  await t.test('large attachments share space, respect source limits and label excerpts', async () => {
     const result = await ev(`(async () => {
       clearComposerAttachments();
       const accepted = await addComposerFiles([new File(['x'.repeat(3*1024*1024)], 'large.txt', {type:'text/plain'})]);
       const outgoing = composeOutgoingMessage('Review the attachment.');
       const meta = composerFileAttachments[0]?.meta;
-      const over = await addComposerFiles([new File([new Uint8Array(20*1024*1024+1)], 'over.txt')]);
-      const boundary = await addComposerFiles([new File(['y'.repeat(20*1024*1024)], 'boundary.txt')]);
-      const result = {accepted,over,boundary,meta,length:outgoing.length,excerpt:outgoing.includes('remaining file content not included'),count:composerFileAttachments.length};
+      // A sparse file double verifies only a prefix is read without allocating a gigabyte on CI.
+      let bytesRead = 0;
+      const sparse = {name:'huge.log', size:1024**3, type:'text/plain', slice(start,end) {
+        bytesRead += end - start;
+        return new Blob(['y'.repeat(end - start)]);
+      }};
+      const over = await addComposerFiles([{...sparse,size:sparse.size+1}]);
+      const boundary = await addComposerFiles([sparse]);
+      const rest = await addComposerFiles(Array.from({length:31},(_,i)=>new File(['sample '+i], 'note-'+i+'.txt')));
+      const combined = composeOutgoingMessage('Keep this request.');
+      const parsed = splitAttachedFileBlocks(combined);
+      const result = {accepted,over,boundary,bytesRead,meta,length:outgoing.length,rest,
+        excerpt:outgoing.includes('remaining file content not included'),
+        count:parsed.files.length,last:parsed.files.at(-1).content,prose:parsed.prose,
+        lengths:parsed.files.slice(0,2).map(f=>f.content.length),total:combined.length,
+        notice:document.querySelector('#composer-attachment-notice').innerText};
       clearComposerAttachments(); return result;
     })()`);
     assert.equal(result.accepted, 1); assert.equal(result.over, 0); assert.equal(result.boundary, 1);
-    assert.match(result.meta, /3.0 MB.*excerpt/); assert.equal(result.excerpt, true); assert.ok(result.length <= 495000);
-    assert.equal(result.count, 2);
+    assert.equal(result.bytesRead, 8000000);
+    assert.match(result.meta, /3.0 MB.*excerpt/);
+    assert.equal(result.excerpt, true);
+    assert.ok(result.length > 1900000 && result.length <= 2000000);
+    assert.equal(result.rest, 30);
+    assert.equal(result.count, 32);
+    assert.equal(result.last, 'sample 29');
+    assert.equal(result.prose, 'Keep this request.');
+    assert.ok(result.total <= 2000000 && result.lengths.every(n => n > 990000));
+    assert.match(result.notice, /2 of 32 documents excerpted/);
+    const media = await ev(`(async () => {
+      const canvas = document.createElement('canvas');
+      const png = await new Promise(resolve=>canvas.toBlob(resolve));
+      const images = Array.from({length:17},(_,i)=>new File([png], i+'.png',{type:'image/png'}));
+      const count = await addComposerFiles(images);
+      const pdf = new File(['%PDF-1.4\\nstream\\nBT (Browser fixture) Tj ET\\nendstream\\n'], 'fixture.pdf', {type:'application/pdf'});
+      const added = await addComposerFiles([pdf]);
+      const text = composerFileAttachments[0]?.content;
+      const over = await addComposerFiles([{name:'big.pdf',size:100*1024*1024+1,type:'application/pdf'}]);
+      clearComposerAttachments();
+      return {count,added,text,over};
+    })()`);
+    assert.deepEqual(media, {count:16,added:1,text:'Browser fixture',over:0});
     const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n1 0 obj << /Type /Page >> endobj\nstream\nBT (Large PDF fixture) Tj ET\nendstream\n'), Buffer.alloc(7*1024*1024, 32)]);
     const response = await fetch(base + '/api/attachments/extract', { method: 'POST', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' }, body: JSON.stringify({name:'large.pdf',dataBase64:pdf.toString('base64')}) });
     assert.equal(response.status, 200);
     assert.match((await response.json()).text, /Large PDF fixture/);
+    const binary = await fetch(base + '/api/attachments/extract', { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-g0d-request': '1' }, body: Buffer.concat([pdf, Buffer.alloc(14*1024*1024,32)]) });
+    assert.equal(binary.status, 200);
+    assert.match((await binary.json()).text, /Large PDF fixture/);
     const rejected = await fetch(base + '/api/attachments/extract', { method: 'POST', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' }, body: JSON.stringify({dataBase64:Buffer.alloc(20*1024*1024+1,32).toString('base64')}) });
     assert.equal(rejected.status, 413);
   });

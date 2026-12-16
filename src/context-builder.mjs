@@ -1,3 +1,4 @@
+import { fitAttachmentExcerpts } from './attachment-limits.mjs';
 import { isToolUnconditionallyDenied } from './permissions.mjs';
 import { activeHistory } from './conversation-controls.mjs';
 import { taskTools } from './broker.mjs';
@@ -1049,6 +1050,11 @@ export function buildContext({ task, history, files, snapshotHash, learning, mem
     }
   }
   manifest.utilizationPct = Math.min(100, Math.round((manifest.bytes / Math.max(1, byteLimit)) * 100));
+  if (manifest.bytes > byteLimit && !task.fixtureId && fitAttachmentExcerpts(context.task, manifest.bytes - byteLimit)) {
+    manifest.notes.push('Attached files were excerpted to fit the model context. Only the displayed portions are available.');
+    manifest.bytes = size(context);
+    manifest.utilizationPct = Math.min(100, Math.round(manifest.bytes / byteLimit * 100));
+  }
   if (manifest.bytes > byteLimit) throw fault('CONTEXT_LIMIT', `Mandatory task context and file manifest exceed the ${Math.round(byteLimit / 1024)} KiB context budget; narrow the task.`);
   if (taskAttachments) context.task.attachments = taskAttachments;
   if (effectiveTransparency) context.transparency = effectiveTransparency;

@@ -1,3 +1,4 @@
+import { messageCharLimit } from './attachment-limits.mjs';
 import { modelParameters, activeHistory } from './conversation-controls.mjs';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -172,7 +173,7 @@ export class WorktreeProjects {
   }
   buildIntent(chatId, message, messageId) {
     const task = this.store.requireTask(chatId);
-    const maxMessageLen = typeof message === 'string' && message.includes('<attached_file ') ? 500000 : 250000;
+    const maxMessageLen = messageCharLimit(message);
     if (task.workspaceKind !== 'conversation' || typeof message !== 'string' || !message.trim() || message.length > maxMessageLen ||
         typeof messageId !== 'string' || !/^[\w-]{1,120}$/.test(messageId)) throw new Error('Choose a chat and enter a build request.');
     const prior = this._stmt("SELECT json_extract(data,'$.data.message') AS message FROM events WHERE task_id=? AND type='code.intent' AND json_extract(data,'$.data.id')=? LIMIT 1").get(chatId, messageId);
@@ -344,7 +345,7 @@ export class WorktreeProjects {
     return { paths, counts };
   }
   async prepare(project, { objective, files = [], newFiles = [], providerIds, parameters }) {
-    const maxObjectiveLen = typeof objective === 'string' && objective.includes('<attached_file ') ? 500000 : 250000;
+    const maxObjectiveLen = messageCharLimit(objective);
     if (typeof objective !== 'string' || !objective.trim() || objective.length > maxObjectiveLen)
       throw new Error('Enter a build request.');
     if (!Array.isArray(files) || !Array.isArray(newFiles)) throw new Error('Choose files for this build.');
