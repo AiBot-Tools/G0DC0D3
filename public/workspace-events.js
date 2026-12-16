@@ -969,6 +969,7 @@ $('#panel-files').addEventListener('input',event=>{if(event.target.id==='file-fi
 let composerAttachments = [];
 let composerFileAttachments = [];
 let attachmentReads = 0;
+let videoPreparation = null;
 
 function safeTextPrefix(text, length) {
   const last = text.charCodeAt(length - 1);
@@ -1000,6 +1001,23 @@ function readMediaFile(file, mediaType) {
     reader.readAsDataURL(file.slice(0, file.size, mediaType));
   });
 }
+async function compressVideo(file, mediaType) {
+  if (videoPreparation) throw new Error('Wait for the current video to finish first.');
+  const controller = new AbortController();
+  videoPreparation = controller;
+  updateAttachmentNotice();
+  try {
+    const { dataUrl, bytes } = await api('/api/attachments/video', {
+      method: 'POST', headers: { 'Content-Type': mediaType }, body: file, signal: controller.signal,
+    });
+    controller.signal.throwIfAborted();
+    const name = file.name.replace(/\.[^.]+$/, '').slice(0, 100) + '.compressed.mp4';
+    return { name, mediaType: 'video/mp4', dataUrl, compressedMB: (bytes / 1024 ** 2).toFixed(1) };
+  } finally {
+    videoPreparation = null;
+    updateAttachmentNotice();
+  }
+}
 function clipRequirements() {
   return [...new Set(composerAttachments.flatMap(a => a.mediaType.startsWith('video/') ? ['Video'] : a.mediaType.startsWith('audio/') ? ['Audio'] : []))];
 }
@@ -1020,12 +1038,27 @@ function updateAttachmentNotice(issue = null) {
   const hint = partial ? `${partial} of ${files.length} documents excerpted. Open a project for full-file access.` :
     plan.some(b => b.length > 25000) || files.length > 1 ? 'Large files may be excerpted to fit the model’s context.' : '';
   const needs = clipRequirements();
-  const mediaHint = needs.length ? (issue ?? clipIssue(selectedId ? selectedData?.task : null, needs)) || 'Original media will be sent to the selected model.' : '';
-  note.textContent = attachmentReads ? 'Preparing attachments…' : [mediaHint, hint].filter(Boolean).join(' ');
+  const compressed = composerAttachments.some(a => a.compressedMB);
+  const quality = compressed ? 'Large videos will be sent as compressed copies. Quality may be lower.' : 'Original media will be sent to the selected model.';
+  const mediaHint = needs.length ? (issue ?? clipIssue(selectedId ? selectedData?.task : null, needs)) || quality : '';
+  if (videoPreparation) {
+    if (!note.querySelector('button')) {
+      note.textContent = 'Compressing video on this device… ';
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'text-button';
+      cancel.textContent = 'Cancel';
+      cancel.addEventListener('click', () => videoPreparation?.abort());
+      note.append(cancel);
+    }
+  } else {
+    note.textContent = attachmentReads ? 'Preparing attachments…' : [mediaHint, hint].filter(Boolean).join(' ');
+  }
   note.classList.toggle('hidden', !note.textContent);
 }
 
 function clearComposerAttachments() {
+  videoPreparation?.abort();
   composerAttachments = [];
   composerFileAttachments = [];
   renderComposerAttachments();
@@ -1039,7 +1072,7 @@ function renderComposerAttachments() {
   tray.classList.toggle('hidden', !total);
   if (!total) { tray.innerHTML = ''; renderComposer(); return; }
   const imgChips = composerAttachments.map((att, idx) =>
-    `<span class="attachment-chip" role="listitem">${att.mediaType.startsWith('image/') ? `<img class="attachment-thumb" src="${escapeHTML(att.dataUrl)}" alt="${escapeHTML(att.name)}">` : `<span class="attachment-file-size">${att.mediaType.startsWith('audio/') ? 'Audio' : 'Video'}</span>`}<span class="attachment-name">${escapeHTML(att.name)}</span><button type="button" class="icon-button attachment-remove" data-remove-attachment="${idx}" aria-label="Remove ${escapeHTML(att.name)}">×</button></span>`
+    `<span class="attachment-chip" role="listitem">${att.mediaType.startsWith('image/') ? `<img class="attachment-thumb" src="${escapeHTML(att.dataUrl)}" alt="${escapeHTML(att.name)}">` : `<span class="attachment-file-size">${att.compressedMB ? 'Compressed · ' + escapeHTML(att.compressedMB) + ' MB' : att.mediaType.startsWith('audio/') ? 'Audio' : 'Video'}</span>`}<span class="attachment-name">${escapeHTML(att.name)}</span><button type="button" class="icon-button attachment-remove" data-remove-attachment="${idx}" aria-label="Remove ${escapeHTML(att.name)}">×</button></span>`
   );
   const fileChips = composerFileAttachments.map((f, idx) =>
     `<span class="attachment-chip attachment-file-chip" role="listitem"><span class="attachment-file-icon" aria-hidden="true">▤</span><span class="attachment-name" title="${escapeHTML(f.name)}">${escapeHTML(f.name)}</span><span class="attachment-file-size">${escapeHTML(f.meta || '')}</span><button type="button" class="icon-button attachment-remove" data-remove-file-attachment="${idx}" aria-label="Remove ${escapeHTML(f.name)}">×</button></span>`
@@ -1098,17 +1131,20 @@ async function addComposerFiles(fileList, sourceLabel = '') {
         toast(file.name + ' is unsupported. Try MP4, MP3, PDF or plain text.');
         continue;
       }
-      const maxMB = clip ? limits.clipMB : image || pdf ? limits.mediaMB : limits.textMB;
-      if (file.size > maxMB * 1024 * 1024) { toast(`${file.name} exceeds the ${maxMB} MB limit.`); continue; }
+      const video = clip.startsWith('video/');
+      const maxMB = video ? limits.videoMB : clip ? limits.clipMB : image || pdf ? limits.mediaMB : limits.textMB;
+      if (file.size > maxMB * 1024 * 1024) { toast(video ? 'Choose a video up to 1 GB.' : `${file.name} exceeds the ${maxMB} MB limit.`); continue; }
       if ((image || clip) ? composerAttachments.length >= limits.images : composerFileAttachments.length >= limits.documents) {
         toast(image || clip ? `Up to ${limits.images} media files per message.` : `Up to ${limits.documents} documents per message.`);
         continue;
       }
       try {
         if (image || clip) {
-          const encoded = clip ? await readMediaFile(file, clip) : await encodeImageAttachment(file);
+          const encoded = video && file.size > limits.clipMB * 1024 ** 2
+            ? await compressVideo(file, clip)
+            : clip ? await readMediaFile(file, clip) : await encodeImageAttachment(file);
           if (!current()) break;
-          if (clip.startsWith('video/') && composerAttachments.filter(a => a.mediaType.startsWith('video/')).length >= limits.videos) {
+          if (video && composerAttachments.filter(a => a.mediaType.startsWith('video/')).length >= limits.videos) {
             toast(`Up to ${limits.videos} videos per message.`);
             continue;
           }
@@ -1135,6 +1171,7 @@ async function addComposerFiles(fileList, sourceLabel = '') {
         }
         added++;
       } catch (error) {
+        if (error.name === 'AbortError') break;
         if (current()) toast(error.message || `Could not attach ${file.name}.`);
       }
     }

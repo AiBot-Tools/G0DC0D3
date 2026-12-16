@@ -77,7 +77,8 @@ Choose a model beside the composer or open **Settings â†’ Models & connections â
 
 - Attach up to 32 documents. Text and code can be up to 1 GiB each and PDFs up to 100 MiB each. The message shares two million characters across your instructions and extracted text. Large files may be excerpted again to fit the model. Attach a project for full-file access.
 - Attach up to 16 media files. PNG, JPEG, GIF and WebP sources can be up to 100 MiB each. Godmode resizes large images and enforces a 4 MiB encoded limit per image.
-- On compatible Venice models, send original MP4, MOV, MPEG or WebM video and MP3, WAV, M4A, AAC, OGG, FLAC or AIFF audio. Up to three videos and about 24 MiB of clips fit when sent without images. All media share 32 MiB after encoding. Individual providers may enforce smaller limits.
+- On compatible Venice models, send MP4, MOV, MPEG or WebM video and MP3, WAV, M4A, AAC, OGG, FLAC or AIFF audio. Attach up to three videos, each up to **1 GiB**. Above 24 MiB, Godmode prepares a lower-quality, full-length MP4 on this device. The composer shows the compressed size before you send. If it cannot fit, try a shorter clip. Audio and prepared video share about 24 MiB without images. All media share 32 MiB after encoding. Individual providers may enforce smaller limits.
+- Mac uses its built-in encoder for large MP4 and MOV files. Other platforms and large WebM or MPEG files require local FFmpeg with H.264 support in `/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, `C:\Program Files\ffmpeg\bin` or `C:\ffmpeg\bin`. Allow scratch space for a temporary copy while preparing large videos.
 - Original clips include any embedded metadata. They go directly to the selected model through the normal provider request. Choose a single compatible model for clips. Automatic routing is skipped for new chats with clips. The usual privacy restrictions still apply.
 
 ### Private mode

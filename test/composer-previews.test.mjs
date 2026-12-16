@@ -160,7 +160,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     const result = await ev(`(async () => {
       clearComposerAttachments();
       const count = await addComposerFiles([new File(['video'], 'test.MP4'), new File(['wav'], 'sample.wav',{type:'audio/x-wav'})]);
-      const over = await addComposerFiles([{name:'big.mp4',size:24*1024*1024+1,type:'video/mp4'}]);
+      const over = await addComposerFiles([{name:'big.mp4',size:1024**3+1,type:'video/mp4'}]);
       const unsupported = await addComposerFiles([new File(['x'],'movie.mkv'),new File(['test'],'report.docx')]);
       return {count,over,unsupported,blocked:$('#composer-send').disabled,notice:$('#composer-attachment-notice').innerText,
         types:composerAttachments.map(a=>a.mediaType),images:$('#composer-attachments').querySelectorAll('img').length};
@@ -200,6 +200,42 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.equal(restricted,true);
     assert.match(await ev('$("#composer-attachment-notice").innerText'), /Original media/);
     await ev('clearComposerAttachments()');
+  });
+
+  await t.test('1 GiB video uses a raw local request, labels the copy and cancels cleanly', async () => {
+    const result = await ev(`(async () => {
+      const original = window.fetch;
+      const video = { name:'large.mov', type:'video/quicktime', size:1024**3 };
+      const requests = [];
+      try {
+        window.fetch = (url, init) => {
+          if (url !== '/api/attachments/video') return original(url, init);
+          requests.push([init.body === video, init.headers['Content-Type']]);
+          if (requests.length === 2) return new Promise((resolve,reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason));
+          });
+          return Response.json({dataUrl:'data:video/mp4;base64,Y29weQ==',bytes:4});
+        };
+        const over = await addComposerFiles([{...video, size:video.size+1}]);
+        const audio = await addComposerFiles([{name:'large.mp3',size:24*1024**2+1,type:'audio/mpeg'}]);
+        const accepted = await addComposerFiles([video]);
+        const notice = $('#composer-attachment-notice').innerText;
+        const name = composerAttachments[0]?.name;
+        clearComposerAttachments();
+        const work = addComposerFiles([video]);
+        const blocked = $('#composer-send').disabled;
+        $('#composer-attachment-notice button').click();
+        const cancelled = await work;
+        return {requests, over, audio, accepted, notice, name, blocked, cancelled,
+          remaining:composerAttachments.length, reads:attachmentReads};
+      } finally {window.fetch = original; clearComposerAttachments();}
+    })()`);
+    assert.deepEqual(result.requests, [[true,'video/quicktime'],[true,'video/quicktime']]);
+    assert.equal(result.accepted,1);
+    assert.match(result.notice,/compressed copies/);
+    assert.equal(result.name,'large.compressed.mp4');
+    assert.equal(result.blocked,true);
+    assert.equal(result.over + result.audio + result.cancelled + result.remaining + result.reads,0);
   });
 
   await t.test('large attachments share space, respect source limits and label excerpts', async () => {

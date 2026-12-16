@@ -46,6 +46,7 @@ import { resolveWorkflow, listWorkflows, WORKFLOW_NAMES } from './workflows.mjs'
 import { PERMISSION_PRESETS } from './permissions.mjs';
 import { createPreviewRegistry } from './preview.mjs';
 import { Worker } from 'node:worker_threads';
+import { prepareVideo } from './video-attachments.mjs';
 import { attachmentLimits, hasClips, messageBytes } from './attachment-limits.mjs';
 import { promptNeedsLiveTools } from './ultra-router.mjs';
 import { loadDotEnv } from './env-loader.mjs';
@@ -286,7 +287,7 @@ async function readOptionalBody(req, maxBytes = 65536) {
 }
 
 export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(projectDir,'.g0dc0d3'),providers,evaluator=evaluateTask,auth=true,keychain,fetchCatalog,fetchOpenRouterCatalog,fetchProviderCatalog,fetchLocal,cliDiscovery={},importHomeDir,overwatchHomeDir,startScheduler=true,schedulerTickMs=15000}={}) {
-  let extractingPdf = false;
+  let extractingPdf = false, compressingVideo = false;
   dataDir=path.resolve(dataDir);
   const configuredProviders = !providers;
   providers ||= new Map([...createScriptedProviders(),...environmentProviders()]);
@@ -743,6 +744,14 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         });
         res.end(buf);
         return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/attachments/video') {
+        if (compressingVideo) return send(res, 429, { error: 'Another video is being compressed. Try again when it finishes.' });
+        compressingVideo = true;
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        try { return send(res, 200, await prepareVideo(req, controller.signal)); }
+        finally { compressingVideo = false; }
       }
       if(req.method==='POST' && url.pathname==='/api/attachments/extract') {
         if (extractingPdf) return send(res, 429, { error: 'Another PDF is being read. Try again when it finishes.' });
