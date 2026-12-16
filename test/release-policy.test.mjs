@@ -61,10 +61,17 @@ test('release gate rejects an existing tag on a different commit', async t => {
   assert.throws(() => execFileSync(process.execPath, [script], options), /different commit/);
 });
 
-test('publish gate checks the channel and both final DMG names', () => {
-  const files = tag => ['arm64', 'x64'].map(arch => `G0DM0D3-${tag}-macos-${arch}.dmg`);
+test('publish gate checks the channel and every platform package', () => {
+  const files = tag => [
+    `G0DM0D3-${tag}-macos-arm64.dmg`, `G0DM0D3-${tag}-macos-x64.dmg`, `G0DM0D3-${tag}-windows-x64.zip`,
+    `g0dm0d3-${tag}-linux-arm64.tar.gz`, `g0dm0d3-${tag}-linux-x64.tar.gz`,
+    `g0dm0d3_${tag}_amd64.deb`, `g0dm0d3_${tag}_arm64.deb`,
+  ];
   const stable = { tag: 'v0.4.3', signing: 'developer-id', prerelease: false, files: files('0.4.3') };
   verifyPublishAssets(stable);
+  for (const omitted of stable.files) {
+    assert.throws(() => verifyPublishAssets({...stable,files:stable.files.filter(file=>file!==omitted)}), /Missing/);
+  }
   verifyPublishAssets({ ...stable, signing: 'adhoc' });
   verifyPublishAssets({ tag: 'v0.4.3-dev.1', signing: 'adhoc', prerelease: true, files: files('0.4.3-dev.1') });
   for (const fields of [{ signing: '' }, { files: files('0.4.1') },

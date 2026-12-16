@@ -2,7 +2,14 @@
 
 All notable changes to **G0DC0D3 (`GODMODƎ` / `GODCODƎ`)** are documented in this file.
 
-## 0.4.4 (unreleased)
+## 0.4.5 (unreleased)
+
+- Make update progress, verification and recovery clear. On ad-hoc Mac builds, **Show in Finder** reveals the verified app for manual replacement. Report a running older version when it prevents launch.
+- Search and select Venice models from Settings or the chat picker. Retry a failed catalog load and choose an outage backup separately.
+- Attach original audio and video to compatible Venice models. Increase limits for large documents, PDFs and images and show when a document is excerpted.
+- Improve compact layouts and controls across Settings, setup, Conclave, Loops and chat.
+
+## [0.4.4](https://github.com/elder-plinius/G0DC0D3/releases/tag/v0.4.4) — 2026-12-15
 
 - Keep the browser close button in view as you resize the panel or window. Reset Layout now restores the browser width too.
 - Add Private mode to the top bar. It limits routing to the built-in local engine and eligible Venice Private models, pauses active work and clears connected app controls when enabled.
