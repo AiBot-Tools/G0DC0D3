@@ -465,7 +465,23 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         }
         completionHandler()
     }
-    private enum Probe { case healthy, absent, legacy, incompatible }
+    private func configuredDataDir() -> URL {
+        let defaultData = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("G0DC0D3")
+        return environment["G0D_DATA_DIR"].map { URL(fileURLWithPath: $0) } ?? defaultData
+    }
+
+    private func activeStoreOwnerPid(in dataDir: URL, excluding excludedPid: pid_t = 0) -> pid_t? {
+        let lockURL = dataDir.appendingPathComponent("owner.lock")
+        guard let raw = try? Data(contentsOf: lockURL),
+              let json = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              let pidNum = json["pid"] as? NSNumber else { return nil }
+        let pid = pid_t(pidNum.int32Value)
+        guard pid > 0, pid != excludedPid else { return nil }
+        if kill(pid, 0) == 0 || errno == EPERM { return pid }
+        return nil
+    }
+
+    private enum Probe { case healthy, absent, versionMismatch(String), legacy, incompatible }
     private func probe(_ completion: @escaping (Probe) -> Void) {
         var request = URLRequest(url: rootURL.appendingPathComponent("api/health"))
         request.timeoutInterval = 1.5
@@ -485,7 +501,9 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                 if hasModernApi && (ownsChild || serverVer == bundleVer || serverVer.isEmpty) {
                     DispatchQueue.main.async { self.sessionRequired = true }
                     result = .healthy
-                } else if json["desktopWorktrees"] == nil || json["acp"] == nil || (!serverVer.isEmpty && serverVer != bundleVer) {
+                } else if !serverVer.isEmpty && serverVer != bundleVer {
+                    result = .versionMismatch(serverVer)
+                } else if json["desktopWorktrees"] == nil || json["acp"] == nil {
                     result = .legacy
                 } else { result = .incompatible }
             }
@@ -508,11 +526,25 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             guard let self = self, self.connectionEpoch == epoch, !self.quitting else { return }
             switch result {
             case .healthy: self.openWorkspace()
-            case .legacy where self.environment["G0D_PORT"] == nil && self.port == 4317:
+            case .versionMismatch(let runningVersion):
+                let bundleVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.4"
+                self.showError(
+                    "Another G0DM0D3 version (\(runningVersion)) is running",
+                    "Quit G0DM0D3 \(runningVersion) before opening G0DM0D3 \(bundleVer), then click Retry. Existing chats and settings stay intact."
+                )
+            case .legacy where self.environment["G0D_PORT"] == nil && self.port == 4317 && self.activeStoreOwnerPid(in: self.configuredDataDir()) == nil:
                 self.port = 4327
                 self.connect()
             case .legacy, .incompatible: self.showError("Port \(self.port) is occupied", "The service on this port needs a different runtime. If the previous desktop app is open, quit it and retry, or choose another G0D_PORT.")
             case .absent:
+                let dataDir = self.configuredDataDir()
+                if let ownerPid = self.activeStoreOwnerPid(in: dataDir) {
+                    self.showError(
+                        "Another G0DM0D3 instance is running",
+                        "Process \(ownerPid) is currently using \(dataDir.path). Quit the other G0DM0D3 app or runtime, then click Retry."
+                    )
+                    return
+                }
                 self.loadingTitle.stringValue = "Starting local Node.js runtime"
                 self.loadingDetail.stringValue = "Locating Node.js 22.13+ and initializing local SQLite store…"
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -599,8 +631,7 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             UserDefaults.standard.set(selected.path, forKey: "runtimeProject")
         }
         let entry = runtime.appendingPathComponent("src/server.mjs")
-        let defaultData = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("G0DC0D3")
-        let data = environment["G0D_DATA_DIR"].map { URL(fileURLWithPath: $0) } ?? defaultData
+        let data = configuredDataDir()
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let log = data.appendingPathComponent("native-runtime.log")
         if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
@@ -649,6 +680,13 @@ final class GodModeApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                 self.runtimeProcess = nil
                 guard !self.quitting else { return }
                 self.connectionEpoch += 1
+                if process.terminationStatus != 0, let ownerPid = self.activeStoreOwnerPid(in: data, excluding: process.processIdentifier) {
+                    self.showError(
+                        "Another G0DM0D3 instance is running",
+                        "Process \(ownerPid) is currently using \(data.path). Quit the other G0DM0D3 app or runtime, then click Retry."
+                    )
+                    return
+                }
                 self.showError("The local runtime stopped", "Exit status \(process.terminationStatus). Its diagnostic log is at \(log.path). Retry to restart from the saved task state.")
             }
         }

@@ -523,3 +523,16 @@ test('Mac installer reveals one verified mount, reports Finder failures and pres
   assert.equal((await manager.install()).mode, 'auto_relaunch');
   assert.equal(swaps, 2);
 });
+
+test('updates: native macOS launcher reports running version mismatch and owner.lock conflicts cleanly', async () => {
+  const swift = await fs.readFile(new URL('../native/main.swift', import.meta.url), 'utf8');
+  assert.match(swift, /case healthy, absent, versionMismatch\(String\), legacy, incompatible/);
+  assert.match(swift, /result = \.versionMismatch\(serverVer\)/);
+  assert.match(swift, /case \.versionMismatch\(let runningVersion\):/);
+  assert.match(swift, /Another G0DM0D3 version \(\\\(runningVersion\)\) is running/);
+  assert.match(swift, /private func activeStoreOwnerPid\(in dataDir: URL, excluding excludedPid: pid_t = 0\) -> pid_t\?/);
+  assert.match(swift, /owner\.lock/);
+  assert.match(swift, /case \.legacy where self\.environment\["G0D_PORT"\] == nil && self\.port == 4317 && self\.activeStoreOwnerPid\(in: self\.configuredDataDir\(\)\) == nil:/);
+  assert.match(swift, /if let ownerPid = self\.activeStoreOwnerPid\(in: dataDir\)/);
+  assert.match(swift, /if process\.terminationStatus != 0, let ownerPid = self\.activeStoreOwnerPid\(in: data, excluding: process\.processIdentifier\)/);
+});
