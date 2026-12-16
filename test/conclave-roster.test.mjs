@@ -118,7 +118,7 @@ test('Conclave Roster API CRUD, live stats preview, custom agent.spawn hydration
     await pool.evaluate('roster-ui', {
       expression: `window.__RE=[]; window.addEventListener('error', e => window.__RE.push(e.message)); true;`
     });
-    await click('#conclave-toggle-btn', 300);
+    await click('#conclave-sidebar-btn', 300);
     await click('[data-conclave-lens="roster"]', 450);
     await waitForBrowserState(pool, 'roster-ui', "document.querySelectorAll('.roster-card').length >= 4", 'roster cards');
 

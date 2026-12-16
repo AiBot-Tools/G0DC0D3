@@ -79,10 +79,16 @@ try {
     return [count, subset, kept, label.includes('Q4_K_M • 141'), lead.options.length];
   })()`), [142, 2, 'local:fixture-141', true, 142]);
   await pool.act(sid, { action: 'click', selector: '#conclave-close', waitMs: 80 });
+  const visibleEntry = () => ev(`['conclave-sidebar-btn','conclave-toggle-btn'].filter(id => document.getElementById(id).getClientRects().length)`);
+  assert.deepEqual(await visibleEntry(), ['conclave-sidebar-btn']);
+  await pool.act(sid, { action: 'click', selector: '#sidebar-toggle', waitMs: 80 });
+  assert.deepEqual(await visibleEntry(), ['conclave-toggle-btn']);
   await pool.act(sid, { action: 'click', selector: '#conclave-toggle-btn', waitMs: 120 });
   assert.deepEqual(await ev(`[G0DConclaveWorkflows.getInput().workflowId, document.activeElement.id]`), ['lead-team', 'conclave-mission-input']);
   await pool.act(sid, { action: 'click', selector: '#conclave-close', waitMs: 80 });
   assert.equal(await ev(`document.activeElement.id`), 'conclave-toggle-btn');
+  await pool.act(sid, { action: 'click', selector: '#sidebar-toggle', waitMs: 80 });
+  assert.deepEqual(await visibleEntry(), ['conclave-sidebar-btn']);
   await pool.act(sid, { action: 'click', selector: '#conclave-sidebar-btn', waitMs: 120 });
   await ev(`(() => { document.querySelector('[data-workflow-mode="crew"]').click(); return true; })()`);
   await waitFor(`document.querySelector('#conclave-workflow-picker')?.textContent.includes('Open a project task')`);

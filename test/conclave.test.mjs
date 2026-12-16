@@ -150,8 +150,8 @@ test('Conclave UI renders Stage, Cards, Timeline, Arena Race, Worker Inspector, 
       })()`,
     });
 
-    // Open Conclave via header toggle button
-    await click('#conclave-toggle-btn', 350);
+    // Open Conclave via sidebar button
+    await click('#conclave-sidebar-btn', 350);
     const openCheck = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => ({
         open: window.G0DConclave?.isOpen(),

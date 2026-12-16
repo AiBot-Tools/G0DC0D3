@@ -1051,8 +1051,9 @@ try {
 
         const inspBtn = document.getElementById('inspector-toggle');
         inspBtn?.click();
-        const inspOpened = inspBtn?.getAttribute('aria-expanded') === 'true';
+        const inspOpened = inspBtn?.getAttribute('aria-expanded') === 'true' && inspBtn.dataset.hint === 'Hide panel';
         inspBtn?.click();
+        const inspClosed = inspBtn?.getAttribute('aria-expanded') === 'false' && inspBtn.dataset.hint === 'Show panel';
 
         const concBtn = document.getElementById('conclave-toggle-btn');
         concBtn?.click();
@@ -1075,10 +1076,11 @@ try {
         const vizIdleStayedClosed = Boolean(document.getElementById('visualizer-dock')?.classList.contains('hidden'));
         const toastText = document.getElementById('toast')?.textContent?.trim() || '';
 
-        return { beforeW, collapsedExp, restoredExp, inspOpened, concOpened, splitOpened, splitLanes2, splitLanes3, splitAllActive, splitClosed, vizIdleStayedClosed, toastText };
+        return { beforeW, collapsedExp, restoredExp, inspOpened, inspClosed, concOpened, splitOpened, splitLanes2, splitLanes3, splitAllActive, splitClosed, vizIdleStayedClosed, toastText };
       })()`);
       assert.ok(toggles.beforeW > 120 && toggles.collapsedExp === 'false' && toggles.restoredExp === 'true', `Sidebar toggle broken: ${JSON.stringify(toggles)}`);
-      assert.equal(toggles.inspOpened, true, 'Details / Inspector toggle must open inspector');
+      assert.equal(toggles.inspOpened, true, 'Panel control must offer Hide panel after opening');
+      assert.equal(toggles.inspClosed, true, 'Panel control must offer Show panel after closing');
       assert.equal(toggles.concOpened, true, 'Conclave toggle must activate Conclave dock');
       assert.equal(toggles.splitOpened, true, 'Split toggle must open Split View');
       assert.equal(toggles.splitLanes2, 2, `Split View should open with 2 lanes, got ${toggles.splitLanes2}`);

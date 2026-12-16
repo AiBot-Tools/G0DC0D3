@@ -766,6 +766,34 @@ body.code-open .inspector { display: none; }
   padding-inline: 14px 16px;
   overflow: visible;
 }
+/* Keep a single Conclave entry, including when a dock hides the sidebar. */
+#sidebar[aria-hidden="false"] ~ .app-header #conclave-toggle-btn { display: none; }
+@media (max-width: 1100px) {
+  body.code-open:not(.sidebar-open) #sidebar ~ .app-header #conclave-toggle-btn { display: inline-flex; }
+}
+@media (max-width: 980px) {
+  body.artifact-open:not(.sidebar-open) #sidebar ~ .app-header #conclave-toggle-btn { display: inline-flex; }
+}
+/* A narrow chat pane still needs room for every toolbar action. */
+body:not(:has(#task-workspace.hidden)) .app-header {
+  flex-wrap: wrap;
+  height: auto;
+  padding-block: 2px;
+  row-gap: 4px;
+}
+@container (max-width: 540px) {
+  body:not(:has(#task-workspace.hidden)) .app-header .header-actions {
+    flex-basis: 100%;
+    justify-content: center;
+  }
+  .app-header .header-bar-sep { display: none; }
+  .app-header .task-views-trigger { min-width: 30px; width: 30px; padding: 0; }
+  .app-header #task-views-label, .app-header .task-views-caret { display: none; }
+  .app-header .task-controls > .button { padding-inline: 8px; }
+}
+@container (max-width: 420px) {
+  .app-header .task-heading #selected-status { display: none; }
+}
 body:has(#task-workspace.hidden) .app-header .task-heading,
 body:has(#task-workspace.hidden) .app-header .task-toolbar,
 body:has(#task-workspace.hidden) .app-header .header-bar-sep {
@@ -791,6 +819,20 @@ body:not(:has(#task-workspace.hidden)) .app-header .header-context {
   font-variant-numeric: tabular-nums;
   font-weight: 520;
 }
+#inspector-toggle { margin-inline-start: 14px; }
+#inspector-toggle::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 15px;
+  background: var(--line);
+  pointer-events: none;
+}
+#inspector-toggle .panel-fill { fill: currentColor; stroke: none; opacity: 0; }
+#inspector-toggle[aria-expanded="true"] .panel-fill { opacity: .8; }
 .header-bar-sep {
   flex: 0 0 1px;
   width: 1px;

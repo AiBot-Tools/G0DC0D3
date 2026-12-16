@@ -802,9 +802,9 @@ $('#crew-review-dialog').addEventListener('close', () => { crewReview = null; ($
 
 $('#command-open')?.addEventListener('click', openCommands);
 $('#header-command-open')?.addEventListener('click', openCommands);
-function toggleConclave(event) {
+function toggleConclave() {
   dismissDrawers();
-  window.G0DConclave?.toggle({ lens: 'stage', fromSidebar: event.currentTarget.id === 'conclave-sidebar-btn', focus: true });
+  window.G0DConclave?.toggle({ lens: 'stage', focus: true });
 }
 $('#conclave-toggle-btn')?.addEventListener('click', toggleConclave);
 $('#conclave-sidebar-btn')?.addEventListener('click', toggleConclave);
@@ -1309,6 +1309,39 @@ function openNetworkPopover(anchorBtn) {
     anchorBtn.setAttribute('aria-expanded', 'false');
   }
 }
+// Keep one hint visible across pointer and keyboard input. The buttons
+// retain their accessible names and states even when no hint is showing.
+{
+  const actions = document.querySelector('.header-actions');
+  let active;
+  function hideHint() {
+    active?.removeAttribute('data-hint-edge');
+    active = null;
+  }
+  function showHint(button) {
+    hideHint();
+    const rect = button.getBoundingClientRect();
+    const center = rect.left + rect.width / 2;
+    button.dataset.hintEdge = center < 108 ? 'left' : actions.getBoundingClientRect().right - center < 108 ? 'right' : 'center';
+    active = button;
+  }
+  actions?.querySelectorAll('button[data-hint]').forEach(button => {
+    button.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') showHint(button); });
+    button.addEventListener('focus', () => { if (button.matches(':focus-visible')) showHint(button); });
+    for (const event of ['pointerleave', 'blur', 'click', 'contextmenu']) {
+      button.addEventListener(event, () => { if (active === button) hideHint(); });
+    }
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !active) return;
+    // Dismissing a keyboard hint must not also pause a running task.
+    if (e.target === active) { e.preventDefault(); e.stopPropagation(); }
+    hideHint();
+  }, true);
+  window.addEventListener('resize', hideHint);
+  window.addEventListener('blur', hideHint);
+}
+
 $('#header-airgap-pill')?.addEventListener('click', (event) => {
   event.stopPropagation();
   openNetworkPopover(event.currentTarget);
