@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createApp } from '../src/server.mjs';
 import { waitFor } from './helpers/wait-for.mjs';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 import { BrowserPool } from '../src/browser-env.mjs';
 import {
   buildHeuristicCast,
@@ -292,23 +293,19 @@ test('Conclave 4.0 Auto-Cast: multi-domain blending, balanced JSON, LLM cast, di
     // 4. Headless Chromium UI verification of Chamber Standby controls + Casting Room
     await pool.open(sid, { url: `${root}/`, viewport: { width: 1280, height: 800 }, waitMs: 900 }, { privacy: { localOnly: false } });
     // Wait for initial session hydration to settle so a delayed bootstrap refresh cannot call syncTask(created.task) mid-cast
-    const hydrateDeadline = Date.now() + 8000;
-    while (Date.now() < hydrateDeadline) {
-      const hydrated = JSON.parse((await pool.evaluate(sid, {
-        expression: 'Boolean(window.G0DConclave && document.querySelector("#task-list [data-select-task]"))',
-      })).result);
-      if (hydrated) break;
-      await new Promise(r => setTimeout(r, 150));
-    }
+    await waitForBrowserState(pool, sid,
+      "Boolean(window.G0DApp && window.G0DConclave && !refreshing && document.querySelector('#connection.online') && document.querySelector('#task-list [data-select-task]'))",
+      'initial Conclave task list', 20000);
     // Standby needs an actual new-chat navigation. Clearing only the sidepanel
     // lets background refresh select the existing fixture task during the check.
-    await pool.evaluate(sid, { expression: `document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('new-thread')?.click(); window.G0DConclave?.syncTask?.(null); document.getElementById('conclave-toggle-btn')?.click(); true;` });
-    await new Promise(r => setTimeout(r, 350));
+    await pool.evaluate(sid, { expression: `document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('new-thread')?.click(); window.G0DConclave?.syncTask?.(null); document.getElementById('conclave-sidebar-btn').click(); true;` });
+    await waitForBrowserState(pool, sid, "G0DConclave.isOpen() && Boolean(document.getElementById('conclave-tab-chamber'))", 'Chamber tab');
+    await pool.evaluate(sid, { expression: "document.getElementById('conclave-tab-chamber').click(); true" });
+    await waitForBrowserState(pool, sid, "Boolean(document.getElementById('chamber-socratic-input') && document.querySelector('[data-chamber-autonomy=tight]'))", 'Chamber standby controls');
 
     // Verify Chamber Standby controls: Tight / Sovereign / Challenge switches AND preserves typed prompt draft
     const standbyCheck = JSON.parse((await pool.evaluate(sid, {
       expression: `(() => {
-        document.getElementById('conclave-tab-chamber')?.click();
         const inp = document.getElementById('chamber-socratic-input');
         if (inp) inp.value = 'Stress-test our sync engine';
         document.querySelector('#conclave-view-chamber [data-chamber-autonomy="tight"]')?.click();
