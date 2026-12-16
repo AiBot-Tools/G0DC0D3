@@ -311,17 +311,16 @@
     const needsModel = !selected && !models.length && !window.G0DApp?.getNewChatProviders?.()?.length;
     const running = overview?.autopilots?.find(a => a.taskId === launchTaskId)?.autopilot?.active || selected?.autopilot?.active;
     return `<section class="loops-card loops-launcher">
-      <div class="loops-card-head"><div><h3>∞ Continue working</h3><p>Give your agent a window to make progress. Stop, pause, or steer it here.</p></div></div>
       <label class="loops-field"><span>Chat</span><select id="loops-launch-task">
         ${launchTaskId !== 'new' && !selected ? `<option value="${esc(launchTaskId)}" selected>Selected chat</option>` : ''}
         ${tasks.map(t => `<option value="${esc(t.id)}" ${t.id === launchTaskId ? 'selected' : ''}>${esc(t.title || t.objective || t.id)}</option>`).join('')}
         <option value="new" ${launchTaskId === 'new' ? 'selected' : ''}>New chat with a goal…</option>
       </select></label>
-      ${needsModel ? '<div class="loops-controls-row"><button type="button" class="button button-primary" data-loops-action="open-models-settings">Connect model</button><span class="loops-hw-sub">Choose a model to start a window.</span></div>' :
+      <label class="loops-field"><span>${launchTaskId === 'new' ? 'Goal' : 'Goal / stop milestone (optional)'}</span><textarea id="loops-launch-goal" rows="2" maxlength="1500" placeholder="What should the agent accomplish?">${esc(launchGoal)}</textarea></label>
+      ${needsModel ? '<div class="loops-controls-row"><button type="button" class="button button-primary" data-loops-action="open-models-settings">Connect model</button><span class="loops-hw-sub">Connect a model to start Autopilot.</span></div>' :
       `<div class="loops-controls-row"><div class="loops-seg" role="group" aria-label="Start Autopilot for a duration">
         ${[5, 15, 30, 60].map(m => `<button type="button" class="loops-seg-btn" data-loops-start-minutes="${m}" ${launching || running ? 'disabled' : ''}>${m === 60 ? '1h' : `${m}m`}</button>`).join('')}
       </div><span class="loops-hw-sub">${running ? 'Already running — use the controls below.' : 'Click a duration to start.'}</span></div>`}
-      <label class="loops-field"><span>${launchTaskId === 'new' ? 'Goal' : 'Goal / stop milestone (optional)'}</span><textarea id="loops-launch-goal" rows="2" maxlength="1500" placeholder="What should the agent accomplish?">${esc(launchGoal)}</textarea></label>
       <label class="loops-field"><span>Driver</span><select id="loops-launch-driver">
         ${[['default', 'Use my Autopilot default'], ['agent', 'Goal prompter'], ['twin', '◈ Overseer Twin']].map(([v,l]) => `<option value="${v}" ${launchDriver === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select></label>

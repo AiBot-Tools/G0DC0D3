@@ -103,9 +103,13 @@ test('MCP honors read-only workspaces and cancellation waits for process exit', 
   const stopped = await fs.readFile(path.join(workspace, 'ticks.txt'), 'utf8');
   await delay(200);
   assert.equal(await fs.readFile(path.join(workspace, 'ticks.txt'), 'utf8'), stopped, 'No writes continue after cancellation resolves');
-  const incomplete = await probeMcpServer(server, process.platform === 'win32' ? 3000 : 600, { task });
+  // AppContainer startup counts against the probe deadline. Use the normal
+  // discovery budget on Windows so the fixture can reach the deliberately
+  // unanswered tools/list request even on a busy runner.
+  const incomplete = await probeMcpServer(server, process.platform === 'win32' ? undefined : 600, { task });
   assert.equal(incomplete.ok, false, 'An initialize response alone is not successful tool discovery');
-  assert.match(incomplete.error, /tools\/list/);
+  assert.equal(incomplete.serverInfo?.name, 'fixture', incomplete.error);
+  assert.match(incomplete.error, /Timed out waiting for MCP tools\/list response/);
 });
 
 test('scoped execution allows approved proxy traffic and blocks direct sockets and excluded destinations', { skip: !isSandboxSupportedPlatform() }, async t => {

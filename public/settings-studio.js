@@ -1865,11 +1865,9 @@ function syncUpdatePill(status) {
   if (st === 'ready') {
     pill.classList.remove('hidden');
     pill.classList.add('is-ready');
-    label.textContent = 'Update ready';
+    label.textContent = status.installerShown ? 'Finish in Finder' : 'Update ready';
     ver.textContent = tag;
-    pill.title = status.canAutoInstall
-      ? `Install ${tag}. G0DM0D3 may restart or open the verified installer.`
-      : `Click to open verified installer for ${tag}`;
+    pill.title = `Review update ${tag} in Settings`;
   } else if (st === 'downloading' || st === 'verifying') {
     pill.classList.remove('hidden');
     pill.classList.add('is-downloading');
@@ -1889,7 +1887,7 @@ function syncUpdatePill(status) {
 
 function renderUpdateStatus(status, errorMessage = '') {
   if (status) updateStatusCache = status;
-  syncUpdatePill(status);
+  syncUpdatePill(errorMessage ? null : status);
   const autoCheckEl = $('#updates-auto-check');
   const autoDownloadEl = $('#updates-auto-download');
   if (status?.prefs) {
@@ -1904,80 +1902,82 @@ function renderUpdateStatus(status, errorMessage = '') {
     verChip.textContent = 'v' + String(curVer).replace(/^v/i, '');
   }
   if (!box) return;
-  const errText = errorMessage || (status?.state === 'error' ? status.error : '');
-  if (errText) {
-    box.className = 'update-status-card is-error';
-    box.innerHTML = `<div class="update-status-head"><span class="update-status-badge is-error">Update check issue</span></div><p class="update-status-detail">${escapeHTML(errText)}</p>`;
-    if (summary) summary.textContent = errText;
-    return;
-  }
-  if (status?.localOnly) {
-    box.className = 'update-status-card hidden';
-    box.innerHTML = '';
-    if (summary) summary.textContent = 'Paused while Local-Only privacy mode is enabled.';
-    return;
-  }
-  if (!status || status.state === 'idle') {
-    box.className = 'update-status-card hidden';
-    box.innerHTML = '';
-    return;
-  }
-  const result = status.latest;
-  const pubDate = result?.publishedAt ? new Date(result.publishedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-  const safeReleaseUrl = typeof result?.releaseUrl === 'string' && /^https:\/\//i.test(result.releaseUrl) ? result.releaseUrl : 'https://github.com/elder-plinius/G0DC0D3/releases';
-  const safeSiteUrl = typeof result?.siteUrl === 'string' && /^https:\/\//i.test(result.siteUrl) ? result.siteUrl : 'https://godcode.gg';
+  const result = status?.latest;
   const tag = result?.tagName || (result?.latestVersion ? `v${result.latestVersion}` : '');
-  const notesBlock = result?.notesPreview ? `<pre class="update-notes-preview">${escapeHTML(result.notesPreview)}</pre>` : '';
-
-  if (status.state === 'downloading' || status.state === 'verifying') {
-    const pct = Math.max(0, Math.min(100, Number(status.progress?.percent) || 0));
-    const detail = status.state === 'verifying'
-      ? 'Verifying SHA-256 cryptographic checksum…'
-      : status.progress?.totalBytes
-        ? `${formatUpdateBytes(status.progress.bytesDownloaded)} / ${formatUpdateBytes(status.progress.totalBytes)} · ${pct}%`
-        : `${formatUpdateBytes(status.progress?.bytesDownloaded)} downloaded…`;
-    box.className = 'update-status-card is-available';
-    box.innerHTML = `<div class="update-status-head"><span class="update-status-badge is-available">${status.state === 'verifying' ? 'Verifying' : 'Downloading'}</span><strong>${escapeHTML(tag)}</strong></div><p class="update-status-detail">${escapeHTML(detail)}</p><progress class="update-progress-bar" max="100" value="${pct}"></progress>`;
-    if (summary) summary.textContent = status.state === 'verifying' ? `Verifying ${tag}…` : `Downloading ${tag} (${pct}%)…`;
-    return;
+  const paused = status?.localOnly;
+  const phase = paused ? 'paused' : errorMessage ? 'error' : updateInstallBusy ? 'installing' : status?.state || 'idle';
+  const check = $('#settings-check-updates');
+  const notes = $('#update-notes');
+  const download = $('#settings-download-update-btn');
+  const install = $('#settings-install-update-btn');
+  const bar = box.querySelector('progress');
+  const busy = ['checking', 'downloading', 'verifying', 'installing'].includes(phase);
+  check.disabled = paused || busy || updateCheckBusy;
+  check.textContent = phase === 'checking' ? 'Checking…' : 'Check for updates';
+  const available = phase === 'available' && result?.updateAvailable;
+  const canDownload = Boolean(result?.downloadAsset?.url && result?.checksumAsset?.url);
+  const ready = phase === 'ready';
+  const manual = status?.manualMacInstall;
+  const inFinder = manual && status.installerShown;
+  const progress = phase === 'downloading';
+  // Keep focus stable across polls. The full release body belongs on GitHub.
+  notes.classList.toggle('hidden', !(ready || available || phase === 'up_to_date' || phase === 'ahead' || (phase === 'error' && tag)));
+  notes.href = /^https:\/\//i.test(result?.releaseUrl || '') ? result.releaseUrl : 'https://github.com/elder-plinius/G0DC0D3/releases';
+  download.classList.toggle('hidden', !available || !canDownload);
+  download.disabled = updateDownloadBusy;
+  download.textContent = updateDownloadBusy ? 'Downloading…' : 'Download';
+  install.classList.toggle('hidden', !ready);
+  install.disabled = updateInstallBusy;
+  install.textContent = status?.canAutoInstall ? 'Install and restart' : manual ? 'Show in Finder' : 'Open installer';
+  bar.classList.toggle('hidden', !progress);
+  let title = '', detail = '';
+  if (paused) {
+    title = 'Updates paused';
+    detail = 'Update checks and downloads pause in Private and Local Only modes.';
+  } else if (phase === 'error') {
+    title = 'Update unavailable';
+    detail = errorMessage || status.error || 'Try checking again.';
+  } else if (progress) {
+    title = `Downloading ${tag}`;
+    const { bytesDownloaded, totalBytes, percent } = status.progress || {};
+    detail = formatUpdateBytes(bytesDownloaded);
+    if (totalBytes) {
+      bar.value = Math.max(0, Math.min(100, Number(percent) || 0));
+      detail += ` of ${formatUpdateBytes(totalBytes)} · ${Math.round(bar.value)}%`;
+    } else bar.removeAttribute('value');
+  } else if (phase === 'verifying') {
+    title = `Verifying ${tag}…`;
+  } else if (phase === 'installing') {
+    title = status.canAutoInstall ? `Installing ${tag}…` : manual ? 'Opening Finder…' : 'Opening installer…';
+    detail = 'Checking the downloaded file. This may take a moment.';
+  } else if (ready) {
+    title = inFinder ? `Finish installing ${tag} in Finder` : `${tag} is ready`;
+    const hint = inFinder ? 'Quit G0DM0D3. Drag the app to Applications, choose Replace, then reopen it from Applications.' :
+      manual ? 'This Mac build needs a manual install in Finder.' :
+      status.canAutoInstall ? 'Save your work before restarting.' : '';
+    detail = [status.stagedFile?.verifiedSha256 && 'SHA-256 verified.', hint].filter(Boolean).join(' ');
+  } else if (available) {
+    title = `${tag} is available`;
+    detail = !result.downloadAsset?.url ? 'No installer is available for this device.' :
+      !canDownload ? 'Download disabled. This release has no SHA-256 checksum.' :
+      result.downloadAsset.size ? formatUpdateBytes(result.downloadAsset.size) : '';
+  } else if (phase === 'ahead') {
+    title = 'Development build';
+    if (tag) detail = `Latest release ${tag}`;
+  } else if (phase === 'up_to_date') {
+    title = 'Up to date';
   }
-
-  if (status.state === 'ready' || status.state === 'installing') {
-    const verifiedBadge = status.stagedFile?.verifiedSha256 ? '<span class="update-status-date">SHA-256 verified</span>' : '';
-    const installLabel = status.state === 'installing'
-      ? 'Installing & restarting…'
-      : (status.canAutoInstall ? `Install ${tag} (may restart)` : `Open Installer (${status.stagedFile?.name || tag})`);
-    box.className = 'update-status-card is-available';
-    box.innerHTML = `<div class="update-status-head"><span class="update-status-badge is-current">Ready to install</span><strong>v${escapeHTML(curVer)} → ${escapeHTML(tag)}</strong>${verifiedBadge}</div>${notesBlock}<div class="update-links"><button type="button" class="button button-primary" id="settings-install-update-btn"${status.state === 'installing' ? ' disabled' : ''}>${escapeHTML(installLabel)}</button><a class="button button-secondary" href="${escapeHTML(safeReleaseUrl)}" target="_blank" rel="noopener noreferrer">Release notes</a></div>`;
-    $('#settings-install-update-btn')?.addEventListener('click', () => void installStagedUpdate());
-    if (summary) summary.textContent = `${tag} is downloaded and ready to apply.`;
-    return;
-  }
-
-  if (status.state === 'available' && result?.updateAvailable) {
-    box.className = 'update-status-card is-available';
-    const hasAsset = Boolean(result.downloadAsset?.url);
-    const hasChecksum = Boolean(result.checksumAsset?.url);
-    const primaryBtn = hasAsset && hasChecksum
-      ? `<button type="button" class="button button-primary" id="settings-download-update-btn">Download &amp; Verify ${escapeHTML(tag)}</button>`
-      : '';
-    box.innerHTML = `<div class="update-status-head"><span class="update-status-badge is-available">Update available</span><strong>v${escapeHTML(curVer)} → ${escapeHTML(tag)}</strong>${pubDate ? `<span class="update-status-date">Released ${escapeHTML(pubDate)}</span>` : ''}</div>${notesBlock}<div class="update-links">${primaryBtn}<a class="button button-secondary" href="${escapeHTML(safeReleaseUrl)}" target="_blank" rel="noopener noreferrer">Release notes</a><a class="button button-quiet" href="${escapeHTML(safeSiteUrl)}" target="_blank" rel="noopener noreferrer">godcode.gg</a></div>`;
-    $('#settings-download-update-btn')?.addEventListener('click', () => void downloadAvailableUpdate());
-    if (summary) summary.textContent = hasAsset && !hasChecksum
-      ? `Version ${result.latestVersion} is available, but no SHA-256 checksum was published. In-app download is disabled.`
-      : `Version ${result.latestVersion} is available (you are on v${curVer}).`;
-    return;
-  }
-
-  if (result) {
-    const isAhead = status.state === 'ahead' || result.status === 'ahead';
-    box.className = 'update-status-card is-current';
-    box.innerHTML = `<div class="update-status-head"><span class="update-status-badge is-current">${isAhead ? 'Development build' : 'Up to date'}</span><strong>v${escapeHTML(curVer)}</strong>${pubDate ? `<span class="update-status-date">Latest release: ${escapeHTML(tag)} (${escapeHTML(pubDate)})</span>` : ''}</div><div class="update-links"><a class="button button-quiet" href="${escapeHTML(safeReleaseUrl)}" target="_blank" rel="noopener noreferrer">GitHub Releases</a><a class="button button-quiet" href="${escapeHTML(safeSiteUrl)}" target="_blank" rel="noopener noreferrer">godcode.gg</a></div>`;
-    if (summary) summary.textContent = isAhead
-      ? `Running newer local build v${curVer} (latest public release: v${result.latestVersion}).`
-      : `You are running the latest release (v${curVer}).`;
-  }
+  box.classList.toggle('hidden', !title);
+  box.classList.toggle('is-ready', ready);
+  box.classList.toggle('is-error', phase === 'error');
+  if (summary.textContent !== title) summary.textContent = title;
+  const info = $('#update-detail');
+  if (info.textContent !== detail) info.textContent = detail;
 }
+
+$('#settings-download-update-btn').addEventListener('click', () => void downloadAvailableUpdate());
+$('#settings-install-update-btn').addEventListener('click', () => void installStagedUpdate());
+window.addEventListener('godmode:privacy-change', () => void pollUpdateStatus());
 
 async function pollUpdateStatus() {
   const seq = ++updatePollSeq;
@@ -1985,7 +1985,7 @@ async function pollUpdateStatus() {
     const status = await api('/api/updates/status');
     if (seq !== updatePollSeq) return status;
     renderUpdateStatus(status);
-    if (!document.hidden && (status.state === 'downloading' || status.state === 'verifying' || status.state === 'checking')) {
+    if (!document.hidden && ['downloading', 'verifying', 'checking', 'installing'].includes(status.state)) {
       clearTimeout(updatePollTimer);
       updatePollTimer = setTimeout(() => void pollUpdateStatus(), 1000);
     }
@@ -2019,40 +2019,45 @@ async function downloadAvailableUpdate() {
     toast(msg);
   } finally {
     updateDownloadBusy = false;
+    if (dlBtn) { dlBtn.disabled = false; dlBtn.textContent = 'Download'; }
   }
 }
 
 async function installStagedUpdate() {
-  if (updateInstallBusy) return;
+  if (updateInstallBusy || updateStatusCache?.state !== 'ready' || updateStatusCache.localOnly) return;
   updateInstallBusy = true;
-  const instBtn = $('#settings-install-update-btn');
-  const pillBtn = $('#update-ready-pill');
-  if (instBtn) instBtn.disabled = true;
-  if (pillBtn) pillBtn.disabled = true;
+  renderUpdateStatus(updateStatusCache);
+  let failure = '';
+  let restarting = false;
   try {
-    toast('Preparing verified update…');
+    const host = window.webkit?.messageHandlers?.appUpdater;
+    if (updateStatusCache.canAutoInstall && !host?.postMessage) throw new Error('Open the desktop app to install and restart.');
     const res = await api('/api/updates/install', { method: 'POST', body: '{}' });
     if (res?.mode === 'auto_relaunch') {
-      toast(`Installing v${res.version} & restarting G0DM0D3…`);
-      if (window.webkit?.messageHandlers?.appUpdater) {
-        setTimeout(() => {
-          window.webkit.messageHandlers.appUpdater.postMessage({ action: 'quitForUpdate' });
-        }, 250);
-      }
+      host.postMessage({ action: 'quitForUpdate' });
+      restarting = true;
+      // The native helper gives up after 15 seconds if the host does not exit.
+      setTimeout(() => {
+        updateInstallBusy = false;
+        renderUpdateStatus(updateStatusCache, 'The app did not restart. Save your work, quit G0DM0D3 and try again.');
+      }, 16000);
+      return;
+    }
+    if (res?.manualMacInstall) {
+      updateStatusCache = { ...updateStatusCache, manualMacInstall: true, installerShown: true, canAutoInstall: false };
+      toast('Finish installing in Finder. Quit G0DM0D3 before replacing it.');
     } else {
-      toast(res?.notice || `Opened verified installer for v${res?.version || ''}.`);
+      toast(res?.notice || `Opened the installer for v${res?.version || ''}.`);
     }
   } catch (error) {
-    const msg = error?.message || 'Could not install update.';
-    renderUpdateStatus(updateStatusCache, msg);
-    toast(msg);
-    if (!$('#settings-dialog')?.open) {
-      void openSettings('general').then(() => $('#settings-updates-card')?.scrollIntoView({ block: 'nearest' }));
-    }
+    failure = error?.message || 'Could not install update.';
+    toast(failure);
   } finally {
-    updateInstallBusy = false;
-    if (instBtn) instBtn.disabled = false;
-    if (pillBtn) pillBtn.disabled = false;
+    if (!restarting) {
+      updateInstallBusy = false;
+      const status = await pollUpdateStatus();
+      if (failure || !status) renderUpdateStatus(status || updateStatusCache, failure);
+    }
   }
 }
 
@@ -2066,16 +2071,15 @@ async function checkForUpdates({ openSettings: shouldOpenSettings = false, annou
   if (announce && !shouldOpenSettings) toast('Checking for updates…');
   const btn = $('#settings-check-updates');
   if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
-  const summary = $('#settings-update-summary');
-  if (summary) summary.textContent = 'Checking GitHub Releases (zero telemetry)…';
+  renderUpdateStatus({ ...updateStatusCache, state: 'checking' });
   try {
     const result = await api('/api/updates/check', { method: 'POST', body: '{}' });
     const status = result?.manager || await pollUpdateStatus();
-    if (status) renderUpdateStatus(status);
+    renderUpdateStatus(status || { state: result.status, latest: result });
     if (result.updateAvailable) {
       const tag = result.tagName || ('v' + result.latestVersion);
       if (status?.state === 'ready') {
-        toast(`Update ${tag} is ready — click Update in the header to install & relaunch.`);
+        toast(`${tag} is ready. ${status.canAutoInstall ? 'Install the update' : 'Open the installer'} from Settings.`);
       } else if (status?.state === 'downloading' || status?.state === 'verifying') {
         toast(`Update ${tag} found — downloading in background…`);
       } else {
@@ -2099,7 +2103,7 @@ async function checkForUpdates({ openSettings: shouldOpenSettings = false, annou
     return null;
   } finally {
     updateCheckBusy = false;
-    if (btn) { btn.disabled = false; btn.textContent = 'Check for updates'; }
+    if (btn) btn.disabled = Boolean(updateStatusCache?.localOnly || ['downloading', 'verifying', 'installing'].includes(updateStatusCache?.state));
   }
 }
 window.checkForUpdates = checkForUpdates;
@@ -2123,11 +2127,8 @@ $('#updates-auto-download')?.addEventListener('change', async (e) => {
   }
 });
 $('#update-ready-pill')?.addEventListener('click', () => {
-  if (updateStatusCache?.state === 'ready') {
-    void installStagedUpdate();
-  } else {
-    void openSettings('general').then(() => $('#settings-updates-card')?.scrollIntoView({ block: 'nearest' }));
-  }
+  // Review the required action before quitting the app or handing off to Finder.
+  void openSettings('general').then(() => $('#settings-updates-card')?.scrollIntoView({ block: 'nearest' }));
 });
 // Quietly sync background auto-update status after initial paint and periodically
 setTimeout(() => void pollUpdateStatus(), 2500);

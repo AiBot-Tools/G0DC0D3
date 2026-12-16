@@ -1547,37 +1547,35 @@ function newConversation({ keepPendingProject = false } = {}) {
   $('#composer-input')?.focus();
 }
 
+// Reserve every file's wrapper, then give short files their full share before
+// dividing the remaining space among long ones. Keep the original file order.
+function planFileAttachments(message) {
+  let remaining = state.attachmentLimits.messageChars - (message ? message.length + 2 : 0);
+  const blocks = composerFileAttachments.map((file, index) => {
+    const name = file.name.replace(/["<>]/g, '');
+    const info = file.meta.replace(/["<>]/g, '');
+    const header = `<attached_file name="${name}" info="${info}">\n`;
+    const footer = '\n</attached_file>';
+    remaining -= (index ? 2 : 0) + header.length + footer.length;
+    return { file, header, footer, length: file.content.length };
+  });
+  const sorted = [...blocks].sort((a,b) => a.length - b.length);
+  for (const [i, block] of sorted.entries()) {
+    block.length = Math.min(block.length, Math.max(0, Math.floor(remaining / (blocks.length - i))));
+    remaining -= block.length;
+  }
+  return blocks;
+}
+
 function composeOutgoingMessage(message) {
   if (!composerFileAttachments.length) return message;
-  const maxTotal = 495000;
-  const baseLen = message ? message.length + 2 : 0;
-  let budget = Math.max(0, maxTotal - baseLen);
-  const blocks = [];
-  for (const f of composerFileAttachments) {
-    const safeName = String(f.name || 'file').replace(/["<>]/g, '');
-    const safeMeta = f.meta ? String(f.meta).replace(/["<>]/g, '') : '';
-    const header = `<attached_file name="${safeName}"${safeMeta ? ` info="${safeMeta}"` : ''}>\n`;
-    const footer = '\n</attached_file>';
-    const sep = blocks.length ? 2 : 0;
-    const overhead = sep + header.length + footer.length;
-    if (budget <= overhead) break;
-    const rawContent = String(f.content || '').replace(/<\/attached_file>/gi, '<\\/attached_file>');
-    const avail = budget - overhead;
-    const truncTag = '\n[…truncated to fit message budget…]';
-    let body;
-    if (rawContent.length <= avail) {
-      body = rawContent;
-    } else if (avail > truncTag.length) {
-      body = rawContent.slice(0, avail - truncTag.length) + truncTag;
-    } else {
-      body = rawContent.slice(0, avail);
-    }
-    blocks.push(`${header}${body}${footer}`);
-    budget = Math.max(0, budget - overhead - body.length);
-  }
-  if (!blocks.length) return message;
-  const joined = blocks.join('\n\n');
-  return message ? `${message}\n\n${joined}` : joined;
+  const blocks = planFileAttachments(message).map(({file, header, length, footer}) => {
+    const marker = '\n[…excerpt: remaining file content not included…]';
+    const content = length === file.content.length ? file.content :
+      safeTextPrefix(file.content, Math.max(0, length - marker.length)) + marker;
+    return header + content + footer;
+  });
+  return [message, ...blocks].filter(Boolean).join('\n\n');
 }
 
 async function submitMessage(event) {
@@ -1626,7 +1624,7 @@ async function submitMessage(event) {
   }
   const taskId = selectedId, version = selectionVersion;
   const task = selectedData?.task;
-  const nextAttachments = composerAttachments.length ? composerAttachments.slice(0, 4) : null;
+  const nextAttachments = composerAttachments.length ? composerAttachments.slice() : null;
   const deliveryMode = $('#composer-delivery')?.value || 'queue';
   const sameAttachments = (a, b) => {
     const la = a || [], lb = b || [];
@@ -1764,7 +1762,7 @@ async function startConversation(raw, message = raw.trim()) {
           policy: RecoveryUI.policy(null),
           execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 },
           checks: [],
-          ...(composerAttachments.length ? { attachments: composerAttachments.slice(0, 4) } : {}),
+          ...(composerAttachments.length ? { attachments: composerAttachments.slice() } : {}),
         }),
       });
       createdId = task.id;
@@ -1783,7 +1781,7 @@ async function startConversation(raw, message = raw.trim()) {
       await refresh();
       return;
     }
-    const { task } = await api('/api/conversations', { method: 'POST', body: JSON.stringify({ objective: message, providerIds, ...newConversationDefaults(), answerRace:preferences.answerRace || null, ultraplinian: Boolean(preferences.answerRace), planMode, execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 }, ...(composerAttachments.length ? { attachments: composerAttachments.slice(0, 4) } : {}) }) });
+    const { task } = await api('/api/conversations', { method: 'POST', body: JSON.stringify({ objective: message, providerIds, ...newConversationDefaults(), answerRace:preferences.answerRace || null, ultraplinian: Boolean(preferences.answerRace), planMode, execution: { enabled: Boolean(state.executionAvailable && preferences.executionEnabled === true), network: false, timeoutMs: 30000 }, ...(composerAttachments.length ? { attachments: composerAttachments.slice() } : {}) }) });
     createdId = task.id;
     if (version === selectionVersion) draftPlanMode = false;
     if (attached && attached.mode === 'worktree') {
@@ -1833,15 +1831,23 @@ async function startConversation(raw, message = raw.trim()) {
 }
 
 function openModels() {
-  if (!selectedId && !liveProviders().length) {
+  if (!selectedId && !liveProviders().length && !state.veniceConnectionId) {
     return openSettings('models', { subtab: 'connections' });
   }
   return openModelPicker(selectedId, $('#composer-model'));
 }
+let veniceRefreshing = false;
 async function loadVeniceCatalog(force = false) {
+  if (force) {
+    if (veniceRefreshing) return;
+    veniceRefreshing = true;
+    renderVeniceCatalog();
+    if ($('#model-picker')?.open) renderModelPicker();
+  }
   try {
     veniceCatalog = await api('/api/providers/venice-models' + (force ? '?refresh=1' : ''));
-  } catch (error) { veniceCatalog = {...veniceCatalog, warning:error.message}; }
+  } catch (error) { veniceCatalog = {...veniceCatalog, connected:Boolean(state.veniceConnectionId), stale:true, warning:error.message}; }
+  finally { if (force) veniceRefreshing = false; }
   renderVeniceCatalog();
   if ($('#model-picker')?.open) renderModelPicker();
   if ($('#settings-dialog')?.open) renderModelSettings();
@@ -1854,9 +1860,12 @@ function renderVeniceCatalog() {
   const task = typeof settingsTask === 'function' ? settingsTask() : (settingsTaskId ? selectedData?.task : null);
   renderRaceOptions(task);
   const saved = task ? taskProviders(task) : newConversationProviders();
-  const primary = task?.providerId || saved[0];
+  const primary = task?.pendingProviders?.[0] || task?.providerId || saved[0];
   const backup = $('#venice-backup');
-  section.hidden = !veniceCatalog.connected || (task && task.workspaceKind !== 'conversation');
+  section.hidden = !veniceCatalog.connected;
+  $('#venice-backup-options').hidden = !catalogId(primary) || Boolean(task?.pendingProviders?.length);
+  $('#venice-refresh').disabled = veniceRefreshing || Boolean(state.privacy?.settings?.localOnly);
+  $('#venice-refresh').textContent = veniceRefreshing ? 'Refreshing…' : 'Refresh catalog';
   const backups = veniceCatalog.models.filter(m => m.id !== primary);
   const key = JSON.stringify(backups.map(m => [m.id,m.label]));
   if (settingsListContents.get(backup) !== key) {
@@ -1866,6 +1875,23 @@ function renderVeniceCatalog() {
   backup.value = backups.some(m => m.id === saved[1]) ? saved[1] : '';
   backup.disabled = routeBusy || !catalogId(primary) || Boolean(modelSelectionLock(task));
   setText('#venice-count', [veniceCatalog.models.length + ' models available', veniceCatalog.warning].filter(Boolean).join(' · '));
+  if (section.hidden || !$('#settings-dialog')?.open || modelsSubtab !== 'catalog') return;
+  const list = $('#venice-list');
+  const query = $('#unified-catalog-search').value.trim().toLowerCase();
+  const lock = modelSelectionLock(task);
+  const rows = selectableModels(task).filter(m => (catalogId(m.id) || m.catalogProvider === 'venice' || m.id === state.veniceConnectionId || m.id.startsWith('venice:')) && modelMatchesQuery(m, query));
+  const html = rows.map(m => {
+    const current = m.id === primary;
+    const reason = lock || modelEligibilityReason(m, task);
+    const label = m.label || m.model;
+    const detail = [m.model, ...modelMediaLabels(m), reason].filter(Boolean).join(' · ');
+    return `<div class="openrouter-row${current ? ' is-added' : ''}"><div class="openrouter-row-info"><strong>${escapeHTML(label)}</strong><small>${escapeHTML(detail)}</small></div>
+      <button type="button" class="button button-secondary openrouter-row-btn" data-venice-use="${escapeHTML(m.id)}" aria-label="${current ? 'Selected' : 'Use'} ${escapeHTML(label)}" ${current || reason || routeBusy ? 'disabled' : ''}>${current ? 'Selected' : 'Use'}</button></div>`;
+  }).join('') || '<p class="field-help">' + (query ? 'No matching Venice models.' : 'No Venice models available under the current settings.') + '</p>';
+  if (settingsListContents.get(list) !== html) {
+    list.innerHTML = html;
+    settingsListContents.set(list, html);
+  }
 }
 async function loadOpenRouterCatalog(force = false) {
   if (force) {

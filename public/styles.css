@@ -181,10 +181,13 @@ input[type="checkbox"] { appearance: auto; width: 18px; height: 18px; min-height
 .modal::backdrop { background: #080809b3; backdrop-filter: blur(5px); }
 .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .modal-header h2 { margin-top: 3px; font-size: 1.375rem; font-weight: 600; letter-spacing: -.025em; }
-.dialog-close { margin: -3px -5px 0 0; font-size: 1.5rem; font-weight: 300; line-height: 1; }
+.dialog-close, .modal-header > .icon-button[data-close], .modal-header > #setup-close { margin: 0; font-size: 1.5rem; font-weight: 300; line-height: 1; }
 .eyebrow { color: var(--muted); font-size: .75rem; font-weight: 500; }
 .modal-intro { margin: 12px 0 22px; color: var(--text-secondary); font-size: .875rem; line-height: 1.7; }
 .modal-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
+.modal-footer:has(> button):not(:has(> :not(button))) { justify-content: flex-end; gap: .6rem; flex-wrap: wrap; }
+#create-form > .modal-footer { position: sticky; bottom: 0; background: var(--panel-raised); padding-block: .75rem; box-shadow: 0 26px var(--panel-raised); z-index: 2; }
+#create-dialog { scroll-padding-bottom: 6rem; }
 .modal-footer > span { color: var(--muted); font-size: .8125rem; line-height: 1.6; }
 .modal .inline-error { margin: 14px 0 0; }
 .provider-fieldset { padding: 0; border: 0; margin: 20px 0 0; }

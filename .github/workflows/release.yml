@@ -266,7 +266,7 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Verify both Mac packages match the release channel and version
+      - name: Verify the release channel and updater filenames for every platform
         env:
           TAG: v${{ needs.preflight.outputs.version }}
           PRERELEASE: ${{ inputs.prerelease }}
@@ -298,7 +298,12 @@ jobs:
           MAC_SIGNING: ${{ needs.preflight.outputs.mac_signing }}
         run: |
           notes_file="$RUNNER_TEMP/release-notes.md"
-          sed 's/^          //' > "$notes_file" <<EOF
+          if [ "$MAC_SIGNING" = "adhoc" ]; then
+            printf '%s\n\n' 'Mac update requires one manual step. Once the installer opens, quit G0DM0D3, drag the new app to Applications, choose Replace and reopen it. If no window appears, download the matching Mac disk image below. This build is ad-hoc signed without Apple notarization.' > "$notes_file"
+          else
+            : > "$notes_file"
+          fi
+          sed 's/^          //' >> "$notes_file" <<EOF
           ## GODMODƎ ${TAG} (with GODCODƎ built in)
 
           Self-contained builds with Node.js 22 bundled — zero npm dependencies, zero telemetry.
@@ -326,9 +331,6 @@ jobs:
 
           extra=""
           if [ "$PRERELEASE" = "true" ]; then extra="--prerelease --latest=false"; fi
-          if [ "$MAC_SIGNING" = "adhoc" ]; then
-            printf '\n%s\n' '**macOS:** These apps are ad-hoc signed and have no Apple notarization. Install manually by opening the DMG and dragging G0DM0D3 to Applications.' >> "$notes_file"
-          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "ERROR: Release $TAG already exists. Published release assets are immutable; publish a new version." >&2
             exit 1

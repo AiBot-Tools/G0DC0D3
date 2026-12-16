@@ -103,40 +103,44 @@ document.body.insertAdjacentHTML('beforeend', `<dialog id="settings-dialog" clas
       </div>
 
       <div class="settings-card" id="settings-updates-card">
-        <div class="settings-card-head">
-          <h4>Software Updates</h4>
-          <p>Automatic, SHA-256 verified updates from official GitHub Releases — zero telemetry, paused automatically in Local-Only mode.</p>
-        </div>
-        <div class="setting-row">
+        <div class="setting-row update-version">
           <div>
-            <h3>Installed version <span class="meta-chip" id="settings-app-version">v0.4.4</span></h3>
-            <p id="settings-update-summary">Checks GitHub Releases automatically on launch and every 6 hours.</p>
+            <h4>Software updates</h4>
+            <p>Installed <span id="settings-app-version">v0.4.5</span></p>
           </div>
           <button type="button" class="button button-secondary" id="settings-check-updates">Check for updates</button>
         </div>
+        <div id="settings-update-result" class="update-status-card hidden" role="status" aria-live="polite">
+          <div class="update-copy">
+            <strong id="settings-update-summary"></strong>
+            <p id="update-detail"></p>
+            <progress class="update-progress-bar hidden" aria-label="Download progress" max="100"></progress>
+          </div>
+          <div class="update-links">
+            <a class="button button-quiet" id="update-notes" target="_blank" rel="noopener noreferrer">Release notes</a>
+            <button type="button" class="button button-primary hidden" id="settings-download-update-btn">Download</button>
+            <button type="button" class="button button-primary hidden" id="settings-install-update-btn">Install update</button>
+          </div>
+        </div>
         <div class="setting-row">
-          <label for="updates-auto-check">Automatically check for updates<small>Periodically check official GitHub Releases using ETag caching (zero telemetry; disabled in Local-Only mode).</small></label>
+          <label for="updates-auto-check">Check automatically<small>Check GitHub for updates at launch and every six hours.</small></label>
           <input type="checkbox" role="switch" class="toggle" id="updates-auto-check" checked>
         </div>
         <div class="setting-row">
-          <label for="updates-auto-download">Download updates automatically<small>Stage and SHA-256 verify new releases in the background so you can update with one click on restart.</small></label>
+          <label for="updates-auto-download">Download automatically<small>Download and verify updates in the background. You choose when to install.</small></label>
           <input type="checkbox" role="switch" class="toggle" id="updates-auto-download" checked>
         </div>
-        <div id="settings-update-result" class="update-status-card hidden" role="status" aria-live="polite"></div>
       </div>
 
       <div id="settings-section-notifications" class="settings-subsection">
         <div class="settings-card">
-          <div class="settings-card-head">
-            <h4>Sounds &amp; Notifications</h4>
-            <p>Optional local chimes, desktop banners, and Do Not Disturb — 100% local on this device.</p>
+          <div class="settings-card-head alert-heading">
+            <h4>Sounds &amp; notifications</h4>
+            <button type="button" class="button button-secondary settings-test-chime" id="alerts-test-all">Test alert</button>
           </div>
           <div class="setting-row">
-            <label for="alerts-muted">Mute all sounds &amp; notifications (Do Not Disturb)<small>Silence every chime, banner, and Dock bounce without losing your settings. Shortcut: <code>/mute</code>.</small></label>
-            <div class="setting-row-controls">
-              <button type="button" class="button button-secondary settings-test-chime" id="alerts-test-all">Test alert</button>
-              <input type="checkbox" role="switch" class="toggle" id="alerts-muted" data-alert-bool="muted">
-            </div>
+            <label for="alerts-muted">Do Not Disturb<small>Mute sounds, banners and Dock bounces. Toggle with <code>/mute</code>.</small></label>
+            <input type="checkbox" role="switch" class="toggle" id="alerts-muted" data-alert-bool="muted">
           </div>
           <div class="setting-row">
             <label for="alerts-sounds-enabled">Enable sound effects<small>Play distinct audio cues for completions, approvals, errors, crons, and Conclave runs.</small></label>
@@ -1730,16 +1734,17 @@ async function loadMemorySettings(queryOverride) {
     ];
 
     const selectedCount = memoryUiState.selectedIds.size;
+    const emptyLibrary = !filterKey && !stats.total && !memories.length;
     const commandHeader = `
       ${res.recallStatus?.state === 'degraded' ? '<p class="field-help" role="status">Some memory recall is temporarily unavailable. The last response may have used incomplete context.</p>' : ''}
       ${res.recallStatus?.state === 'indexing' ? '<p class="field-help" role="status">Updating conversation recall in the background. Older chats may take a moment to appear.</p>' : ''}
       <div class="mem-cc-strip">
-        <div class="mem-cc-chips" role="group" aria-label="Filter by memory category">
+        <div class="mem-cc-chips${emptyLibrary ? ' hidden' : ''}" role="group" aria-label="Filter by memory category">
           ${kindDefs.map(([k, label, cnt]) => `<button type="button" class="mem-chip-btn ${memoryUiState.kind === k && memoryUiState.status === 'all' ? 'is-active' : ''}" data-mem-filter-kind="${k}">${escapeHTML(label)} <span>${cnt}</span></button>`).join('')}
           <button type="button" class="mem-chip-btn ${memoryUiState.status === 'pinned' ? 'is-active' : ''}" data-mem-filter-status="pinned">★ Pinned <span>${stats.pinnedCount || 0}</span></button>
           <button type="button" class="mem-chip-btn ${memoryUiState.status === 'muted' ? 'is-active' : ''}" data-mem-filter-status="muted">Muted <span>${stats.mutedCount || 0}</span></button>
         </div>
-        <div class="mem-cc-meta-row">
+        <div class="mem-cc-meta-row${emptyLibrary ? ' hidden' : ''}">
           <select class="mem-scope-select" id="mem-cc-scope-filter" aria-label="Filter by scope">
             <option value="all" ${memoryUiState.scope === 'all' ? 'selected' : ''}>All scopes (${stats.total})</option>
             ${scopes.map(s => `<option value="${escapeHTML(s.scope)}" ${memoryUiState.scope === s.scope ? 'selected' : ''}>${escapeHTML(s.label)} (${s.count})</option>`).join('')}
@@ -1748,7 +1753,7 @@ async function loadMemorySettings(queryOverride) {
           ${q ? '<button type="button" class="button button-quiet" data-clear-memory-search>Clear search</button>' : ''}
         </div>
         <details class="mem-cc-disclosure">
-          <summary>Preview memory format &amp; capture guardrails</summary>
+          <summary>Memory preview &amp; automatic saving</summary>
           <div class="mem-cc-drawer">
             <div class="mem-cc-block">
               <strong>Example memory block</strong>
@@ -1789,7 +1794,7 @@ async function loadMemorySettings(queryOverride) {
     ` : '';
 
     const cardsHtml = !memories.length
-      ? `<p class="field-help">${q || memoryUiState.kind !== 'all' || memoryUiState.status !== 'all' ? 'No matching memories for this filter.' : 'No saved memories yet. Use /remember &lt;note&gt; or Add memory below.'}</p>`
+      ? `<p class="field-help">${filterKey ? 'No memories match these filters.' : 'No saved memories yet.'}</p>`
       : memories.map(mem => {
           const isProject = typeof mem.scope === 'string' && mem.scope.startsWith('project:');
           const scopeText = isProject ? `Project · ${mem.scope.slice('project:'.length).split(/[\\/]/).filter(Boolean).at(-1) || 'workspace'}` : 'Global';
@@ -2366,6 +2371,7 @@ $('#unified-catalog-pills')?.addEventListener('click', event => {
 });
 $('#unified-catalog-search')?.addEventListener('input', event => {
   const q = event.target.value || '';
+  renderVeniceCatalog();
   for (const p of CATALOG_PROVIDERS) {
     if (!p.filterId) continue;
     const input = $(`#${p.filterId}`);
@@ -2391,6 +2397,7 @@ function selectModelsSubtab(subtab) {
     el.classList.toggle('model-subtab-hidden', el.dataset.modelSubtab !== modelsSubtab);
   });
   if (modelsSubtab === 'connections') refreshAcpStatus();
+  else renderVeniceCatalog();
   syncUnifiedCatalogBar();
   let emptyEl = $('#models-catalog-empty');
   if (modelsSubtab === 'catalog') {

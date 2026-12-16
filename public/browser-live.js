@@ -101,8 +101,8 @@
         <canvas id="browser-live-canvas" class="bl-canvas" aria-label="Live agent browser viewport"></canvas>
         <div class="bl-empty" id="bl-empty">
           <div class="bl-empty-icon" aria-hidden="true">◎</div>
-          <strong>No active browser session</strong>
-          <p>Ask an agent to open a URL or test a local app (e.g. <code>go to http://localhost:3000</code>). Frames stream live right here—or click <strong>Pop Out</strong> anytime to watch in a real window.</p>
+          <strong>Browser preview</strong>
+          <p>Ask the agent to open a page or test a local app. You’ll see it here.</p>
           <div class="bl-empty-actions">
             <button type="button" class="button button-secondary" id="bl-empty-mode-btn">Enable Visible Window by Default</button>
           </div>
@@ -278,8 +278,8 @@
       sub.textContent = active && statusData?.title
         ? statusData.title
         : visibleWin
-          ? 'Non-headless isolated Chromium window'
-          : 'Headless CDP screencast · ephemeral profile';
+          ? 'Separate browser window'
+          : 'Isolated browser';
     }
 
     const urlEl = document.getElementById('bl-url-text');
@@ -305,8 +305,8 @@
     if (emptyModeBtn) {
       emptyModeBtn.disabled = modeBusy;
       emptyModeBtn.textContent = browserSettings?.visibleWindow
-        ? 'Visible Window Default: ON (Switch to Headless)'
-        : 'Enable Visible Window by Default';
+        ? 'Open in this panel by default'
+        : 'Open in a separate window by default';
     }
     const returnHeadlessBtn = document.getElementById('bl-return-headless');
     if (returnHeadlessBtn) {
@@ -350,7 +350,14 @@
     const emptyEl = document.getElementById('bl-empty');
     const canvas = document.getElementById('browser-live-canvas');
     const showCanvas = active && Boolean(currentImg || statusData?.hasFrame);
-    if (emptyEl) emptyEl.classList.toggle('hidden', showCanvas);
+    if (emptyEl) {
+      emptyEl.classList.toggle('hidden', showCanvas);
+      if (!showCanvas) {
+        emptyEl.querySelector('strong').textContent = active ? 'Loading preview…' : 'Browser preview';
+        emptyEl.querySelector('p').hidden = active;
+      }
+    }
+    dockEl().querySelector('.bl-url-bar').classList.toggle('hidden', !active);
     if (canvas) canvas.classList.toggle('hidden', !showCanvas);
 
     renderConsole();
@@ -373,6 +380,7 @@
   function renderRibbon() {
     const el = document.getElementById('bl-ribbon');
     if (!el) return;
+    el.classList.toggle('hidden', !recentActions.length && !statusData?.active);
     if (!recentActions.length) {
       el.innerHTML = '<span class="bl-ribbon-empty">Waiting for agent browser actions…</span>';
       return;

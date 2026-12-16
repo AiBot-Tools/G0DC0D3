@@ -267,6 +267,8 @@
     if (!taskId) {
       el('count').textContent = 'Local harnesses';
       const attach = el('attach');
+      el('hint').hidden = true;
+      el('inventory').before(el('folder'), attach);
       view.updateProject = () => {
         const project = pendingProject;
         el('folder').textContent = project

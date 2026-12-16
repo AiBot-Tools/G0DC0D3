@@ -19,7 +19,7 @@ import { PERMISSION_PRESETS } from './permissions.mjs';
 import { COMPACTION_KEEP_TAIL_EVENTS, computeCompactionWatermark, distillSemanticSummary, extractDeterministicHighlights, mergeAnchoredSemantic } from './compaction.mjs';
 import { defaultPolicy, normalizeEffort, formatTranscript } from './context-builder.mjs';
 import { checkProviderPrivacyAllowed } from './privacy.mjs';
-import { active, terminal, reconcileTodosForStatus, fault, taskSnapshot, validateAttachments, messageCharLimit, validateMessage, checkMessageLimit, withFollowups, copyWorkspaceSafely } from './runtime-helpers.mjs';
+import { active, terminal, reconcileTodosForStatus, fault, taskSnapshot, validateAttachments, assertClipSupport, messageCharLimit, validateMessage, checkMessageLimit, withFollowups, copyWorkspaceSafely } from './runtime-helpers.mjs';
 
 function attachmentsDigest(attachments) {
   if (!Array.isArray(attachments) || !attachments.length) return '';
@@ -607,6 +607,12 @@ export class RuntimeLifecycleMixin {
       if (this.store.hasRemovedMessage(id, messageId)) throw fault('MESSAGE_REMOVED', 'This message was removed. Send it again with a new message ID.');
     }
 
+    if (validAttachments.length) assertClipSupport(validAttachments, this.selectedProvider(task.pendingProviders?.[0] || task.providerId, task.workspaceKind), task.answerRace);
+    if (mode === 'steer' && validAttachments.length && task.pendingMessages?.length) {
+      // Steer messages can be coalesced into one provider request.
+      validateAttachments([...task.pendingMessages.flatMap(m => m.attachments || []), ...validAttachments]);
+    }
+
     // Parallel sidecar interjection: runs concurrently in the same thread without interrupting the main agent!
     if (mode === 'parallel' && (isRunning || this.crew.busy(id))) {
       if (task.status === 'cancelled' || (isRunning && terminal.has(task.status))) {
@@ -976,6 +982,7 @@ export class RuntimeLifecycleMixin {
     // Reject a contract that cannot fit before persisting or dispatching it (auto-compacting long histories first!).
     const followupProvider = this.selectedProvider(proposed.providerId, proposed.workspaceKind);
     if (!followupProvider) throw fault('PROVIDER_UNAVAILABLE', 'Connect at least one live model in Settings → Models to continue this conversation.');
+    assertClipSupport(validAttachments, followupProvider, proposed.answerRace);
     const validateFollowupCtx = cand => this._buildDispatchContext(id, { task: { ...cand, status: 'running', epoch: cand.epoch + 1, version: task.version + 2, eventSeq: task.eventSeq + 2 }, snapshot, provider: followupProvider });
     try {
       validateFollowupCtx(proposed);

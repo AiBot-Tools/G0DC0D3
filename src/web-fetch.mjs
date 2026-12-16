@@ -668,6 +668,7 @@ export function extractPdfText(buffer, maxChars = 48000) {
   const MAX_TOTAL_DECOMPRESSED = 8 * 1024 * 1024;
   let totalDecompressed = 0;
   let streamCount = 0;
+  let extractedChars = 0;
   let pos = 0;
   while (pos < latin.length && streamCount < 200 && totalDecompressed < MAX_TOTAL_DECOMPRESSED) {
     const start = latin.indexOf('stream', pos);
@@ -684,7 +685,7 @@ export function extractPdfText(buffer, maxChars = 48000) {
     pos = end + 9;
     streamCount += 1;
     const rawSlice = latin.slice(bodyStart, bodyEnd);
-    const rawStream = Buffer.from(rawSlice, 'latin1');
+    const rawStream = buf.subarray(bodyStart, bodyEnd);
     let decoded = null;
     try {
       const inflated = zlib.inflateSync(rawStream, { maxOutputLength: MAX_DECOMPRESSED_STREAM });
@@ -712,13 +713,13 @@ export function extractPdfText(buffer, maxChars = 48000) {
     }
     if (decoded && (decoded.includes('Tj') || decoded.includes('TJ'))) {
       const txt = extractTextOps(decoded).replace(/[^\x09\x0a\x0d\x20-\x7e\u00a0-\u024f]/g, ' ').replace(/[ \t]+/g, ' ').trim();
-      if (txt) pieces.push(txt);
+      if (txt) { pieces.push(txt); extractedChars += txt.length; }
     }
-    if (pieces.join('\n').length > maxChars * 1.5) break;
+    if (extractedChars > maxChars) break;
   }
 
   let text = pieces.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
-  const truncated = text.length > maxChars;
+  const truncated = text.length > maxChars || ((streamCount >= 200 || totalDecompressed >= MAX_TOTAL_DECOMPRESSED) && latin.indexOf('stream', pos) !== -1);
   if (truncated) text = text.slice(0, maxChars);
   return { ok: true, pages, text, truncated };
 }

@@ -161,7 +161,7 @@
     const title = task?.title || 'this conversation';
     const targetEl = $('#autopilot-dialog-target');
     if (targetEl) {
-      targetEl.textContent = `Start a new time and turn allowance for "${title}", stopping early when your milestone is met. Use Pause / Resume in Loops to keep the current allowance.`;
+      targetEl.textContent = `Start a new run for “${title}” with fresh time and turn limits. To keep your current limits, resume in Loops.`;
     }
     const apSettings = state?.autopilotSettings || {};
     const durationMinutes = Math.min(1440, Math.max(1, Number(overrides.durationMinutes ?? ap?.durationMinutes ?? apSettings.defaultDurationMinutes ?? 30)));

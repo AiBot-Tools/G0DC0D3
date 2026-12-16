@@ -22,10 +22,19 @@ export function macSigningMode(policy, hasCertificate, hasNotary) {
 export function verifyPublishAssets({ tag, prerelease, signing, files }) {
   if (!['developer-id', 'adhoc'].includes(signing)) throw new Error('Missing macOS signing result.');
   validateReleasePolicy({ tag, prerelease, allowUnsignedMac: signing === 'adhoc' });
-  const images = files.filter(name => name.endsWith('.dmg'));
-  if (images.length !== 2 || !['arm64', 'x64'].every(arch => images.includes(`G0DM0D3-${tag.slice(1)}-macos-${arch}.dmg`))) {
-    throw new Error('Expected exactly one macOS disk image for each architecture at the release version.');
-  }
+  const version = tag.slice(1);
+  const expected = [
+    `G0DM0D3-${version}-windows-x64.zip`,
+    ...['arm64', 'x64'].flatMap(arch => [
+      `G0DM0D3-${version}-macos-${arch}.dmg`,
+      `g0dm0d3-${version}-linux-${arch}.tar.gz`,
+      `g0dm0d3_${version}_${arch === 'x64' ? 'amd64' : arch}.deb`,
+    ]),
+  ];
+  const missing = expected.filter(name => !files.includes(name));
+  const extra = files.filter(name => !expected.includes(name));
+  if (missing.length || extra.length || files.length !== expected.length)
+    throw new Error(`Release assets do not match ${tag}. Missing [${missing.join(', ')}]. Unexpected [${extra.join(', ')}].`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -45,7 +45,8 @@ import { classifyBoundaryError, resolveTaskTargetRoot } from './workspace-grants
 import { resolveWorkflow, listWorkflows, WORKFLOW_NAMES } from './workflows.mjs';
 import { PERMISSION_PRESETS } from './permissions.mjs';
 import { createPreviewRegistry } from './preview.mjs';
-import { extractPdfText } from './web-fetch.mjs';
+import { Worker } from 'node:worker_threads';
+import { attachmentLimits, hasClips, messageBytes } from './attachment-limits.mjs';
 import { promptNeedsLiveTools } from './ultra-router.mjs';
 import { loadDotEnv } from './env-loader.mjs';
 import { handleNorthStarRoutes } from './routes/northstar.mjs';
@@ -173,8 +174,16 @@ function outcomeFor(task,runtime) {
   }
   return taskOutcome(task);
 }
+// The UI shows clip names. Do not echo full recordings on every task refresh.
+function displayMedia(items) {
+  return items.map(a => /^(audio|video)\//.test(a.mediaType) ? {name:a.name, mediaType:a.mediaType} : a);
+}
 function publicTask(task,runtime) {
   const {initialSnapshot,approvedOnceCall,recentToolCalls,...rest} = task;
+  if (hasClips(rest.attachments)) rest.attachments = displayMedia(rest.attachments);
+  for (const field of ['pendingMessages','deferredMessages']) {
+    if (rest[field]?.length) rest[field] = rest[field].map(m => hasClips(m.attachments) ? {...m,attachments:displayMedia(m.attachments)} : m);
+  }
   const draining = !['running','recovering','verifying'].includes(task.status)&&Boolean(runtime?.runs.has(task.id)||runtime?.broker.locks.has(task.id));
   const liveRun = Boolean(runtime?.runs.has(task.id));
   const statusView = deriveTaskStatusView(task, {
@@ -207,18 +216,64 @@ function send(res,status,value) {
   res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
   res.end(JSON.stringify(value));
 }
+async function readBytes(req, maxBytes) {
+  const declared = Number(req.headers['content-length']);
+  const tooLarge = () => Object.assign(new Error('Request body too large'), { status: 413 });
+  if (declared > maxBytes) throw tooLarge();
+  const data = req.headers['content-type']?.startsWith('application/pdf') && Number.isSafeInteger(declared) && declared >= 0 ? Buffer.alloc(declared) : null;
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (size + buf.length > (data?.length ?? maxBytes)) throw tooLarge();
+    if (data) buf.copy(data, size);
+    else chunks.push(buf);
+    size += buf.length;
+  }
+  if (data && size !== data.length) throw Object.assign(new Error('Incomplete request body'), { status: 400 });
+  return data || Buffer.concat(chunks, size);
+}
+
+async function extractAttachment(req) {
+  const maxBytes = attachmentLimits.mediaMB * 1024 * 1024;
+  let raw, name = 'document.pdf';
+  if (req.headers['content-type']?.split(';')[0].trim() === 'application/pdf') {
+    raw = await readBytes(req, maxBytes);
+  } else {
+    // Older WebViews send JSON. Keep their bounded transport for compatibility.
+    const body = await readBody(req, 28 * 1024 * 1024);
+    if (typeof body.dataBase64 !== 'string' || !body.dataBase64.trim()) throw Object.assign(new Error('Provide base64 file data.'), { status: 400 });
+    raw = Buffer.from(body.dataBase64, 'base64');
+    name = String(body.name || name).slice(0, 120);
+    if (raw.length > 20 * 1024 * 1024) throw Object.assign(new Error('Send larger PDFs as application/pdf.'), { status: 413, code: 'ATTACHMENT_TOO_LARGE' });
+  }
+  // Transfer ownership so the chat server stays responsive during extraction.
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./pdf-attachment-worker.mjs', import.meta.url), {
+      workerData: raw, transferList: raw.buffer.byteLength === raw.length ? [raw.buffer] : [],
+      execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 384 },
+    });
+    const timer = setTimeout(() => {
+      reject(Object.assign(new Error('PDF extraction timed out. Try a smaller page range.'), { status: 408 }));
+      void worker.terminate();
+    }, 30000);
+    let received = false;
+    worker.once('message', result => {
+      received = true;
+      if (result.error) reject(Object.assign(new Error(result.error), { status: 400, code: result.code }));
+      else resolve({ ...result, name });
+    });
+    worker.once('error', reject);
+    worker.once('exit', () => {
+      clearTimeout(timer);
+      if (!received) reject(new Error('PDF extraction stopped unexpectedly.'));
+    });
+  });
+}
+
 async function readBody(req, maxBytes = 65536) {
   if(!req.headers['content-type']?.startsWith('application/json')) throw Object.assign(new Error('Use application/json'),{status:415});
-  const declaredLen = Number(req.headers['content-length']);
-  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) throw Object.assign(new Error('Request body too large'), { status: 413 });
-  const chunks=[]; let size=0;
-  for await(const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size+=buf.byteLength;
-    if(size>maxBytes)throw Object.assign(new Error('Request body too large'),{status:413});
-    chunks.push(buf);
-  }
-  const text = Buffer.concat(chunks, size).toString('utf8');
+  const text = (await readBytes(req, maxBytes)).toString('utf8');
   try {const value=JSON.parse(text||'{}');if(!value||typeof value!=='object'||Array.isArray(value))throw new Error();return value;}
   catch {throw Object.assign(new Error('Expected a JSON object'),{status:400});}
 }
@@ -231,6 +286,7 @@ async function readOptionalBody(req, maxBytes = 65536) {
 }
 
 export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(projectDir,'.g0dc0d3'),providers,evaluator=evaluateTask,auth=true,keychain,fetchCatalog,fetchOpenRouterCatalog,fetchProviderCatalog,fetchLocal,cliDiscovery={},importHomeDir,overwatchHomeDir,startScheduler=true,schedulerTickMs=15000}={}) {
+  let extractingPdf = false;
   dataDir=path.resolve(dataDir);
   const configuredProviders = !providers;
   providers ||= new Map([...createScriptedProviders(),...environmentProviders()]);
@@ -370,7 +426,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
       if(url.pathname.startsWith('/api/') && !session.accepts(req))return send(res,401,{error:'Open the private launch link printed by this runtime, or use the native app.',code:'SESSION_REQUIRED'});
       const handoff = url.pathname.match(/^\/api\/conversations\/([^/]+)\/(repository|build-intent)$/);
       if (handoff && req.method === 'POST') {
-        const [, id, action] = handoff, body = await readBody(req, 4 * 1024 * 1024);
+        const [, id, action] = handoff, body = await readBody(req, action === 'repository' ? 4 * 1024 * 1024 : messageBytes);
         if (action === 'repository') return send(res, 200, await worktrees.attach(id, body.repository));
         const task = worktrees.buildIntent(id, body.message, body.messageId);
         return send(res, 200, { task: publicTask(task, runtime) });
@@ -390,7 +446,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         if(req.method==='GET' && action==='file') return send(res,200,await worktrees.file(id,url.searchParams.get('path')));
         if(req.method==='GET' && action==='progress') return send(res,200,worktrees.progress(id,url.searchParams.get('after')));
         if(req.method==='POST' && (action==='build-preview' || action==='build')) {
-          const body = await readBody(req, 4 * 1024 * 1024);
+          const body = await readBody(req, messageBytes);
           await loadSelected(body.providerIds);
           return send(res,200,await (action==='build' ? worktrees.build(id,body) : worktrees.preview(id,body)));
         }
@@ -601,7 +657,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
             promptCommandRevision:promptCommands.revision,
             veniceConnectionId:[...providers.values()].find(provider=>provider.baseUrl===veniceEndpoint && provider.available && !provider.closed)?.id || null,
             openrouterConnectionId:[...providers.values()].find(provider=>provider.baseUrl==='https://openrouter.ai/api/v1' && provider.available && !provider.closed)?.id || null,
-            connectedApiProviders,
+            attachmentLimits, connectedApiProviders,
             localProviders:localProviderList,
             tasks:(runtime.store.listTaskSummaries?.() || runtime.listTasks()).filter(task=>!task.crewMember).map(task=>taskSummary(task,runtime)),providers:[...providers.values()].map(provider=>({id:provider.id,label:provider.label,model:provider.model||null,kind:provider.kind,available:provider.available??true,accounting:provider.accounting,tier:provider.tier||'standard',zdr:classifyProviderZdr(provider),meta:classifyModel(provider,{catalog:modelCatalog,learning})})),
             fixtures:fixtures.map(({id,title,description,objective})=>({id,title,description,objective})),scenarios:scriptedScenarios,benchmark,version:APP_VERSION,commit:APP_COMMIT,hostPlatform:process.platform,capabilities,limitations,personas:PERSONAS,tools:TOOLS.map(({name,description,parameters,result})=>({name,description,parameters,resultSchema:result})),executionAvailable:isSandboxSupportedPlatform(),sessionProtected:auth,workflows:listWorkflows(),permissions:runtime.getGlobalPermissions(),savedDirectories:runtime.getSavedDirectories(),privacy:runtime.getPrivacy(),overseer:runtime.getOverseer(),overwatch:runtime.getOverwatch(),advisor:runtime.getAdvisor(),router:runtime.getRouterSettings(),hypertuner:runtime.getHyperTuner(),schedulesSummary:runtime.getSchedulesSummary(),dreamsSummary,northstarSummary,twinState,autopilotSummary,autopilotSettings:autopilot.getSettings(),modelGroups:runtime.getModelGroups({sortBy,catalog:modelCatalog}),sortModes:MODEL_SORT_MODES,catalogMeta,modelBrands:MODEL_BRANDS
@@ -689,16 +745,13 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         return;
       }
       if(req.method==='POST' && url.pathname==='/api/attachments/extract') {
-        // 20 MiB decoded PDF plus base64 expansion and the JSON envelope.
-        const body=await readBody(req, 28 * 1024 * 1024);
-        if(typeof body.dataBase64!=='string'||!body.dataBase64.trim())throw Object.assign(new Error('Provide base64 file data.'),{status:400,code:'INVALID_ATTACHMENT'});
-        const raw=Buffer.from(body.dataBase64,'base64');
-        if(raw.length > 20 * 1024 * 1024) throw Object.assign(new Error('PDF exceeds the 20 MB attachment limit.'),{status:413,code:'ATTACHMENT_TOO_LARGE'});
-        const extracted=extractPdfText(raw, 400000);
-        return send(res,200,{...extracted,name:String(body.name||'document.pdf').slice(0,120)});
+        if (extractingPdf) return send(res, 429, { error: 'Another PDF is being read. Try again when it finishes.' });
+        extractingPdf = true;
+        try { return send(res, 200, await extractAttachment(req)); }
+        finally { extractingPdf = false; }
       }
       if(req.method==='POST' && url.pathname==='/api/conversations') {
-        const body=await readBody(req, 12 * 1024 * 1024);
+        const body=await readBody(req, messageBytes);
         const workflowName = body.workflow || null;
         if(body.workflow) {
           const preset=resolveWorkflow(body.workflow);
@@ -708,7 +761,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           delete body.workflow;
         }
         const routerSettings = runtime.getRouterSettings();
-        const useAutoRouter = !body.answerRace && (routerSettings.mode === 'auto_route' || routerSettings.mode === 'auto_arena');
+        const useAutoRouter = !hasClips(body.attachments) && !body.answerRace && (routerSettings.mode === 'auto_route' || routerSettings.mode === 'auto_arena');
         let routingReceipt = null;
         if (useAutoRouter && typeof body.objective === 'string' && body.objective.trim()) {
           await catalog.list().catch(() => {});
@@ -779,7 +832,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
         return send(res,201,{task:publicTask(runtime.getTask(task.id),runtime)});
       }
       if(req.method==='POST' && url.pathname==='/api/tasks') {
-        const body=await readBody(req, 12 * 1024 * 1024);
+        const body=await readBody(req, messageBytes);
         const workflowName=body.workflow||null;
         if(body.workflow) {
           const preset=resolveWorkflow(body.workflow);
@@ -1458,14 +1511,14 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res, 200, await runtime.getVisualizerTelemetry(id));
         }
         if(req.method==='POST'&&action==='message') {
-          const body=await readBody(req, 12 * 1024 * 1024);
+          const body=await readBody(req, messageBytes);
           if(Object.keys(body).some(key=>!['message','messageId','mode','attachments'].includes(key)))throw Object.assign(new Error('Only message, messageId, mode and attachments are accepted in a follow-up request'),{status:400});
           const result=await runtime.submitMessage(id,body.message,body.messageId,body.mode,body.attachments);
           if(result.start)run(id);
           return send(res,result.queued||result.parallel?202:200,{task:publicTask(runtime.getTask(id),runtime),queued:Boolean(result.queued),parallel:Boolean(result.parallel),preempted:Boolean(result.preempted),workerId:result.workerId||null,duplicate:Boolean(result.duplicate)});
         }
         if(req.method==='PATCH'&&action==='message') {
-          const body=await readBody(req, 4 * 1024 * 1024);
+          const body=await readBody(req, 24 * 1024 * 1024);
           if(body.action === 'send_now') {
             if(Object.keys(body).some(key=>!['action','messageId','expectedMessage'].includes(key)))throw Object.assign(new Error('Only action, messageId and expectedMessage are accepted when sending a queued message.'),{status:400});
             const result=runtime.sendQueuedMessageNow(id,body);
@@ -1481,7 +1534,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           return send(res,200,{task:publicTask(runtime.updateGeneration(id,await readBody(req)),runtime)});
         }
         if(req.method==='POST'&&action==='rewind') {
-          const body=await readBody(req, 4 * 1024 * 1024);
+          const body=await readBody(req, 24 * 1024 * 1024);
           if (!Object.hasOwn(body,'messageId') && !Object.hasOwn(body,'revision') && !Object.hasOwn(body,'regenerate') && !Object.hasOwn(body,'message')) {
             if (Object.keys(body).some(key=>!['hash','steps'].includes(key))) throw Object.assign(new Error('Unknown checkpoint rewind field.'),{status:400});
             const opts=body.hash!==undefined?{hash:body.hash}:{steps:body.steps===undefined?1:body.steps};

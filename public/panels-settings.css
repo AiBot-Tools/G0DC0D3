@@ -587,7 +587,7 @@
 .settings-callout { margin: 0 0 10px; padding: 12px 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel-soft); color: var(--text-secondary); font-size: .85rem; line-height: 1.55; }
 .settings-tip-bar { margin: 12px 0 10px; padding: 9px 12px; border-radius: 8px; background: var(--panel-soft); border: 1px solid var(--line-subtle, var(--line)); font-size: .8rem; line-height: 1.5; }
 .models-stack { display: flex; flex-direction: column; }
-.models-stack > .settings-card { margin-bottom: 18px; }
+.models-stack > .settings-card { margin-bottom: 0; }
 .api-key-subblock { padding-bottom: 14px; border-bottom: 1px solid var(--line-subtle, var(--line)); }
 .custom-model-setup { padding: 14px 0; border-bottom: 1px solid var(--line-subtle, var(--line)); }
 .custom-model-setup h5 { margin: 0 0 4px; font-size: .875rem; font-weight: 600; }
@@ -1224,8 +1224,8 @@
 .welcome-tour { margin: 10px auto 0; display: block; }
 .tour-modal { width: min(720px, calc(100vw - 32px)); }
 .tour-modal .setup-heading .field-help { margin: 5px 0 0; }
-.tour-progress { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; padding: 16px 24px 0; flex: none; }
-.tour-progress button { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px; background: transparent; color: var(--text-secondary); border: 0; border-top: 2px solid var(--line); font-size: .6875rem; text-align: left; }
+.tour-progress { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; padding: 16px 24px 0; flex: none; }
+.tour-progress button { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px; background: transparent; color: var(--text-secondary); border: 0; border-top: 2px solid var(--line); font-size: .6875rem; text-align: left; }
 .tour-progress button > span:first-child { font-variant-numeric: tabular-nums; }
 .tour-progress button[aria-current] { border-color: var(--signal); color: var(--text); }
 .tour-body { min-height: 300px; }
@@ -1609,13 +1609,17 @@
 }
 @media (max-width: 680px) { .permission-rule-add-form { grid-template-columns: 1fr 1fr; } }
 /* Composer Vision Image Attachments */
+#composer-attachment-notice { padding: 6px 10px 0; font-size: .78rem; color: var(--text-secondary); }
 .composer-attachments {
+  max-height: min(22vh, 9rem);
+  overflow-y: auto;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   padding: 6px 10px 0;
 }
 .attachment-chip {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1630,7 +1634,7 @@
 .attachment-file-icon { font-size: .85rem; line-height: 1; }
 .attachment-file-size { font-family: var(--mono); font-size: .68rem; color: var(--muted); }
 .attachment-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attachment-remove { width: 18px; height: 18px; font-size: .8rem; }
+.attachment-remove { flex: none; width: 18px; height: 18px; font-size: .8rem; }
 .composer-attach-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .composer-form.is-drop-target { outline: 2px dashed var(--violet); outline-offset: -3px; }
 .terminal-live-block { border-color: var(--violet); }
@@ -3403,4 +3407,16 @@ dialog.modal {
   #settings-dialog .settings-tabs input { font-size: .8rem; }
   #settings-theme-grid { grid-template-columns: 1fr 1fr; }
   #settings-dialog :is(.settings-header, .settings-header-actions) { gap: .25rem; }
+}
+
+.alert-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+#settings-dialog #settings-ultra { flex: none; min-inline-size: 4rem; white-space: nowrap; }
+#setup-data-summary { margin: 0; color: var(--text-secondary); font-size: .8rem; }
+@media (max-width: 720px) {
+  .tour-progress button { align-items: center; font-size: .8rem; min-height: 36px; }
+  .tour-progress button > span:last-child { display: none; }
+}
+@media (max-width: 480px) {
+  #settings-dialog .ultra-metacog-modes { grid-template-columns: minmax(0, 1fr); }
+  #settings-dialog .ultra-metacog-btn { overflow-wrap: normal; }
 }

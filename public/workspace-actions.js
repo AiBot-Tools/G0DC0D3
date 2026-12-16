@@ -413,7 +413,7 @@ function renderProjectPopover() {
   if (task) {
     const label = task.codeWorkspace ? task.codeWorkspace.repository : (projectLabel(task) || 'Current workspace');
     const pathLine = task.sourcePath || task.codeWorkspace?.root || task.workspace || '';
-    const modeBadge = task.codeWorkspace ? 'Worktree' : task.workspaceMode === 'live_ro' ? 'Live RO' : task.workspaceMode === 'live_rw' ? 'Live RW' : task.sourcePath ? 'Copy' : 'Chat';
+    const modeBadge = task.codeWorkspace ? 'Worktree' : task.workspaceMode === 'live_ro' ? 'Live · read only' : task.workspaceMode === 'live_rw' ? 'Live · editable' : task.sourcePath ? 'Copy' : 'Chat';
     activeHtml = `
       <div class="project-pop-active">
         <div class="project-pop-active-top">
@@ -423,7 +423,7 @@ function renderProjectPopover() {
         ${pathLine ? `<code class="project-pop-path" title="${escapeHTML(pathLine)}">${escapeHTML(pathLine)}</code>` : ''}
         <div class="project-pop-actions-row">
           ${task.workspaceKind === 'conversation' ? `<button type="button" class="button button-secondary" data-project-open-worktree>${task.codeWorkspace ? 'Open Git Worktree…' : 'Attach Git Worktree…'}</button>` : ''}
-          <button type="button" class="button button-secondary" data-project-inspect>Inspect boundaries</button>
+          <button type="button" class="button button-secondary" data-project-inspect>Review access</button>
           <button type="button" class="button button-quiet" data-project-new-task>New project task…</button>
         </div>
       </div>`;
@@ -460,7 +460,7 @@ function renderProjectPopover() {
 
   pop.innerHTML = `
     <div class="ultra-popover-head">
-      <div><strong>Project</strong><small>${task ? 'Active session' : (pendingProject ? 'Ready to run' : 'Pick or drop a folder')}</small></div>
+      <div><strong>Project</strong><small>${task ? 'Active session' : (pendingProject ? 'Folder selected' : 'Pick or drop a folder')}</small></div>
       <button type="button" class="icon-button" data-close-project-popover aria-label="Close project picker">×</button>
     </div>
     ${activeHtml}
@@ -2302,7 +2302,7 @@ $('#jump-latest').addEventListener('click', () => {
 $('#create-fixture').addEventListener('change', updateFixtureHelp);
 $('#create-workflow')?.addEventListener('change', () => {
   const w = state.workflows?.find(item => item.name === $('#create-workflow').value);
-  setText('#create-workflow-help', w ? w.description : 'Presets adjust recovery depth, execution grants, and call budgets.');
+  setText('#create-workflow-help', w ? w.description : 'Presets set retry limits, command access, and model call limits.');
 });
 $('#create-preferred').addEventListener('change',()=>{ createPreferredSelections.set(createSource,$('#create-preferred').value); renderCreateProviders(); createProviderSelections.set(createSource,new Set(orderedProviders($$('#create-providers input:checked').map(input=>input.value),$('#create-preferred').value))); if(createComposerOrigin)composerProviderDrafts.set(createComposerOrigin,new Map(createProviderSelections)); });
 $('#create-providers').addEventListener('change', () => {

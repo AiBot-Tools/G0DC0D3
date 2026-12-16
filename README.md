@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/elder-plinius/G0DC0D3/releases/latest"><img src="https://img.shields.io/github/v/release/elder-plinius/G0DC0D3?label=download&amp;style=flat-square" alt="Latest published release"></a>
-  <img src="https://img.shields.io/badge/source-v0.4.4-7c3aed?style=flat-square" alt="Source v0.4.4">
+  <img src="https://img.shields.io/badge/source-v0.4.5-7c3aed?style=flat-square" alt="Source v0.4.5">
   <img src="https://img.shields.io/badge/platform-macOS_12%2B_%7C_Linux_(bwrap)_%7C_Windows_10%2F11_(AppContainer)-111111?style=flat-square" alt="macOS 12+, Linux, and Windows 10/11">
   <img src="https://img.shields.io/badge/runtime-Node_22.13%2B-339933?style=flat-square" alt="Node.js 22.13+">
   <img src="https://img.shields.io/badge/npm_deps-0-d97706?style=flat-square" alt="Zero npm dependencies">
@@ -70,6 +70,15 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 | AI Screened | Optional | A reviewer can receive the goal and proposed tool arguments and approve or decline a call. An unavailable reviewer falls back to manual approval. A matching approval can be reused in that chat for up to ten minutes. |
 
 Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Privacy & access** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
+
+### Attachments and Venice models
+
+Choose a model beside the composer or open **Settings → Models & connections → Catalog**. Search by model name, Audio or Video. Select **Use** to change the primary model. **Outage backup** is a separate choice.
+
+- Attach up to 32 documents. Text and code can be up to 1 GiB each and PDFs up to 100 MiB each. The message shares two million characters across your instructions and extracted text. Large files may be excerpted again to fit the model. Attach a project for full-file access.
+- Attach up to 16 media files. PNG, JPEG, GIF and WebP sources can be up to 100 MiB each. Godmode resizes large images and enforces a 4 MiB encoded limit per image.
+- On compatible Venice models, send original MP4, MOV, MPEG or WebM video and MP3, WAV, M4A, AAC, OGG, FLAC or AIFF audio. Up to three videos and about 24 MiB of clips fit when sent without images. All media share 32 MiB after encoding. Individual providers may enforce smaller limits.
+- Original clips include any embedded metadata. They go directly to the selected model through the normal provider request. Choose a single compatible model for clips. Automatic routing is skipped for new chats with clips. The usual privacy restrictions still apply.
 
 ### Private mode
 

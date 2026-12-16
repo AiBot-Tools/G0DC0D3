@@ -59,7 +59,7 @@ export function resolveContextByteLimit(provider, task = null) {
 
   // When a non-fixture task carries a large user paste or <attached_file> payload,
   // dynamically expand the byte budget up to the model's safe context ceiling so valid
-  // 100k–500k pastes never fail with a false CONTEXT_LIMIT error.
+  // large attachments never fail with a false CONTEXT_LIMIT error.
   if (task) {
     const objStr = typeof task.objective === 'string' ? task.objective : '';
     let totalUserBytes = objStr ? Buffer.byteLength(objStr, 'utf8') : 0;
@@ -74,7 +74,7 @@ export function resolveContextByteLimit(provider, task = null) {
     }
     if (totalUserBytes > 64 * 1024 || hasAttached) {
       const effectiveCtx = (Number.isFinite(ctxWin) && ctxWin > 0) ? ctxWin : 200000;
-      const expandedCap = Math.min(1536 * 1024, Math.floor(effectiveCtx * 3.2));
+      const expandedCap = Math.min(hasAttached ? 6 * 1024 * 1024 : 1536 * 1024, Math.floor(effectiveCtx * 3.2));
       return Math.max(baseLimit, expandedCap);
     }
   }

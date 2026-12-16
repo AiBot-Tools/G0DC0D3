@@ -18,9 +18,10 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
       kind: 'http', tier: 'local', available: true, capabilities: { tools: true },
       async turn() { return { type: 'message', text: 'Fixture response.', finish: 'done' }; }, close() {} }];
   }));
+  let offline = false;
   const veniceRows = Array.from({ length: 141 }, (_, i) => ({ id: i ? `choice-${String(i).padStart(3, '0')}` : 'glm-5.3', type: 'text',
-    model_spec: { name: i ? `Venice Choice ${i}` : 'GLM 5.3', capabilities: { supportsFunctionCalling: i !== 139 }, maxCompletionTokens: 4096 } }));
-  const app = await createApp({ dataDir: dir, providers, auth: false, startScheduler: false, fetchCatalog: async () => Response.json({ data: veniceRows }),
+    model_spec: { name: i ? `Venice Choice ${i}` : 'GLM 5.3', capabilities: { supportsFunctionCalling: i !== 139, supportsAudioInput: i === 137, supportsVideoInput: i === 137 }, maxCompletionTokens: 4096 } }));
+  const app = await createApp({ dataDir: dir, providers, auth: false, startScheduler: false, fetchCatalog: async () => offline ? new Response(null,{status:503}) : Response.json({ data: veniceRows }),
     importHomeDir: dir, overwatchHomeDir: dir, cliDiscovery: { home: dir, environment: { PATH: '' } } });
   const pool = new BrowserPool({ forceHeadless: true });
   t.after(async () => { await pool.closeAll(); await app.close(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
@@ -143,24 +144,119 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.equal(copiedTask.providerId, 'venice:choice-140');
   });
 
-  await t.test('large text attachments accept 20 MB and disclose bounded excerpts', async () => {
+  await t.test('Venice catalog errors offer an immediate retry in the picker', async () => {
+    offline = true;
+    await ev('loadVeniceCatalog(true)');
+    await ev('openModels()');
+    assert.match(await ev('$("#model-picker-results").innerText'), /last catalog/);
+    offline = false;
+    await ev("$('[data-venice-retry]').click()");
+    await waitFor(() => ev('!veniceRefreshing && !veniceCatalog.warning && !$("[data-venice-retry]")'), 'Venice catalog recovery');
+    await ev('$("#model-picker").close()');
+  });
+
+  await t.test('search Venice in Settings and switch primary without losing audio or video', async () => {
+    await ev("selectModel('venice-catalog:choice-002',{scope:null})");
+    const result = await ev(`(async () => {
+      clearComposerAttachments();
+      const count = await addComposerFiles([new File(['video'], 'test.MP4'), new File(['wav'], 'sample.wav',{type:'audio/x-wav'})]);
+      const over = await addComposerFiles([{name:'big.mp4',size:24*1024*1024+1,type:'video/mp4'}]);
+      const unsupported = await addComposerFiles([new File(['x'],'movie.mkv'),new File(['test'],'report.docx')]);
+      return {count,over,unsupported,blocked:$('#composer-send').disabled,notice:$('#composer-attachment-notice').innerText,
+        types:composerAttachments.map(a=>a.mediaType),images:$('#composer-attachments').querySelectorAll('img').length};
+    })()`);
+    assert.deepEqual(result.types, ['video/mp4','audio/wav']);
+    assert.equal(result.count,2);
+    assert.equal(result.images + result.over + result.unsupported,0);
+    assert.ok(result.blocked);
+    assert.match(result.notice, /Video and Audio/);
+    await ev('openModelPicker(null, $("#composer-model"))');
+    assert.equal(await ev('pickerModels[0].id'), 'venice-catalog:choice-137');
+    await ev('$("#model-picker").close()');
+    await ev("openSettings('models',{subtab:'catalog'})");
+    const matches = await ev(`(() => {
+      const input = $('#unified-catalog-search');
+      input.value = 'choice-137';
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      return [$('#venice-list').clientHeight, $$('#venice-list [data-venice-use]').length, $('#venice-list').innerText];
+    })()`);
+    assert.ok(matches[0] > 0, JSON.stringify(matches));
+    assert.equal(matches[1],1);
+    assert.match(matches[2], /Video.*Audio/);
+    await pool.act(sid,{action:'click',selector:'[data-venice-use="venice-catalog:choice-137"]'},{privacy:{localOnly:false}});
+    await waitFor(() => ev("newConversationProviders()[0]==='venice-catalog:choice-137'"), 'new Venice primary');
+    assert.equal(await ev("localStorage.getItem('g0dc0d3.preferredProvider')"),'venice-catalog:choice-137');
+    await ev('$("#settings-dialog").close()');
+    assert.equal(await ev('$("#composer-send").disabled'),false);
+    assert.equal(await ev('composerAttachments.length'),2);
+    const restricted = await ev(`(() => {
+      const previous = state.privacy;
+      try {
+        state.privacy = {settings:{localOnly:true}, providers:[]};
+        renderComposer();
+        return $('#composer-send').disabled;
+      } finally { state.privacy = previous; renderComposer(); }
+    })()`);
+    assert.equal(restricted,true);
+    assert.match(await ev('$("#composer-attachment-notice").innerText'), /Original media/);
+    await ev('clearComposerAttachments()');
+  });
+
+  await t.test('large attachments share space, respect source limits and label excerpts', async () => {
     const result = await ev(`(async () => {
       clearComposerAttachments();
       const accepted = await addComposerFiles([new File(['x'.repeat(3*1024*1024)], 'large.txt', {type:'text/plain'})]);
       const outgoing = composeOutgoingMessage('Review the attachment.');
       const meta = composerFileAttachments[0]?.meta;
-      const over = await addComposerFiles([new File([new Uint8Array(20*1024*1024+1)], 'over.txt')]);
-      const boundary = await addComposerFiles([new File(['y'.repeat(20*1024*1024)], 'boundary.txt')]);
-      const result = {accepted,over,boundary,meta,length:outgoing.length,excerpt:outgoing.includes('remaining file content not included'),count:composerFileAttachments.length};
+      // A sparse file double verifies only a prefix is read without allocating a gigabyte on CI.
+      let bytesRead = 0;
+      const sparse = {name:'huge.log', size:1024**3, type:'text/plain', slice(start,end) {
+        bytesRead += end - start;
+        return new Blob(['y'.repeat(end - start)]);
+      }};
+      const over = await addComposerFiles([{...sparse,size:sparse.size+1}]);
+      const boundary = await addComposerFiles([sparse]);
+      const rest = await addComposerFiles(Array.from({length:31},(_,i)=>new File(['sample '+i], 'note-'+i+'.txt')));
+      const combined = composeOutgoingMessage('Keep this request.');
+      const parsed = splitAttachedFileBlocks(combined);
+      const result = {accepted,over,boundary,bytesRead,meta,length:outgoing.length,rest,
+        excerpt:outgoing.includes('remaining file content not included'),
+        count:parsed.files.length,last:parsed.files.at(-1).content,prose:parsed.prose,
+        lengths:parsed.files.slice(0,2).map(f=>f.content.length),total:combined.length,
+        notice:document.querySelector('#composer-attachment-notice').innerText};
       clearComposerAttachments(); return result;
     })()`);
     assert.equal(result.accepted, 1); assert.equal(result.over, 0); assert.equal(result.boundary, 1);
-    assert.match(result.meta, /3.0 MB.*excerpt/); assert.equal(result.excerpt, true); assert.ok(result.length <= 495000);
-    assert.equal(result.count, 2);
+    assert.equal(result.bytesRead, 8000000);
+    assert.match(result.meta, /3.0 MB.*excerpt/);
+    assert.equal(result.excerpt, true);
+    assert.ok(result.length > 1900000 && result.length <= 2000000);
+    assert.equal(result.rest, 30);
+    assert.equal(result.count, 32);
+    assert.equal(result.last, 'sample 29');
+    assert.equal(result.prose, 'Keep this request.');
+    assert.ok(result.total <= 2000000 && result.lengths.every(n => n > 990000));
+    assert.match(result.notice, /2 of 32 documents excerpted/);
+    const media = await ev(`(async () => {
+      const canvas = document.createElement('canvas');
+      const png = await new Promise(resolve=>canvas.toBlob(resolve));
+      const images = Array.from({length:17},(_,i)=>new File([png], i+'.png',{type:'image/png'}));
+      const count = await addComposerFiles(images);
+      const pdf = new File(['%PDF-1.4\\nstream\\nBT (Browser fixture) Tj ET\\nendstream\\n'], 'fixture.pdf', {type:'application/pdf'});
+      const added = await addComposerFiles([pdf]);
+      const text = composerFileAttachments[0]?.content;
+      const over = await addComposerFiles([{name:'big.pdf',size:100*1024*1024+1,type:'application/pdf'}]);
+      clearComposerAttachments();
+      return {count,added,text,over};
+    })()`);
+    assert.deepEqual(media, {count:16,added:1,text:'Browser fixture',over:0});
     const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n1 0 obj << /Type /Page >> endobj\nstream\nBT (Large PDF fixture) Tj ET\nendstream\n'), Buffer.alloc(7*1024*1024, 32)]);
     const response = await fetch(base + '/api/attachments/extract', { method: 'POST', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' }, body: JSON.stringify({name:'large.pdf',dataBase64:pdf.toString('base64')}) });
     assert.equal(response.status, 200);
     assert.match((await response.json()).text, /Large PDF fixture/);
+    const binary = await fetch(base + '/api/attachments/extract', { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-g0d-request': '1' }, body: Buffer.concat([pdf, Buffer.alloc(14*1024*1024,32)]) });
+    assert.equal(binary.status, 200);
+    assert.match((await binary.json()).text, /Large PDF fixture/);
     const rejected = await fetch(base + '/api/attachments/extract', { method: 'POST', headers: { 'content-type': 'application/json', 'x-g0d-request': '1' }, body: JSON.stringify({dataBase64:Buffer.alloc(20*1024*1024+1,32).toString('base64')}) });
     assert.equal(rejected.status, 413);
   });
