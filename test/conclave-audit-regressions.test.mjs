@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createApp } from '../src/server.mjs';
 import { waitFor } from './helpers/wait-for.mjs';
+import { waitForBrowserState } from './helpers/browser-state.mjs';
 import {
   collectHumanDirectives,
   normalizeCustomPersonas,
@@ -772,22 +773,24 @@ test('Handoff UI6/UI7/UI8: Scoped Chamber drafts never leak across chats or reap
   const pool = new BrowserPool();
   try {
     const root = await app.listen(0);
-    await pool.open('ui', { url: root + '/', viewport: { width: 1440, height: 880 }, waitMs: 900 }, { privacy: { localOnly: false } });
-    for (let i = 0; i < 60; i++) {
-      const ready = (await pool.evaluate('ui', { expression: `Boolean(window.G0DConclave && document.getElementById('conclave-toggle-btn'))` })).result;
-      if (ready === 'true') break;
-      await new Promise(r => setTimeout(r, 200));
-    }
-    await pool.evaluate('ui', { expression: `document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('conclave-toggle-btn')?.click(); document.getElementById('conclave-demo-btn')?.click(); document.getElementById('conclave-tab-chamber')?.click(); true;` });
-    await new Promise(r => setTimeout(r, 300));
+    const wait = (expr, label) => waitForBrowserState(pool, 'ui', expr, label, 20000);
+    const openDock = async (width, height) => {
+      await pool.open('ui', { url: root + '/', viewport: { width, height }, waitMs: 900 }, { privacy: { localOnly: false } });
+      await wait("Boolean(window.G0DApp && window.G0DConclave && !refreshing && document.querySelector('#connection.online'))", 'Conclave bootstrap');
+      await pool.evaluate('ui', { expression: "document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('conclave-sidebar-btn').click(); true" });
+      await wait("G0DConclave.isOpen() && document.getElementById('conclave-dock').checkVisibility()", 'visible Conclave dock');
+    };
+    await openDock(1440, 880);
+    await pool.evaluate('ui', { expression: "document.getElementById('conclave-demo-btn').click(); document.getElementById('conclave-tab-chamber').click(); true" });
+    await wait("Boolean(document.querySelector('[data-chamber-note-open]'))", 'Chamber margin notes');
 
     // UI7: Submit a margin note, reopen that section's note form, verify submitted text does NOT return as draft
     await pool.evaluate('ui', { expression: `document.querySelector('[data-chamber-note-open]')?.click(); true;` });
-    await new Promise(r => setTimeout(r, 120));
+    await wait("Boolean(document.querySelector('[data-chamber-note-input]'))", 'margin note input');
     await pool.evaluate('ui', { expression: `(() => { const inp = document.querySelector('[data-chamber-note-input]'); inp.value = 'Sent note should not return'; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.closest('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); return true; })()` });
-    await new Promise(r => setTimeout(r, 150));
+    await wait("!document.querySelector('[data-chamber-note-input]')", 'submitted margin note');
     await pool.evaluate('ui', { expression: `document.querySelector('[data-chamber-note-open]')?.click(); true;` });
-    await new Promise(r => setTimeout(r, 120));
+    await wait("Boolean(document.querySelector('[data-chamber-note-input]'))", 'margin note input');
     const reopenedNoteVal = (await pool.evaluate('ui', { expression: `document.querySelector('[data-chamber-note-input]')?.value ?? '__missing__'` })).result;
     assert.equal(reopenedNoteVal, '', 'Submitted margin note must NOT reappear when reopening the note form');
 
@@ -799,10 +802,10 @@ test('Handoff UI6/UI7/UI8: Scoped Chamber drafts never leak across chats or reap
 
     // UI8: Save a wide Conclave width (976px) at 1440px, then open at 1024px -> dock right edge must stay <= 1024px
     await pool.evaluate('ui', { expression: `localStorage.setItem('g0dc0d3.conclaveWidth', '976'); true;` });
-    await pool.open('narrow', { url: root + '/', viewport: { width: 1024, height: 720 }, waitMs: 900 }, { privacy: { localOnly: false } });
-    await pool.evaluate('narrow', { expression: `localStorage.setItem('g0dc0d3.conclaveWidth', '976'); document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('conclave-toggle-btn')?.click(); true;` });
-    await new Promise(r => setTimeout(r, 250));
-    const dockRight = Number((await pool.evaluate('narrow', { expression: `Math.round(document.getElementById('conclave-dock').getBoundingClientRect().right)` })).result);
+    // Reopen in the same profile so the saved width is present at startup.
+    await openDock(1024, 720);
+    const dockRight = Number((await pool.evaluate('ui', { expression: "Math.round(document.getElementById('conclave-dock').getBoundingClientRect().right)" })).result);
+    assert.ok(dockRight > 0, 'Conclave dock must be visible at 1024px');
     assert.ok(dockRight <= 1024, `Conclave dock must stay inside 1024px viewport (got right=${dockRight})`);
   } finally {
     await pool.closeAll();

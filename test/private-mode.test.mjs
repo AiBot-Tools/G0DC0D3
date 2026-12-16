@@ -102,6 +102,16 @@ test('top bar switches the whole app, filters the picker and restores other pref
   await pool.open(id, { url: await app.listen(0), viewport: { width: 1200, height: 800 } });
   await waitFor(() => evaluate("Boolean(window.G0DApp && !refreshing && veniceCatalog.models.length === 3)"), 'catalog loaded');
   await evaluate("(() => {document.querySelectorAll('dialog[open]').forEach(d=>d.close());return true})()");
+  const toolbar = await evaluate(`(() => {
+    const shield = document.getElementById('header-airgap-pill');
+    const label = document.getElementById('header-network-label');
+    shield.dispatchEvent(new PointerEvent('pointerenter', {pointerType:'mouse'}));
+    const hint = getComputedStyle(shield,'::after').content;
+    window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}));
+    return [label.offsetWidth, hint, shield.hasAttribute('data-hint-edge'),
+      [...document.querySelectorAll('.header-actions > button')].every(b=>b.dataset.hint && b.getAttribute('aria-label') && !b.title)];
+  })()`);
+  assert.deepEqual(toolbar, [0, '"Privacy"', false, true]);
   await click('#header-airgap-pill');
   await click('#net-pop-private');
   await waitFor(() => evaluate("state.privacy.settings.privateOnly && !refreshing && veniceCatalog.models.length === 1"), 'Private mode applied');
@@ -115,6 +125,8 @@ test('top bar switches the whole app, filters the picker and restores other pref
   assert.deepEqual(await evaluate('newConversationProviders()'), ['venice-catalog:alpha']);
   assert.equal(await evaluate("document.getElementById('net-pop-shell').disabled"), true);
   assert.equal(await evaluate("document.getElementById('header-network-label').textContent"), 'Private');
+  assert.equal(await evaluate("document.getElementById('header-airgap-pill').dataset.hint"), 'Privacy · Private mode on');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.private-check')).display !== 'none'"), true);
   await click('#net-pop-private');
   await waitFor(() => evaluate("!state.privacy.settings.privateOnly && veniceCatalog.models.length === 3"), 'restored other models');
   assert.deepEqual(app.runtime.getPrivacy().settings, before);

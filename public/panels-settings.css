@@ -1807,25 +1807,8 @@
   font-size: .78rem;
 }
 .live-browser-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; }
-.live-browser-viewports {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  overflow: hidden;
-  background: var(--surface-solid);
-}
-.live-vp-btn {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: .74rem;
-  padding: 4px 10px;
-  cursor: pointer;
-}
-.live-vp-btn.active { background: rgba(139, 92, 246, 0.22); color: var(--text); font-weight: 600; }
 .live-browser-actions { display: inline-flex; align-items: center; gap: 6px; }
 .live-browser-btn { font-size: .75rem; padding: 4px 9px; }
-.live-browser-btn.has-errors { color: #fca5a5; border-color: rgba(239, 68, 68, 0.5); }
 .live-browser-stage {
   flex: 1;
   min-height: 0;
@@ -2228,11 +2211,6 @@ body.artifact-open.sidebar-collapsed .artifact-dock { grid-column: 3; }
   border-color: var(--line);
   color: var(--text);
   background: var(--panel-soft);
-}
-.live-browser-btn.is-inspecting {
-  border-color: var(--violet);
-  color: var(--violet);
-  background: rgba(193, 175, 255, .14);
 }
 .agent-browser-meta {
   font: 500 .71rem/1.4 var(--mono);

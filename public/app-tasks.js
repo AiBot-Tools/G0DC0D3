@@ -1403,7 +1403,12 @@ function syncPanels() {
   const sidebarOpen = narrowLayout.matches ? document.body.classList.contains('sidebar-open') : !document.body.classList.contains('sidebar-collapsed');
   const inspectorOpen = document.body.classList.contains('inspector-open');
   $('#sidebar-toggle')?.setAttribute('aria-expanded', String(sidebarOpen));
-  $('#inspector-toggle')?.setAttribute('aria-expanded', String(inspectorOpen));
+  const panelButton = $('#inspector-toggle');
+  if (panelButton) {
+    panelButton.setAttribute('aria-expanded', String(inspectorOpen));
+    panelButton.dataset.hint = inspectorOpen ? 'Hide panel' : 'Show panel';
+    panelButton.setAttribute('aria-label', inspectorOpen ? 'Hide right panel' : 'Show right panel');
+  }
   const sidebar = $('#sidebar'), inspector = $('#inspector');
   if (sidebar) { sidebar.inert = !sidebarOpen; sidebar.setAttribute('aria-hidden', String(!sidebarOpen)); }
   if (inspector) { inspector.inert = !inspectorOpen; inspector.setAttribute('aria-hidden', String(!inspectorOpen)); }

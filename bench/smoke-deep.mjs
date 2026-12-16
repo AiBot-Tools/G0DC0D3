@@ -806,6 +806,9 @@ try {
       return sem.map(s => `${s.sel}: now=${s.valuenow} in [${s.valuemin},${s.valuemax}] controls#${s.controls}`).join(' · ');
     });
 
+    // Reload at each size in one secondary browser. Keep the monitored page
+    // running without starting and tearing down a new proxy for every width.
+    const vpSid = 'smoke-viewports';
     await runCheck('Layer 9 · Multi-Viewport Responsive, Zero-Overflow & Clean-DOM Gate (1280×800, 1024×720, 860×680)', async () => {
       const inspectLayoutExpr = `(() => {
         const docOverflow = Math.round(document.documentElement.scrollWidth - window.innerWidth);
@@ -852,10 +855,11 @@ try {
         if (/\\[object Object\\]/.test(mainText)) badTokens.push('[object Object]');
         if (/\\bundefined\\b/.test(mainText)) badTokens.push('undefined');
         if (/\\bNaN\\b/.test(mainText)) badTokens.push('NaN');
-        return { docOverflow, headerClipped, headerOverlaps, composerVisible, misaligned, badTokens };
+        return { size: [innerWidth, innerHeight], docOverflow, headerClipped, headerOverlaps, composerVisible, misaligned, badTokens };
       })()`;
 
       const v1280 = await ev(inspectLayoutExpr);
+      assert.deepEqual(v1280.size, [1280, 800]);
       assert.ok(v1280.docOverflow <= 2, `1280px horizontal overflow: ${v1280.docOverflow}px`);
       assert.deepEqual(v1280.headerClipped, [], `1280px clipped header buttons: ${v1280.headerClipped.join(', ')}`);
       assert.deepEqual(v1280.headerOverlaps, [], `1280px overlapping header buttons: ${v1280.headerOverlaps.join(', ')}`);
@@ -864,10 +868,9 @@ try {
       assert.deepEqual(v1280.badTokens, [], `Visible raw error tokens in DOM: ${v1280.badTokens.join(', ')}`);
 
       for (const [w, h] of [[1024, 720], [860, 680]]) {
-        const vpSid = `smoke-vp-${w}`;
         await pool.open(vpSid, { url: `${baseUrl}/`, viewport: { width: w, height: h }, waitMs: 450 }, { privacy: { localOnly: false } });
         const vp = JSON.parse((await pool.evaluate(vpSid, { expression: `JSON.stringify((${inspectLayoutExpr}))` })).result);
-        await pool.closeSession(vpSid).catch(() => {});
+        assert.deepEqual(vp.size, [w, h]);
         assert.ok(vp.docOverflow <= 2, `${w}×${h} horizontal overflow: ${vp.docOverflow}px`);
         assert.deepEqual(vp.headerClipped, [], `${w}×${h} clipped header buttons: ${vp.headerClipped.join(', ')}`);
         assert.deepEqual(vp.headerOverlaps, [], `${w}×${h} overlapping header buttons: ${vp.headerOverlaps.join(', ')}`);
@@ -879,7 +882,6 @@ try {
     });
 
     await runCheck('Layer 9b · Compressed-Chat Geometry Gate (Visualizer Open + Stacked Approvals + Action Strip)', async () => {
-      const vpSid = 'smoke-compressed-chat';
       await pool.open(vpSid, { url: `${baseUrl}/`, viewport: { width: 1024, height: 720 }, waitMs: 500 }, { privacy: { localOnly: false } });
       try {
         const res = JSON.parse((await pool.evaluate(vpSid, { expression: `(() => {
@@ -1051,8 +1053,9 @@ try {
 
         const inspBtn = document.getElementById('inspector-toggle');
         inspBtn?.click();
-        const inspOpened = inspBtn?.getAttribute('aria-expanded') === 'true';
+        const inspOpened = inspBtn?.getAttribute('aria-expanded') === 'true' && inspBtn.dataset.hint === 'Hide panel';
         inspBtn?.click();
+        const inspClosed = inspBtn?.getAttribute('aria-expanded') === 'false' && inspBtn.dataset.hint === 'Show panel';
 
         const concBtn = document.getElementById('conclave-toggle-btn');
         concBtn?.click();
@@ -1075,10 +1078,11 @@ try {
         const vizIdleStayedClosed = Boolean(document.getElementById('visualizer-dock')?.classList.contains('hidden'));
         const toastText = document.getElementById('toast')?.textContent?.trim() || '';
 
-        return { beforeW, collapsedExp, restoredExp, inspOpened, concOpened, splitOpened, splitLanes2, splitLanes3, splitAllActive, splitClosed, vizIdleStayedClosed, toastText };
+        return { beforeW, collapsedExp, restoredExp, inspOpened, inspClosed, concOpened, splitOpened, splitLanes2, splitLanes3, splitAllActive, splitClosed, vizIdleStayedClosed, toastText };
       })()`);
       assert.ok(toggles.beforeW > 120 && toggles.collapsedExp === 'false' && toggles.restoredExp === 'true', `Sidebar toggle broken: ${JSON.stringify(toggles)}`);
-      assert.equal(toggles.inspOpened, true, 'Details / Inspector toggle must open inspector');
+      assert.equal(toggles.inspOpened, true, 'Panel control must offer Hide panel after opening');
+      assert.equal(toggles.inspClosed, true, 'Panel control must offer Show panel after closing');
       assert.equal(toggles.concOpened, true, 'Conclave toggle must activate Conclave dock');
       assert.equal(toggles.splitOpened, true, 'Split toggle must open Split View');
       assert.equal(toggles.splitLanes2, 2, `Split View should open with 2 lanes, got ${toggles.splitLanes2}`);
@@ -1861,7 +1865,12 @@ try {
       assert.deepEqual(tel.csp, [], `CSP violations detected: ${tel.csp.join(' | ')}`);
       assert.deepEqual(tel.errors, [], `Uncaught window errors detected: ${tel.errors.join(' | ')}`);
       assert.deepEqual(tel.rejections, [], `Unhandled promise rejections detected: ${tel.rejections.join(' | ')}`);
-      assert.deepEqual(cdpErrors, [], `Browser console/network errors detected: ${cdpErrors.map(e => e.message).join(' | ')}`);
+      // Failed fetch events omit the URL. Report only local route families,
+      // excluding any query, identifier, or request data.
+      const routes = cdpErrors.length ? await ev(`performance.getEntriesByType('resource')
+        .filter(r => r.initiatorType === 'fetch' && r.responseStatus === 0 && r.name.startsWith(location.origin + '/api/'))
+        .map(r => new URL(r.name).pathname.split('/').slice(0, 3).join('/')).slice(-5)`) : [];
+      assert.deepEqual(cdpErrors, [], `Browser console/network errors detected: ${cdpErrors.map(e => e.message).join(' | ')} (unanswered fetches: ${routes.join(', ')})`);
       return `0 CSP violations · 0 uncaught JS errors · 0 unhandled rejections · 0 console/network errors`;
     });
   } finally {

@@ -1,7 +1,7 @@
 // Published with /api/state so the composer and all message paths share limits.
 export const attachmentLimits = Object.freeze({
   // Original clips share the existing encoded request budget with images.
-  clipMB: 24, videos: 3,
+  videoMB: 1024, clipMB: 24, videos: 3,
   clipTypes: Object.freeze({
     mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mpeg: 'video/mpeg', mpg: 'video/mpeg',
     mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg',

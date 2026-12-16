@@ -160,7 +160,7 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     const result = await ev(`(async () => {
       clearComposerAttachments();
       const count = await addComposerFiles([new File(['video'], 'test.MP4'), new File(['wav'], 'sample.wav',{type:'audio/x-wav'})]);
-      const over = await addComposerFiles([{name:'big.mp4',size:24*1024*1024+1,type:'video/mp4'}]);
+      const over = await addComposerFiles([{name:'big.mp4',size:1024**3+1,type:'video/mp4'}]);
       const unsupported = await addComposerFiles([new File(['x'],'movie.mkv'),new File(['test'],'report.docx')]);
       return {count,over,unsupported,blocked:$('#composer-send').disabled,notice:$('#composer-attachment-notice').innerText,
         types:composerAttachments.map(a=>a.mediaType),images:$('#composer-attachments').querySelectorAll('img').length};
@@ -200,6 +200,42 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.equal(restricted,true);
     assert.match(await ev('$("#composer-attachment-notice").innerText'), /Original media/);
     await ev('clearComposerAttachments()');
+  });
+
+  await t.test('1 GiB video uses a raw local request, labels the copy and cancels cleanly', async () => {
+    const result = await ev(`(async () => {
+      const original = window.fetch;
+      const video = { name:'large.mov', type:'video/quicktime', size:1024**3 };
+      const requests = [];
+      try {
+        window.fetch = (url, init) => {
+          if (url !== '/api/attachments/video') return original(url, init);
+          requests.push([init.body === video, init.headers['Content-Type']]);
+          if (requests.length === 2) return new Promise((resolve,reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason));
+          });
+          return Response.json({dataUrl:'data:video/mp4;base64,Y29weQ==',bytes:4});
+        };
+        const over = await addComposerFiles([{...video, size:video.size+1}]);
+        const audio = await addComposerFiles([{name:'large.mp3',size:24*1024**2+1,type:'audio/mpeg'}]);
+        const accepted = await addComposerFiles([video]);
+        const notice = $('#composer-attachment-notice').innerText;
+        const name = composerAttachments[0]?.name;
+        clearComposerAttachments();
+        const work = addComposerFiles([video]);
+        const blocked = $('#composer-send').disabled;
+        $('#composer-attachment-notice button').click();
+        const cancelled = await work;
+        return {requests, over, audio, accepted, notice, name, blocked, cancelled,
+          remaining:composerAttachments.length, reads:attachmentReads};
+      } finally {window.fetch = original; clearComposerAttachments();}
+    })()`);
+    assert.deepEqual(result.requests, [[true,'video/quicktime'],[true,'video/quicktime']]);
+    assert.equal(result.accepted,1);
+    assert.match(result.notice,/compressed copies/);
+    assert.equal(result.name,'large.compressed.mp4');
+    assert.equal(result.blocked,true);
+    assert.equal(result.over + result.audio + result.cancelled + result.remaining + result.reads,0);
   });
 
   await t.test('large attachments share space, respect source limits and label excerpts', async () => {
@@ -279,11 +315,56 @@ test('model picker, larger attachments and preview tabs work in the real UI', { 
     assert.deepEqual(result, ['Fixture draft', 'Copied']);
   });
 
+  await t.test('the compact preview keeps controls reachable and dismisses menus before closing the dock', async () => {
+    await ev('document.querySelectorAll("dialog[open]").forEach(d => d.close())');
+    const resize = width => pool.sessions.get(sid).send('Emulation.setDeviceMetricsOverride',
+      { width, height: 760, deviceScaleFactor: 1, mobile: false });
+    const click = selector => pool.act(sid, { action: 'click', selector, waitMs: 50 });
+    try {
+      await resize(482);
+      await ev(`openLivePreview({ html: '# Example', title: 'long-project-notes-for-the-review-team.md', artifactKey:'menu-test' })`);
+      for (const width of [482, 320, 390]) {
+        await resize(width);
+        const layout = await ev(`(() => {
+          const bar = document.querySelector('.preview-bar');
+          const rect = bar.getBoundingClientRect();
+          const close = bar.querySelector('[data-preview-close]').getBoundingClientRect();
+          return [bar.scrollWidth <= bar.clientWidth, rect.height <= 55,
+            close.right <= innerWidth && close.width > 0, document.querySelector('.preview-tabs').offsetHeight];
+        })()`);
+        assert.deepEqual(layout, [true, true, true, 0], 'preview toolbar at ' + width);
+      }
+      await click('.preview-picker summary');
+      await click('[data-preview-vp="mobile"]');
+      assert.equal(await ev('document.querySelector(".preview-picker summary").dataset.hint'), 'Viewport · Mobile');
+      assert.ok(await ev('document.querySelector(".artifact-stage").classList.contains("vp-mobile")'));
+      await click('.preview-more summary');
+      assert.deepEqual(await ev(`[...document.querySelectorAll('.preview-more button')].filter(b=>b.offsetWidth).map(b=>b.dataset.previewExport || b.textContent.trim())`), ['Run Auto-QA', 'Console 0', 'Save file', 'pdf', 'png']);
+      await pool.act(sid, { action: 'press', key: 'Escape', waitMs: 60 });
+      assert.deepEqual(await ev('[artifactDockState.open, document.querySelector(".preview-more").open, document.activeElement.matches(".preview-more summary")]'), [true, false, true]);
+      await click('.preview-more summary');
+      await click('[data-preview-console]');
+      assert.ok(await ev('artifactDockState.consoleOpen && !document.querySelector(".preview-more").open'));
+      await click('[data-artifact-mode="code"]');
+      assert.equal(await ev('artifactDockState.viewMode'), 'code');
+      await click('[data-artifact-mode="preview"]');
+      await click('[data-preview-fullscreen]');
+      assert.equal(await ev('document.querySelector("[data-preview-fullscreen]").dataset.hint'), 'Exit fullscreen');
+      await click('[data-preview-fullscreen]');
+      await click('[data-preview-close]');
+      assert.equal(await ev('artifactDockState.open'), false);
+    } finally {
+      await ev('closeArtifactDock()');
+      await pool.sessions.get(sid).send('Emulation.clearDeviceMetricsOverride');
+    }
+  });
+
   await t.test('preview tabs switch, close and clear when leaving the chat', async () => {
     await ev('document.querySelectorAll("dialog[open]").forEach(d => d.close())');
     await ev(`openLivePreview({html:'<!doctype html><h1>First build</h1>',title:'first.html',artifactKey:'first'})`);
     await ev(`openLivePreview({html:'<!doctype html><h1>Second build</h1>',title:'second.html',artifactKey:'second'})`);
     assert.equal(await ev('document.querySelectorAll(".preview-tab").length'), 2);
+    assert.ok(await ev('document.querySelector(".preview-tabs").offsetHeight > 0 && !document.querySelector(".preview-name").offsetWidth'));
     await pool.act(sid, { action: 'click', selector: '[data-preview-tab="first"]' }, { privacy: { localOnly: false } });
     for(let i=0;i<100 && await ev('artifactDockState.key') !== 'first';i++) await new Promise(r=>setTimeout(r,25));
     assert.equal(await ev('artifactDockState.key'), 'first');

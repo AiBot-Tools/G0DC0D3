@@ -2279,3 +2279,111 @@ body.browser-open.sidebar-collapsed .browser-dock { grid-column: 2; }
 .preview-tab[aria-selected="true"] { color: var(--text); background: var(--panel-raised); border-radius: 6px 0 0 6px; }
 .preview-tab-close { flex: 0 0 28px; width: 28px; padding: 4px; }
 .preview-tab:focus-visible, .preview-tab-close:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+
+/* Live preview uses the dock width, even when the main window is wide. */
+.artifact-dock { container: preview-dock / inline-size; }
+.preview-bar {
+  position: relative;
+  z-index: 4;
+  flex-wrap: nowrap;
+  gap: 3px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border-color: var(--line-subtle);
+}
+.preview-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-inline: 4px 7px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: .8125rem;
+  font-weight: 550;
+}
+.preview-tabs[hidden], .preview-bar:has(+ .preview-tabs:not([hidden])) .preview-name { display: none; }
+.preview-bar:has(+ .preview-tabs:not([hidden])) > :first-child + * { margin-inline-end: auto; }
+.preview-bar .artifact-mode-switch { flex: none; margin-right: 5px; border-color: var(--line-subtle); }
+.preview-bar .artifact-mode-btn { min-height: 24px; font-size: .75rem; font-weight: 500; padding: 2px 9px; }
+.preview-bar .artifact-mode-btn svg { display: none; }
+@container preview-dock (min-width: 431px) {
+  .preview-bar .artifact-mode-btn[data-hint-edge]::after { display: none; }
+}
+.preview-bar svg { width: 16px; height: 16px; flex: none; }
+.preview-bar details { flex: none; }
+.preview-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  background: transparent;
+  list-style: none;
+  vertical-align: middle;
+}
+.preview-tool::-webkit-details-marker { display: none; }
+.preview-tool:hover, .preview-tool:focus-visible, .preview-bar details[open] summary,
+.preview-tool[aria-pressed="true"] { color: var(--text); background: var(--panel-raised); }
+.preview-tool[aria-pressed="true"][data-preview-inspect] { color: var(--signal); background: var(--panel-raised); }
+.preview-options {
+  position: absolute;
+  top: calc(100% - 3px);
+  right: 74px;
+  width: min(178px, calc(100% - 86px));
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+  background: var(--panel-raised);
+  max-height: calc(100dvh - 70px);
+  overflow-y: auto;
+  z-index: 12;
+}
+.preview-picker .preview-options { right: min(142px, calc(100% - 190px)); }
+.preview-options button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 6px;
+  font-size: .8rem;
+}
+.preview-options button:is(:hover,:focus-visible,[aria-pressed="true"],[aria-expanded="true"]) {
+  background: var(--bg);
+  color: var(--text);
+}
+.preview-options button:disabled { opacity: .6; }
+.preview-options small { margin-left: auto; font-variant-numeric: tabular-nums; }
+.preview-options hr { border: 0; border-top: 1px solid var(--line); margin: 4px 5px; }
+.preview-more:has(button:disabled, .has-errors) summary::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+.preview-more:has(.has-errors) summary::before { background: var(--red); }
+.preview-more .has-errors small { color: var(--red); }
+@container preview-dock (max-width: 430px) {
+  .preview-bar { gap: 1px; padding-inline: 6px; }
+  .preview-bar .artifact-mode-btn { padding: 3px 7px; }
+  .preview-bar .artifact-mode-btn svg { display: block; }
+  .preview-bar .artifact-mode-btn span { display: none; }
+}
+@container preview-dock (max-width: 355px) {
+  .preview-bar .preview-tool { width: 27px; }
+  .preview-bar .artifact-mode-switch { margin-right: 1px; }
+  .preview-name { margin-inline: 2px 3px; }
+}

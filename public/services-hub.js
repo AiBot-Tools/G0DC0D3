@@ -431,7 +431,6 @@ function updateHeaderServicesBadge() {
     label.textContent = liveCount ? String(liveCount) : 'Connect';
     dot.className = `svc-dot ${liveCount ? 'svc-connected' : 'svc-signin'}`;
     const tip = liveCount ? `${liveCount} AI provider${liveCount === 1 ? '' : 's'} online — click to manage` : 'Connect an AI API key, CLI login, or local model';
-    btn?.setAttribute('title', tip);
     btn?.setAttribute('aria-label', tip);
     return;
   }
@@ -441,7 +440,6 @@ function updateHeaderServicesBadge() {
   if (summary.githubAuthenticated && summary.githubAccount) parts.push(`gh @${summary.githubAccount}`);
   label.textContent = aiCount > 0 ? String(aiCount) : 'Connect';
   const tip = aiCount > 0 ? `${parts.join(' · ')} — click to manage` : 'Connect an AI API key, CLI login, or local model';
-  btn?.setAttribute('title', tip);
   btn?.setAttribute('aria-label', tip);
   dot.className = `svc-dot ${aiCount > 0 ? 'svc-connected' : 'svc-signin'}`;
 }
@@ -1078,8 +1076,8 @@ function syncSecurityPostureChrome(privacyData = null) {
     headerAirgap.classList.toggle('is-net-full', shellNetOn);
     const networkLabel = isAirgap ? 'Local Only' : isPrivate ? 'Private' : 'Privacy';
     setText('#header-network-label', networkLabel);
-    headerAirgap.title = networkLabel + ' · Review private mode, cloud, web and shell access';
-    headerAirgap.setAttribute('aria-label', headerAirgap.title);
+    headerAirgap.dataset.hint = isAirgap ? 'Privacy · Local only' : isPrivate ? 'Privacy · Private mode on' : 'Privacy';
+    headerAirgap.setAttribute('aria-label', headerAirgap.dataset.hint + ' · Review cloud, web and shell access');
     const rules = activeTask?.permissionRules ?? state.permissions?.rules;
     const label = typeof permissionSummary === 'function' ? permissionSummary(rules) : 'Loading…';
     setText('#net-pop-rules', 'Tool approvals · ' + label + (activeTask?.permissionRules ? ' · This chat' : ' · Global'));
@@ -1092,13 +1090,9 @@ function syncSecurityPostureChrome(privacyData = null) {
     headerShell.classList.toggle('is-shell-off', !shellEnabled);
     headerShell.setAttribute('aria-pressed', String(shellEnabled));
     setText('#header-shell-label', shellEnabled ? (shellNetOn ? 'Shell+Net' : 'Shell') : 'Shell off');
-    headerShell.title = !state.executionAvailable
-      ? 'Sandboxed shell unavailable on this host'
-      : shellEnabled
-        ? (shellNetOn
-          ? 'Sandboxed Shell ON (with network) — click to turn off, right-click for network options'
-          : 'Sandboxed Shell ON (network off) — click to turn off, right-click for network options')
-        : 'Sandboxed Shell OFF — click to enable (remembered for new chats)';
+    headerShell.dataset.hint = !shellEnabled ? 'Shell · Off' : shellNetOn ? 'Shell · Network on' : 'Shell · Network off';
+    headerShell.setAttribute('aria-label', 'Toggle sandboxed shell' + (shellEnabled && shellNetOn ? ' with network access' : ''));
+    headerShell.setAttribute('aria-description', 'Right-click or Shift-click for network options.');
   }
   const webToggle = $('#net-pop-web');
   if (webToggle) {

@@ -24,7 +24,6 @@
   const chamberNoteDraftKey = (sectionId, scope = chamberDraftScope()) => `${scope}::${sectionId}`;
   let activeTemplateId = null;
   let forceShowLaunchpad = false;
-  let openedFromSidebar = false;
 
 
   let isOpenState = false;
@@ -1318,7 +1317,6 @@
   }
 
   function open(options = {}) {
-    if (!isOpenState) openedFromSidebar = Boolean(options.fromSidebar);
     const dock = ensureShell();
     if (!dock) return;
     // Hide all other right-hand docks cleanly so split-screen never collides
@@ -1379,7 +1377,7 @@
     document.body.classList.remove('conclave-open');
     updateHeaderBadge();
     if (wasInDock) {
-      const sidebar = openedFromSidebar && document.getElementById('conclave-sidebar-btn');
+      const sidebar = document.getElementById('conclave-sidebar-btn');
       (sidebar && sidebar.getClientRects().length && !sidebar.closest('[inert]') ? sidebar : document.getElementById('conclave-toggle-btn'))?.focus();
     }
   }

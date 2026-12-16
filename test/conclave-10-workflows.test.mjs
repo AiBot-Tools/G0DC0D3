@@ -167,8 +167,8 @@ test('Conclave UX Launchpad: 6 generalized starter agents, 10 diverse long-form 
       expression: `(() => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); return true; })()`
     });
 
-    // Open Conclave directly via header button -> Standby Launchpad appears immediately!
-    await pool.act(sid, { action: 'click', selector: '#conclave-toggle-btn' }, { privacy: { localOnly: false } });
+    // Open Conclave directly via sidebar button -> Standby Launchpad appears immediately!
+    await pool.act(sid, { action: 'click', selector: '#conclave-sidebar-btn' }, { privacy: { localOnly: false } });
     await ready('[data-workflow-mode="custom"]');
     // Legacy roster/template flows remain available under Custom team.
     await pool.act(sid, { action: 'click', selector: '[data-workflow-mode="custom"]' });
