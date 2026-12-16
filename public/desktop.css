@@ -819,11 +819,12 @@ body:not(:has(#task-workspace.hidden)) .app-header .header-context {
   font-variant-numeric: tabular-nums;
   font-weight: 520;
 }
-#inspector-toggle { margin-inline-start: 14px; }
+/* Together with the 4px toolbar gap, leave 10px on each side of the 1px divider. */
+#inspector-toggle { margin-inline-start: 17px; }
 #inspector-toggle::before {
   content: "";
   position: absolute;
-  inset-inline-start: -10px;
+  inset-inline-start: -12px;
   top: 50%;
   transform: translateY(-50%);
   width: 1px;
