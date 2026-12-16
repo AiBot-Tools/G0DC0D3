@@ -75,6 +75,8 @@ export function createVeniceCatalog(providers, fetchCatalog = fetch, privacySett
         const supportsReasoning = Boolean(spec.capabilities?.supportsReasoning);
         const supportsFunctionCalling = Boolean(spec.capabilities?.supportsFunctionCalling);
         const modelMetadata = { constraints, fetchedAt:new Date().toISOString(),
+          supportsVideoInput: spec.capabilities?.supportsVideoInput === true,
+          supportsAudioInput: spec.capabilities?.supportsAudioInput === true,
           supportsReasoning: Boolean(supportsReasoning),
           supportsFunctionCalling: Boolean(supportsFunctionCalling),
           ...(Number.isInteger(spec.availableContextTokens) && spec.availableContextTokens > 0 ? { contextWindow: spec.availableContextTokens } : {}),

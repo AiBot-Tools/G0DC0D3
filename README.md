@@ -71,6 +71,15 @@ Open **Settings → General → Review setup** to revisit these choices. **Take 
 
 Global rules apply to chats that inherit them. Check **Run details** for the active model, chat overrides, command network and supervisor. Open **Privacy & access** for site restrictions, custom rules and data controls. Connecting an account does not attach a project or grant shell access.
 
+### Attachments and Venice models
+
+Choose a model beside the composer or open **Settings → Models & connections → Catalog**. Search by model name, Audio or Video. Select **Use** to change the primary model. **Outage backup** is a separate choice.
+
+- Attach up to 32 documents. Text and code can be up to 1 GiB each and PDFs up to 100 MiB each. The message shares two million characters across your instructions and extracted text. Large files may be excerpted again to fit the model. Attach a project for full-file access.
+- Attach up to 16 media files. PNG, JPEG, GIF and WebP sources can be up to 100 MiB each. Godmode resizes large images and enforces a 4 MiB encoded limit per image.
+- On compatible Venice models, send original MP4, MOV, MPEG or WebM video and MP3, WAV, M4A, AAC, OGG, FLAC or AIFF audio. Up to three videos and about 24 MiB of clips fit when sent without images. All media share 32 MiB after encoding. Individual providers may enforce smaller limits.
+- Original clips include any embedded metadata. They go directly to the selected model through the normal provider request. Choose a single compatible model for clips. Automatic routing is skipped for new chats with clips. The usual privacy restrictions still apply.
+
 ### Private mode
 
 Open the shield in the top bar and turn on **Private mode**. Godmode pauses active work and limits chats, fallbacks and background requests to two destinations.

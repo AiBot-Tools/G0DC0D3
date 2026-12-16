@@ -563,6 +563,15 @@ function getOrderedChatModels({ includeCatalog = false } = {}) {
 }
 window.getOrderedChatModels = getOrderedChatModels;
 
+function modelMediaLabels(p) {
+  const meta = catalogId(p.id) || p.catalogProvider === 'venice' ? p.modelMetadata :
+    (p.id === state.veniceConnectionId || p.id?.startsWith('venice:')) ? veniceCatalog.models.find(m => m.model === p.model)?.modelMetadata : null;
+  return [meta?.supportsVideoInput && 'Video', meta?.supportsAudioInput && 'Audio'].filter(Boolean);
+}
+function modelMatchesQuery(p, query) {
+  return !query || [p.label, p.name, p.model, p.id, ...modelMediaLabels(p)].join(' ').toLowerCase().includes(query);
+}
+
 function renderModelPicker() {
   if (!$('#model-picker').open) return;
   const task = pickerTask();
@@ -574,6 +583,7 @@ function renderModelPicker() {
   const rawQuery = $('#model-picker-search').value.trim();
   const query = rawQuery.toLowerCase();
   const models = selectableModels(task);
+  const needs = pickerCustomSelect ? [] : clipRequirements();
   // Keep the actual active connection visible even when a catalog alias exists.
   if (selected && !models.some(p => p.id === selected)) {
     const active = providerById(selected);
@@ -607,6 +617,7 @@ function renderModelPicker() {
   }
   const prioMode = window.G0DModelPriority?.activeMode?.(task) || 'godmode';
   const rank = p => {
+    if (needs.length && needs.every(label => modelMediaLabels(p).includes(label))) return -10000;
     const customRank = window.G0DModelPriority?.rankOf?.(prioMode, p.id) || 0;
     if (customRank < 0) return customRank;
     if (p.id === selected) return -3;
@@ -621,7 +632,7 @@ function renderModelPicker() {
   };
   models.sort((a,b) => rank(a) - rank(b) || (iqOf(b) - iqOf(a)) || (a.label || a.id).localeCompare(b.label || b.id));
   const scoped = pickerProviderFilter === 'all' ? models : models.filter(p => pickerBucketOf(p) === pickerProviderFilter);
-  const matched = scoped.filter(p => `${p.label || ''} ${p.name || ''} ${p.model || ''} ${p.id}`.toLowerCase().includes(query));
+  const matched = scoped.filter(p => modelMatchesQuery(p, query));
   // If OpenRouter is connected and the user typed a custom org/model slug not yet listed, offer 1-click add.
   if (!task?.fixtureId && openrouterCatalog.connected && /^[a-zA-Z0-9][a-zA-Z0-9._-]+\/[a-zA-Z0-9][a-zA-Z0-9:._/+~-]{0,120}$/.test(rawQuery)) {
     const exactExists = matched.some(p => p.model?.toLowerCase() === query && p.id?.startsWith('openrouter:'));
@@ -681,6 +692,7 @@ function renderModelPicker() {
     const airgapBlocked = ineligibleReason === 'Airgap blocked';
     const cleanZdr = meta?.zdr?.label && !/custom endpoint/i.test(meta.zdr.label) ? meta.zdr.label : '';
     const rawDetail = [
+      ...modelMediaLabels(p),
       connection,
       airgapBlocked ? 'Airgap blocked' : '',
       !airgapBlocked ? ineligibleReason : '',
@@ -722,13 +734,16 @@ function renderModelPicker() {
       : query
         ? '<p class="model-picker-empty">No matching models. Try another name.</p>'
         : '<p class="model-picker-empty">Add an API key, local model or connected app to get started.</p>';
-  const disconnected = !pickerLoading && !pickerCustomSelect && !models.length && !query && !openrouterCatalog.connected;
+  const disconnected = !pickerLoading && !pickerCustomSelect && !models.length && !query && !openrouterCatalog.connected && !veniceCatalog.connected;
   $('#model-picker').classList.toggle('needs-connection', disconnected);
   const manage = $('#model-picker-manage');
   manage.textContent = disconnected ? 'Connect a provider' : 'Manage models';
   if (disconnected && document.activeElement === $('#model-picker-search')) manage.focus();
   const resultsEl = $('#model-picker-results');
-  const nextPickerHtml = pickerModels.length ? rowsHtml + overflowNote : emptyPickerHtml;
+  const warning = veniceCatalog.connected && veniceCatalog.warning && ['all','venice'].includes(pickerProviderFilter);
+  const retry = state.privacy?.settings?.localOnly ? '' : `<button type="button" class="text-button" data-venice-retry ${veniceRefreshing ? 'disabled' : ''}>${veniceRefreshing ? 'Refreshing…' : 'Retry'}</button>`;
+  const notice = warning ? `<p class="model-picker-note" role="status">${escapeHTML(veniceCatalog.warning)} ${retry}</p>` : '';
+  const nextPickerHtml = notice + (pickerModels.length ? rowsHtml + overflowNote : notice && !query ? '' : emptyPickerHtml);
   if (resultsEl && resultsEl.dataset.lastHtml !== nextPickerHtml) {
     const prevScroll = resultsEl.scrollTop;
     resultsEl.dataset.lastHtml = nextPickerHtml;
@@ -738,7 +753,7 @@ function renderModelPicker() {
   highlightPickerModel(Math.max(0, pickerModels.findIndex(p => p.id === previous)));
   positionModelPicker();
   // Reveal the selection before a user's first scroll can move the list.
-  if (initialRender) resultsEl?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  if (initialRender && !needs.length) resultsEl?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
 }
 
 let pickerCustomSelect = null;
@@ -948,30 +963,49 @@ async function selectModel(id, {scope = pickerScope, backup} = {}) {
   }
 }
 
+async function resolveCatalogSelection(entry) {
+  if (!entry.catalogAdd) return entry.id;
+  routeBusy = true;
+  if ($('#model-picker').open) renderModelPicker();
+  if ($('#settings-dialog')?.open) renderVeniceCatalog();
+  try {
+    const result = await api('/api/providers/models', {
+      method: 'POST',
+      body: JSON.stringify({ provider: entry.catalogProvider || 'openrouter', models: [entry.model] })
+    });
+    const targetId = result.added?.[0] || entry.id;
+    if (Array.isArray(result.connectedApiProviders)) state.connectedApiProviders = result.connectedApiProviders;
+    await refresh();
+    if (entry.catalogProvider === 'openrouter') await loadOpenRouterCatalog();
+    else if (entry.catalogProvider === 'venice') await loadVeniceCatalog();
+    else if (Object.hasOwn(directCatalogs, entry.catalogProvider)) await loadDirectProviderCatalog(entry.catalogProvider);
+    return targetId;
+  } finally {
+    routeBusy = false;
+  }
+}
+
+$('#venice-refresh')?.addEventListener('click', () => loadVeniceCatalog(true));
+$('#venice-list')?.addEventListener('click', async event => {
+  const button = event.target.closest('[data-venice-use]');
+  if (!button || button.disabled || routeBusy) return;
+  const scope = settingsTaskId;
+  const task = settingsTask();
+  const entry = selectableModels(task).find(p => p.id === button.dataset.veniceUse);
+  if (!entry || modelEligibilityReason(entry, task) || modelSelectionLock(task)) return;
+  try {
+    const id = await resolveCatalogSelection(entry);
+    if (settingsTaskId === scope && $('#settings-dialog').open) await selectModel(id, { scope });
+  } catch (error) { setModelFeedback(error.message, true); }
+  finally { renderVeniceCatalog(); }
+});
+
 async function choosePickerModel(id) {
   setText('#model-picker-error','');
   try {
-    let targetId = id;
     const entry = pickerModels.find(p => p.id === id);
-    if (entry?.catalogAdd && entry.model) {
-      routeBusy = true;
-      setText('#model-picker-note', `Adding ${entry.model}…`);
-      renderModelPicker();
-      try {
-        const result = await api('/api/providers/models', {
-          method: 'POST',
-          body: JSON.stringify({ provider: entry.catalogProvider || 'openrouter', models: [entry.model] })
-        });
-        targetId = result.added?.[0] || id;
-        if (Array.isArray(result.connectedApiProviders)) state.connectedApiProviders = result.connectedApiProviders;
-        await refresh();
-        if (entry.catalogProvider === 'openrouter') await loadOpenRouterCatalog();
-        else if (entry.catalogProvider === 'venice') await loadVeniceCatalog();
-        else if (Object.hasOwn(directCatalogs, entry.catalogProvider)) await loadDirectProviderCatalog(entry.catalogProvider);
-      } finally {
-        routeBusy = false;
-      }
-    }
+    if (routeBusy || (entry && (modelEligibilityReason(entry, pickerTask()) || modelSelectionLock(pickerTask())))) return;
+    const targetId = entry?.catalogAdd && entry.model ? await resolveCatalogSelection(entry) : id;
     if (pickerTempSaveTimer) {
       clearTimeout(pickerTempSaveTimer);
       pickerTempSaveTimer = null;
@@ -1024,6 +1058,7 @@ $('#model-picker').addEventListener('keydown', event => {
   }
 });
 $('#model-picker-results').addEventListener('click', event => {
+  if (event.target.closest('[data-venice-retry]')) return loadVeniceCatalog(true);
   const pinBtn = event.target.closest('[data-picker-pin]');
   if (pinBtn) {
     event.stopPropagation();

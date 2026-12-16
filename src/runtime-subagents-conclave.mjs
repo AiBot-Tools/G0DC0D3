@@ -1,4 +1,5 @@
 /* Extracted Runtime domain module: RuntimeSubagentsConclaveMixin */
+import { queuedMedia } from './attachment-limits.mjs';
 import { teamCorrection } from './conclave-threads.mjs';
 import { randomUUID } from 'node:crypto';
 import { resolve, sep } from 'node:path';
@@ -220,7 +221,7 @@ export class RuntimeSubagentsConclaveMixin {
             deferredMessages: rest,
             pendingProviders: null,
             status: 'queued',
-            ...(Array.isArray(nextAttachments) && nextAttachments.length ? { attachments: nextAttachments } : {}),
+            attachments: queuedMedia(finished.attachments, nextAttachments),
           };
           this.store.updateTask(taskId, () => proposed, 'user.messages.applied', {
             ids: [nextMsg.id],

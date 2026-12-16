@@ -8,6 +8,7 @@ import { validateTool } from '../src/tool-schema.mjs';
 import { buildContext } from '../src/context-builder.mjs';
 import { Store } from '../src/store.mjs';
 import { Broker } from '../src/broker.mjs';
+import { attachmentLimits, queuedMedia } from '../src/attachment-limits.mjs';
 import { validateMessage, messageCharLimit, validateAttachments } from '../src/runtime-helpers.mjs';
 
 test('decideTurnAction breaks runaway research/inspection loops with zero file writes', () => {
@@ -198,4 +199,13 @@ test('sixteen images are accepted while encoded individual and combined sizes st
   const large = { ...image, dataUrl: image.dataUrl + 'A'.repeat(3 * 1024 * 1024) };
   assert.throws(() => validateAttachments(Array(11).fill(large)), /32 MB combined/);
   assert.throws(() => validateAttachments([{ ...image, dataUrl: large.dataUrl + 'A'.repeat(1024 * 1024) }]), /4 MB/);
+});
+
+test('queued text keeps existing images without forwarding previous video or audio', () => {
+  const image = {mediaType:'image/png', dataUrl:'data:image/png;base64,AAAA'};
+  const clips = Object.entries(attachmentLimits.clipTypes).map(([ext,mediaType]) =>
+    validateAttachments([{name:'sample.'+ext,mediaType,dataUrl:'data:'+mediaType+';base64,AAAA'}])[0]);
+  assert.deepEqual(queuedMedia([image,...clips],[]),[image]);
+  assert.deepEqual(queuedMedia(clips,null),[]);
+  assert.deepEqual(queuedMedia([image],clips.slice(0,2)),clips.slice(0,2));
 });

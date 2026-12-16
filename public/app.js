@@ -896,15 +896,18 @@ function renderComposer() {
     : task?.codeWorkspace ? 'Follow up, or type /build to propose an edit…' : 'Follow up…';
   const dictating = Boolean(window.G0DDictation?.isActive?.());
   const hasPayload = Boolean(input.value.trim() || composerAttachments.length || composerFileAttachments.length || dictating);
+  const needs = clipRequirements();
+  const mediaIssue = clipIssue(task, needs);
+  if (needs.length) updateAttachmentNotice(mediaIssue);
   const canStop = Boolean(task && ACTIVE.has(task.status) && !task.draining && !isCrewBusy(task) && !hasPayload && !busy && online);
   const sendBtn = $('#composer-send');
   if (sendBtn) {
     sendBtn.dataset.composerStop = canStop ? '1' : '';
     sendBtn.classList.toggle('is-stop-mode', canStop);
-    sendBtn.disabled = canStop ? Boolean(actionBusy) : (attachmentReads > 0 || !online || loading || task?.draining || task?.sourceBusy || sourceActionBusy || isCrewBusy(task) || cancelled || busy || (Boolean(selectedId) && actionBusy) || !hasPayload);
+    sendBtn.disabled = canStop ? Boolean(actionBusy) : (attachmentReads > 0 || Boolean(mediaIssue) || !online || loading || task?.draining || task?.sourceBusy || sourceActionBusy || isCrewBusy(task) || cancelled || busy || (Boolean(selectedId) && actionBusy) || !hasPayload);
     const sendLabel = canStop ? 'Stop generation' : busy ? 'Sending message' : queueing ? ($('#composer-delivery')?.value === 'steer' ? 'Steer current turn' : $('#composer-delivery')?.value === 'parallel' ? 'Run parallel sidecar' : 'Queue next message') : 'Send message';
     sendBtn.setAttribute('aria-label', sendLabel);
-    sendBtn.title = canStop ? 'Stop current turn (Esc)' : sendLabel;
+    sendBtn.title = canStop ? 'Stop current turn (Esc)' : mediaIssue || sendLabel;
     sendBtn.setAttribute('aria-busy', String(busy));
     const iconMode = canStop ? 'stop' : 'send';
     if (sendBtn.dataset.iconMode !== iconMode) {
@@ -949,7 +952,7 @@ function renderComposer() {
   }
   const curEffort = activeEffort(task);
   const effortTag = { fast: 'Fast', medium: 'Med', high: 'High', max: 'Max' }[curEffort] || '';
-  const ultraAutoSingle = !task && !race && state.router?.mode === 'auto_route' && preferred;
+  const ultraAutoSingle = !needs.length && !task && !race && state.router?.mode === 'auto_route' && preferred;
   const baseModelDisplay = race
     ? `${race.models?.length || 2} Conclave writers`
     : pendingNextLabel

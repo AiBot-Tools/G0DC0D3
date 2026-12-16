@@ -1,6 +1,6 @@
 /* Shared pure helpers and status constants for Runtime domain modules. */
 import { attachmentLimits, messageCharLimit } from './attachment-limits.mjs';
-import { isCatalogModel } from './venice-catalog.mjs';
+import { isCatalogModel, veniceEndpoint } from './venice-catalog.mjs';
 import { join, sep } from 'node:path';
 import { promises as fs, constants as fsConstants } from 'node:fs';
 import { snapshotWorkspace } from './broker.mjs';
@@ -22,23 +22,43 @@ export function reconcileTodosForStatus(todos, status, blockerCode = null) {
 export const catalogWaitKey = 'venice:direct-chat';
 export const fault = (code, message) => Object.assign(new Error(message), { code });
 export const taskSnapshot = workspace => snapshotWorkspace(workspace, { expectedRoot: workspace });
+// Check the resolved provider, never capability claims supplied by a client.
+export function assertClipSupport(attachments, provider, race) {
+  for (const item of attachments || []) {
+    const video = item.mediaType?.startsWith('video/');
+    if (!video && !item.mediaType?.startsWith('audio/')) continue;
+    if (race) throw fault('INVALID_ATTACHMENT', 'Choose one model to send audio or video. Turn off Conclave Race first.');
+    const capability = video ? 'supportsVideoInput' : 'supportsAudioInput';
+    if (provider?.baseUrl !== veniceEndpoint || provider.protocol !== 'openai-chat' || provider.modelMetadata?.[capability] !== true)
+      throw fault('INVALID_ATTACHMENT', 'Select a Venice model labeled ' + (video ? 'Video' : 'Audio') + ' for this attachment.');
+  }
+}
+
 export function validateAttachments(raw) {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw fault('INVALID_ATTACHMENT', 'Attachments must be an array.');
-  if (raw.length > attachmentLimits.images) throw fault('INVALID_ATTACHMENT', `At most ${attachmentLimits.images} images per message.`);
-  let total = 0;
-  const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+  if (raw.length > attachmentLimits.images) throw fault('INVALID_ATTACHMENT', `At most ${attachmentLimits.images} images or media files per message.`);
+  let total = 0, videos = 0;
+  const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', ...Object.values(attachmentLimits.clipTypes)]);
   return raw.map((item, idx) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw fault('INVALID_ATTACHMENT', `Attachment ${idx} must be an object.`);
     const mediaType = String(item.mediaType || '').toLowerCase();
-    if (!allowedTypes.has(mediaType)) throw fault('INVALID_ATTACHMENT', 'Supported image types: PNG, JPEG, WebP, GIF.');
+    if (!allowedTypes.has(mediaType)) throw fault('INVALID_ATTACHMENT', 'Unsupported attachment type.');
     const dataUrl = typeof item.dataUrl === 'string' ? item.dataUrl : '';
-    total += dataUrl.length;
-    if (total > attachmentLimits.totalImageMB * 1024 * 1024) throw fault('INVALID_ATTACHMENT', 'Encoded images exceed 32 MB combined.');
-    if (dataUrl.length > attachmentLimits.imageMB * 1024 * 1024 || !/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) {
-      throw fault('INVALID_ATTACHMENT', 'Each image attachment must be a valid base64 data URL up to 4 MB.');
-    }
-    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 120) : `image-${idx + 1}`;
+    const image = mediaType.startsWith('image/');
+    if (mediaType.startsWith('video/') && ++videos > attachmentLimits.videos)
+      throw fault('INVALID_ATTACHMENT', 'At most three videos per message.');
+    const prefix = `data:${mediaType};base64,`;
+    // The 32 MiB budget includes image headers as before. Reserve the small
+    // clip headers separately so a 24 MiB source fits exactly after encoding.
+    total += dataUrl.length - (image ? 0 : prefix.length);
+    if (total > attachmentLimits.totalImageMB * 1024 * 1024) throw fault('INVALID_ATTACHMENT', 'Encoded media exceed 32 MB combined.');
+    if (image && dataUrl.length > attachmentLimits.imageMB * 1024 * 1024)
+      throw fault('INVALID_ATTACHMENT', 'Each encoded image must fit within 4 MB.');
+    if (!dataUrl.startsWith(prefix) || dataUrl.length === prefix.length || !/^[A-Za-z0-9+/]+={0,2}$/.test(dataUrl.slice(prefix.length))
+      || (!image && (dataUrl.length - prefix.length) % 4 !== 0))
+      throw fault('INVALID_ATTACHMENT', 'Expected a base64 attachment matching its media type.');
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 120) : `${image ? 'image' : 'media'}-${idx + 1}`;
     return { name, mediaType, dataUrl };
   });
 }
@@ -52,7 +72,7 @@ export function checkMessageLimit(followups) {
   const activeFollowups = (Array.isArray(followups) ? followups : []).filter(f => f?.source !== 'import');
   const hasAttachments = activeFollowups.some(f => typeof f?.message === 'string' && f.message.includes('<attached_file '));
   const byteLimit = hasAttachments ? 12 * 1024 * 1024 : 8 * 1024 * 1024;
-  // Measure only the text follow-up payload; binary image attachments are validated separately by validateAttachments.
+  // Measure only the text follow-up payload; binary media attachments are validated separately by validateAttachments.
   const textOnly = activeFollowups.map(f => (f && typeof f === 'object' ? (({ attachments: _omit, ...rest }) => rest)(f) : f));
   if (activeFollowups.length > 500 || Buffer.byteLength(JSON.stringify(textOnly)) > byteLimit) throw fault('MESSAGE_LIMIT', 'This task has reached its follow-up context limit. Start a new task for additional requirements.');
 }

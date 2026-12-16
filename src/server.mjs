@@ -46,7 +46,7 @@ import { resolveWorkflow, listWorkflows, WORKFLOW_NAMES } from './workflows.mjs'
 import { PERMISSION_PRESETS } from './permissions.mjs';
 import { createPreviewRegistry } from './preview.mjs';
 import { Worker } from 'node:worker_threads';
-import { attachmentLimits, messageBytes } from './attachment-limits.mjs';
+import { attachmentLimits, hasClips, messageBytes } from './attachment-limits.mjs';
 import { promptNeedsLiveTools } from './ultra-router.mjs';
 import { loadDotEnv } from './env-loader.mjs';
 import { handleNorthStarRoutes } from './routes/northstar.mjs';
@@ -174,8 +174,16 @@ function outcomeFor(task,runtime) {
   }
   return taskOutcome(task);
 }
+// The UI shows clip names. Do not echo full recordings on every task refresh.
+function displayMedia(items) {
+  return items.map(a => /^(audio|video)\//.test(a.mediaType) ? {name:a.name, mediaType:a.mediaType} : a);
+}
 function publicTask(task,runtime) {
   const {initialSnapshot,approvedOnceCall,recentToolCalls,...rest} = task;
+  if (hasClips(rest.attachments)) rest.attachments = displayMedia(rest.attachments);
+  for (const field of ['pendingMessages','deferredMessages']) {
+    if (rest[field]?.length) rest[field] = rest[field].map(m => hasClips(m.attachments) ? {...m,attachments:displayMedia(m.attachments)} : m);
+  }
   const draining = !['running','recovering','verifying'].includes(task.status)&&Boolean(runtime?.runs.has(task.id)||runtime?.broker.locks.has(task.id));
   const liveRun = Boolean(runtime?.runs.has(task.id));
   const statusView = deriveTaskStatusView(task, {
@@ -753,7 +761,7 @@ export async function createApp({dataDir=process.env.G0D_DATA_DIR || path.join(p
           delete body.workflow;
         }
         const routerSettings = runtime.getRouterSettings();
-        const useAutoRouter = !body.answerRace && (routerSettings.mode === 'auto_route' || routerSettings.mode === 'auto_arena');
+        const useAutoRouter = !hasClips(body.attachments) && !body.answerRace && (routerSettings.mode === 'auto_route' || routerSettings.mode === 'auto_arena');
         let routingReceipt = null;
         if (useAutoRouter && typeof body.objective === 'string' && body.objective.trim()) {
           await catalog.list().catch(() => {});

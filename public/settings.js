@@ -2371,6 +2371,7 @@ $('#unified-catalog-pills')?.addEventListener('click', event => {
 });
 $('#unified-catalog-search')?.addEventListener('input', event => {
   const q = event.target.value || '';
+  renderVeniceCatalog();
   for (const p of CATALOG_PROVIDERS) {
     if (!p.filterId) continue;
     const input = $(`#${p.filterId}`);
@@ -2396,6 +2397,7 @@ function selectModelsSubtab(subtab) {
     el.classList.toggle('model-subtab-hidden', el.dataset.modelSubtab !== modelsSubtab);
   });
   if (modelsSubtab === 'connections') refreshAcpStatus();
+  else renderVeniceCatalog();
   syncUnifiedCatalogBar();
   let emptyEl = $('#models-catalog-empty');
   if (modelsSubtab === 'catalog') {

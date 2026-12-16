@@ -1,3 +1,4 @@
+import { attachmentLimits } from './attachment-limits.mjs';
 import { artifactInstructions } from './artifact-checks.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -581,7 +582,9 @@ function truncateForInspector(value, depth = 0) {
   if (value && typeof value === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      if (SENSITIVE_HEADER_RE.test(k) || /secret|password|api_?key|token/i.test(k)) {
+      if (k === 'input_audio' || k === 'video_url') {
+        out[k] = '[media omitted]';
+      } else if (SENSITIVE_HEADER_RE.test(k) || /secret|password|api_?key|token/i.test(k)) {
         out[k] = '[REDACTED]';
       } else {
         out[k] = truncateForInspector(v, depth + 1);
@@ -778,7 +781,9 @@ export function inferProviderTier({ id, baseUrl, model, tier } = {}) {
 
 function formatUserContent(protocol, text, attachments = []) {
   const images = Array.isArray(attachments) ? attachments.filter(a => typeof a?.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')) : [];
-  if (!images.length) return text;
+  const clips = protocol === 'openai-chat' && Array.isArray(attachments)
+    ? attachments.filter(a => /^(audio|video)\//.test(a?.mediaType)) : [];
+  if (!images.length && !clips.length) return text;
   if (protocol === 'anthropic') {
     return [
       ...images.map(img => ({
@@ -796,6 +801,11 @@ function formatUserContent(protocol, text, attachments = []) {
   }
   return [
     ...images.map(img => ({ type: 'image_url', image_url: { url: img.dataUrl } })),
+    ...clips.map(clip => {
+      if (clip.mediaType.startsWith('video/')) return { type: 'video_url', video_url: { url: clip.dataUrl } };
+      const format = Object.keys(attachmentLimits.clipTypes).find(ext => attachmentLimits.clipTypes[ext] === clip.mediaType);
+      return { type: 'input_audio', input_audio: { format, data: clip.dataUrl.slice(clip.dataUrl.indexOf(',') + 1) } };
+    }),
     { type: 'text', text }
   ];
 }
@@ -1081,7 +1091,7 @@ export class HttpProvider {
     choice.continueChat = (context, partialText, signal, opts = {}) => {
       const msgs = catalogMessages(context);
       const supportsVision = choice.modelMetadata?.supportsVision !== false;
-      const attachments = supportsVision ? context.task?.attachments : null;
+      const attachments = supportsVision ? context.task?.attachments : context.task?.attachments?.filter(a => !a.mediaType.startsWith('image/'));
       if (Array.isArray(attachments) && attachments.length && msgs.length) {
         const lastIdx = msgs.findLastIndex(m => m.role === 'user' && typeof m.content === 'string');
         if (lastIdx >= 0) msgs[lastIdx] = { ...msgs[lastIdx], content: formatUserContent('openai-chat', msgs[lastIdx].content, attachments) };
@@ -1120,7 +1130,7 @@ export class HttpProvider {
     const aliases = tools ? toolAliases(tools) : null;
     const msgs = catalogMessages(tools ? { ...context, tools } : context, { enableTools: Boolean(tools), aliases });
     const supportsVision = choice.modelMetadata?.supportsVision !== false;
-    const attachments = supportsVision ? context.task?.attachments : null;
+    const attachments = supportsVision ? context.task?.attachments : context.task?.attachments?.filter(a => !a.mediaType.startsWith('image/'));
     if (Array.isArray(attachments) && attachments.length && msgs.length) {
       const lastIdx = msgs.findLastIndex(m => m.role === 'user' && typeof m.content === 'string');
       if (lastIdx >= 0) msgs[lastIdx] = { ...msgs[lastIdx], content: formatUserContent('openai-chat', msgs[lastIdx].content, attachments) };

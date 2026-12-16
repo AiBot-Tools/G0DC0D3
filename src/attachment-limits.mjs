@@ -1,10 +1,27 @@
 // Published with /api/state so the composer and all message paths share limits.
 export const attachmentLimits = Object.freeze({
+  // Original clips share the existing encoded request budget with images.
+  clipMB: 24, videos: 3,
+  clipTypes: Object.freeze({
+    mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mpeg: 'video/mpeg', mpg: 'video/mpeg',
+    mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg',
+    flac: 'audio/flac', aiff: 'audio/aiff', aif: 'audio/aiff',
+  }),
   documents: 32, images: 16, textMB: 1024, mediaMB: 100,
   messageChars: 2_000_000, imageMB: 4, totalImageMB: 32,
 });
 
-// Base64 images plus worst-case JSON escaping of the attached text.
+export function hasClips(items) {
+  return Array.isArray(items) && items.some(a => /^(audio|video)\//.test(a?.mediaType));
+}
+
+// Keep the existing image context for queued instructions. Original audio
+// and video belong only to the turn the owner attached them to.
+export function queuedMedia(previous, next) {
+  return next?.length ? next : (previous || []).filter(a => a.mediaType?.startsWith('image/'));
+}
+
+// Base64 media plus worst-case JSON escaping of the attached text.
 export const messageBytes = (attachmentLimits.totalImageMB + 16) * 1024 * 1024;
 export function messageCharLimit(message, base = 250000) {
   return typeof message === 'string' && message.includes('<attached_file ')

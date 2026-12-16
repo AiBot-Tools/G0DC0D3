@@ -1,4 +1,4 @@
-import { attachmentLimits } from './attachment-limits.mjs';
+import { attachmentLimits, queuedMedia } from './attachment-limits.mjs';
 import { NativeSessions } from './native-sessions.mjs';
 import { runAnswerRace, validateAnswerRace } from './answer-race.mjs';
 import { cleanInstantTitle } from './title-gen.mjs';
@@ -43,7 +43,7 @@ import { AUTO_COMPACT_MIN_CALL_GAP, AUTO_COMPACT_MIN_NEW_SUBSTANTIVE, AUTO_COMPA
 import { hasEnabledMcpServersSync } from './mcp-registry.mjs';
 import { defaultPolicy, effectiveTurnTimeoutMs, normalizePolicy, normalizeExecution, normalizeChecks, normalizePersona, EFFORT_LEVELS, normalizeEffort, normalizeContextMode, extractFileWrites, formatTranscript, extractFileMentions, buildContext } from './context-builder.mjs';
 import { OutboundAuditLog, checkProviderPrivacyAllowed, environmentSecrets, allowsMemoryContext, allowsTaskLearning, allowsCrossChatRecall } from './privacy.mjs';
-import { active, terminal, turnFinished, reconcileTodosForStatus, catalogWaitKey, fault, taskSnapshot, validateAttachments, messageCharLimit, checkMessageLimit, withFollowups } from './runtime-helpers.mjs';
+import { active, terminal, turnFinished, reconcileTodosForStatus, catalogWaitKey, fault, taskSnapshot, validateAttachments, assertClipSupport, messageCharLimit, checkMessageLimit, withFollowups } from './runtime-helpers.mjs';
 import { attachRuntimeMixin } from './runtime-helpers.mjs';
 import { RuntimeSubagentsConclaveMixin } from './runtime-subagents-conclave.mjs';
 import { RuntimeRecoveryMixin } from './runtime-recovery.mjs';
@@ -255,6 +255,8 @@ export class Runtime {
     this.validateCatalogRoute(providerIds, input.workspaceKind);
     if (!Array.isArray(providerIds) || !providerIds.length || providerIds.some(id => typeof id !== 'string' || !this.selectedProvider(id, input.workspaceKind))) throw fault('INVALID_PROVIDER', 'Select at least one configured provider.');
     const targetProviders = [...new Set([...providerIds, ...(answerRace?.models || [])])].map(id => this.selectedProvider(id, input.workspaceKind)).filter(Boolean);
+    const attachments = validateAttachments(input.attachments);
+    assertClipSupport(attachments, targetProviders[0], answerRace);
     const sanitizedGen = sanitizeParametersForProviders(targetProviders, input.generation || {});
     if (typeof input.workspace !== 'string') throw fault('INVALID_TASK', 'Workspace path is required.');
     const workspace = await fs.realpath(resolve(input.workspace));
@@ -294,7 +296,7 @@ export class Runtime {
       todos: Array.isArray(input.todos) ? input.todos : [],
       pendingApproval: null,
       permissionRules,
-      attachments: validateAttachments(input.attachments),
+      attachments,
       recentToolCalls: [],
       ...(input.ultraplinian ? { ultraplinian: true } : {}),
       routing: { primaryId: providerIds[0], cooldowns: {}, primaryReturnUsed: false, contributions: {} },
@@ -875,7 +877,7 @@ export class Runtime {
           pendingProviders: null,
           pendingApproval: null,
           status: 'queued',
-          ...(Array.isArray(msgAttachments) && msgAttachments.length ? { attachments: msgAttachments } : {}),
+          attachments: queuedMedia(current.attachments, msgAttachments),
         };
         const deferredProvider = this.selectedProvider(proposed.providerId, proposed.workspaceKind);
         const buildQueuedContext = candidateTask => this._buildDispatchContext(id, { task: { ...candidateTask, eventSeq: current.eventSeq + 2 }, snapshot, provider: deferredProvider });
@@ -1000,7 +1002,7 @@ export class Runtime {
       ...withFollowups(baseTask, [...(task.followups || []), ...additions]),
       pendingMessages: [],
       ...(pendingRoute ? { pendingProviders: null } : {}),
-      ...(queuedAttachments.length ? { attachments: queuedAttachments } : {}),
+      attachments: queuedMedia(task.attachments, validateAttachments(queuedAttachments)),
     };
     // Preflight the complete new contract before atomically consuming the queue.
     const pendingProvider = this.selectedProvider(proposed.providerId, proposed.workspaceKind);
@@ -1055,6 +1057,7 @@ export class Runtime {
     return false;
   }
   async _turn(provider, context, parentSignal, timeoutMs, profile, onDelta, taskId = null) {
+    assertClipSupport(context.task?.attachments, provider, context.task?.answerRace);
     const child = new AbortController();
     let timer;
     let rejectAbort;

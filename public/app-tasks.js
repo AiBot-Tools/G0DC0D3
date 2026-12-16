@@ -1831,15 +1831,23 @@ async function startConversation(raw, message = raw.trim()) {
 }
 
 function openModels() {
-  if (!selectedId && !liveProviders().length) {
+  if (!selectedId && !liveProviders().length && !state.veniceConnectionId) {
     return openSettings('models', { subtab: 'connections' });
   }
   return openModelPicker(selectedId, $('#composer-model'));
 }
+let veniceRefreshing = false;
 async function loadVeniceCatalog(force = false) {
+  if (force) {
+    if (veniceRefreshing) return;
+    veniceRefreshing = true;
+    renderVeniceCatalog();
+    if ($('#model-picker')?.open) renderModelPicker();
+  }
   try {
     veniceCatalog = await api('/api/providers/venice-models' + (force ? '?refresh=1' : ''));
-  } catch (error) { veniceCatalog = {...veniceCatalog, warning:error.message}; }
+  } catch (error) { veniceCatalog = {...veniceCatalog, connected:Boolean(state.veniceConnectionId), stale:true, warning:error.message}; }
+  finally { if (force) veniceRefreshing = false; }
   renderVeniceCatalog();
   if ($('#model-picker')?.open) renderModelPicker();
   if ($('#settings-dialog')?.open) renderModelSettings();
@@ -1852,9 +1860,12 @@ function renderVeniceCatalog() {
   const task = typeof settingsTask === 'function' ? settingsTask() : (settingsTaskId ? selectedData?.task : null);
   renderRaceOptions(task);
   const saved = task ? taskProviders(task) : newConversationProviders();
-  const primary = task?.providerId || saved[0];
+  const primary = task?.pendingProviders?.[0] || task?.providerId || saved[0];
   const backup = $('#venice-backup');
-  section.hidden = !veniceCatalog.connected || (task && task.workspaceKind !== 'conversation');
+  section.hidden = !veniceCatalog.connected;
+  $('#venice-backup-options').hidden = !catalogId(primary) || Boolean(task?.pendingProviders?.length);
+  $('#venice-refresh').disabled = veniceRefreshing || Boolean(state.privacy?.settings?.localOnly);
+  $('#venice-refresh').textContent = veniceRefreshing ? 'Refreshing…' : 'Refresh catalog';
   const backups = veniceCatalog.models.filter(m => m.id !== primary);
   const key = JSON.stringify(backups.map(m => [m.id,m.label]));
   if (settingsListContents.get(backup) !== key) {
@@ -1864,6 +1875,23 @@ function renderVeniceCatalog() {
   backup.value = backups.some(m => m.id === saved[1]) ? saved[1] : '';
   backup.disabled = routeBusy || !catalogId(primary) || Boolean(modelSelectionLock(task));
   setText('#venice-count', [veniceCatalog.models.length + ' models available', veniceCatalog.warning].filter(Boolean).join(' · '));
+  if (section.hidden || !$('#settings-dialog')?.open || modelsSubtab !== 'catalog') return;
+  const list = $('#venice-list');
+  const query = $('#unified-catalog-search').value.trim().toLowerCase();
+  const lock = modelSelectionLock(task);
+  const rows = selectableModels(task).filter(m => (catalogId(m.id) || m.catalogProvider === 'venice' || m.id === state.veniceConnectionId || m.id.startsWith('venice:')) && modelMatchesQuery(m, query));
+  const html = rows.map(m => {
+    const current = m.id === primary;
+    const reason = lock || modelEligibilityReason(m, task);
+    const label = m.label || m.model;
+    const detail = [m.model, ...modelMediaLabels(m), reason].filter(Boolean).join(' · ');
+    return `<div class="openrouter-row${current ? ' is-added' : ''}"><div class="openrouter-row-info"><strong>${escapeHTML(label)}</strong><small>${escapeHTML(detail)}</small></div>
+      <button type="button" class="button button-secondary openrouter-row-btn" data-venice-use="${escapeHTML(m.id)}" aria-label="${current ? 'Selected' : 'Use'} ${escapeHTML(label)}" ${current || reason || routeBusy ? 'disabled' : ''}>${current ? 'Selected' : 'Use'}</button></div>`;
+  }).join('') || '<p class="field-help">' + (query ? 'No matching Venice models.' : 'No Venice models available under the current settings.') + '</p>';
+  if (settingsListContents.get(list) !== html) {
+    list.innerHTML = html;
+    settingsListContents.set(list, html);
+  }
 }
 async function loadOpenRouterCatalog(force = false) {
   if (force) {

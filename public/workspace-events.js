@@ -987,7 +987,31 @@ function addComposerDocument(name, text, meta, excerpt = false) {
   return true;
 }
 
-function updateAttachmentNotice() {
+function clipTypeFor(file, limits) {
+  const ext = file.name?.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+  if (Object.hasOwn(limits.clipTypes, ext)) return limits.clipTypes[ext];
+  return Object.values(limits.clipTypes).includes(file.type) ? file.type : '';
+}
+function readMediaFile(file, mediaType) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: (file.name || 'attachment').slice(0,120), mediaType, dataUrl: String(reader.result) });
+    reader.onerror = () => reject(new Error('Could not read ' + file.name));
+    reader.readAsDataURL(file.slice(0, file.size, mediaType));
+  });
+}
+function clipRequirements() {
+  return [...new Set(composerAttachments.flatMap(a => a.mediaType.startsWith('video/') ? ['Video'] : a.mediaType.startsWith('audio/') ? ['Audio'] : []))];
+}
+function clipIssue(task, needs) {
+  if (!needs.length) return '';
+  if (task ? task.answerRace : RecoveryUI.preferences().answerRace) return 'Turn off Conclave Race and choose one model for audio or video.';
+  const id = task?.pendingProviders?.[0] || task?.providerId || newConversationProviders()[0];
+  const model = providerById(id);
+  if (model && needs.every(label => modelMediaLabels(model).includes(label)) && !modelEligibilityReason(model, task)) return '';
+  return 'Choose a Venice model labeled ' + needs.join(' and ') + ' to send this file.';
+}
+function updateAttachmentNotice(issue = null) {
   const note = $('#composer-attachment-notice');
   if (!note) return;
   const files = composerFileAttachments;
@@ -995,7 +1019,9 @@ function updateAttachmentNotice() {
   const partial = plan.filter(b => b.file.excerpt || b.length < b.file.content.length).length;
   const hint = partial ? `${partial} of ${files.length} documents excerpted. Open a project for full-file access.` :
     plan.some(b => b.length > 25000) || files.length > 1 ? 'Large files may be excerpted to fit the model’s context.' : '';
-  note.textContent = attachmentReads ? 'Preparing attachments…' : hint;
+  const needs = clipRequirements();
+  const mediaHint = needs.length ? (issue ?? clipIssue(selectedId ? selectedData?.task : null, needs)) || 'Original media will be sent to the selected model.' : '';
+  note.textContent = attachmentReads ? 'Preparing attachments…' : [mediaHint, hint].filter(Boolean).join(' ');
   note.classList.toggle('hidden', !note.textContent);
 }
 
@@ -1013,7 +1039,7 @@ function renderComposerAttachments() {
   tray.classList.toggle('hidden', !total);
   if (!total) { tray.innerHTML = ''; renderComposer(); return; }
   const imgChips = composerAttachments.map((att, idx) =>
-    `<span class="attachment-chip" role="listitem"><img class="attachment-thumb" src="${escapeHTML(att.dataUrl)}" alt="${escapeHTML(att.name)}"><span class="attachment-name">${escapeHTML(att.name)}</span><button type="button" class="icon-button attachment-remove" data-remove-attachment="${idx}" aria-label="Remove ${escapeHTML(att.name)}">×</button></span>`
+    `<span class="attachment-chip" role="listitem">${att.mediaType.startsWith('image/') ? `<img class="attachment-thumb" src="${escapeHTML(att.dataUrl)}" alt="${escapeHTML(att.name)}">` : `<span class="attachment-file-size">${att.mediaType.startsWith('audio/') ? 'Audio' : 'Video'}</span>`}<span class="attachment-name">${escapeHTML(att.name)}</span><button type="button" class="icon-button attachment-remove" data-remove-attachment="${idx}" aria-label="Remove ${escapeHTML(att.name)}">×</button></span>`
   );
   const fileChips = composerFileAttachments.map((f, idx) =>
     `<span class="attachment-chip attachment-file-chip" role="listitem"><span class="attachment-file-icon" aria-hidden="true">▤</span><span class="attachment-name" title="${escapeHTML(f.name)}">${escapeHTML(f.name)}</span><span class="attachment-file-size">${escapeHTML(f.meta || '')}</span><button type="button" class="icon-button attachment-remove" data-remove-file-attachment="${idx}" aria-label="Remove ${escapeHTML(f.name)}">×</button></span>`
@@ -1026,13 +1052,7 @@ async function encodeImageAttachment(file) {
   const allowed = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
   const mediaType = allowed.has(file.type) ? file.type : 'image/png';
   if (mediaType === 'image/gif' && file.size <= 2 * 1024 * 1024) {
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error('Could not read image.'));
-      reader.readAsDataURL(file);
-    });
-    return { name: (file.name || 'pasted.gif').slice(0, 120), mediaType, dataUrl };
+    return readMediaFile(file, mediaType);
   }
   // Avoid creating a second, base64 copy of a large source image.
   const url = URL.createObjectURL(file);
@@ -1072,19 +1092,30 @@ async function addComposerFiles(fileList, sourceLabel = '') {
       if (!current()) break;
       const image = /^image\/(png|jpeg|webp|gif)$/i.test(file.type);
       const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
-      const maxMB = image || pdf ? limits.mediaMB : limits.textMB;
+      const clip = image || pdf ? '' : clipTypeFor(file, limits);
+      if (clip && !file.size) { toast(file.name + ' is empty.'); continue; }
+      if (!image && !pdf && !clip && (/^(video|audio)\//.test(file.type) || /\.(?:avi|mkv|wmv|m4v|opus|wma|docx?|xlsx?|pptx?|zip|rar|7z|gz)$/i.test(file.name))) {
+        toast(file.name + ' is unsupported. Try MP4, MP3, PDF or plain text.');
+        continue;
+      }
+      const maxMB = clip ? limits.clipMB : image || pdf ? limits.mediaMB : limits.textMB;
       if (file.size > maxMB * 1024 * 1024) { toast(`${file.name} exceeds the ${maxMB} MB limit.`); continue; }
-      if (image ? composerAttachments.length >= limits.images : composerFileAttachments.length >= limits.documents) {
-        toast(image ? `Up to ${limits.images} images per message.` : `Up to ${limits.documents} documents per message.`);
+      if ((image || clip) ? composerAttachments.length >= limits.images : composerFileAttachments.length >= limits.documents) {
+        toast(image || clip ? `Up to ${limits.images} media files per message.` : `Up to ${limits.documents} documents per message.`);
         continue;
       }
       try {
-        if (image) {
-          const encoded = await encodeImageAttachment(file);
+        if (image || clip) {
+          const encoded = clip ? await readMediaFile(file, clip) : await encodeImageAttachment(file);
           if (!current()) break;
-          const bytes = composerAttachments.reduce((sum, item) => sum + item.dataUrl.length, encoded.dataUrl.length);
-          if (composerAttachments.length >= limits.images || encoded.dataUrl.length > limits.imageMB * 1024 * 1024 || bytes > limits.totalImageMB * 1024 * 1024) {
-            toast(`${file.name} won’t fit. Remove an image or reduce its size.`);
+          if (clip.startsWith('video/') && composerAttachments.filter(a => a.mediaType.startsWith('video/')).length >= limits.videos) {
+            toast(`Up to ${limits.videos} videos per message.`);
+            continue;
+          }
+          const bytes = [...composerAttachments, encoded].reduce((sum, item) => sum + item.dataUrl.length -
+            (item.mediaType.startsWith('image/') ? 0 : item.dataUrl.indexOf(',') + 1), 0);
+          if (composerAttachments.length >= limits.images || (!clip && encoded.dataUrl.length > limits.imageMB * 1024 * 1024) || bytes > limits.totalImageMB * 1024 * 1024) {
+            toast(`${file.name} won’t fit. Remove a file or reduce its size.`);
             continue;
           }
           composerAttachments.push(encoded);
@@ -1098,7 +1129,7 @@ async function addComposerFiles(fileList, sourceLabel = '') {
           const prefix = file.slice(0, limits.messageChars * 4);
           const text = await prefix.text();
           if (!current()) break;
-          if (text.includes('\u0000')) { toast(`${file.name} appears to be binary. Attach images, PDFs or text files.`); continue; }
+          if (text.includes('\u0000')) { toast(`${file.name} appears to be an unsupported binary file.`); continue; }
           const size = file.size >= 1024 ** 3 ? (file.size / 1024 ** 3).toFixed(1) + ' GB' : file.size >= 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(0.1, file.size / 1024).toFixed(1)} KB`;
           if (!addComposerDocument(file.name || 'file.txt', text, size, file.size > prefix.size)) continue;
         }
