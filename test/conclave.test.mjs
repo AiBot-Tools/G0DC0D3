@@ -291,7 +291,20 @@ test('first-use Conclave keeps both briefs until acceptance and offers setup act
   await waitForBrowserState(pool, sid, "document.querySelector('#settings-dialog').open", 'connection settings');
   const run = expression => pool.evaluate(sid, { expression });
   await run("document.querySelector('#settings-dialog').close(); true");
-  await click('[data-workflow-mode="crew"]', 0);
+  // The catalog refresh after closing Settings can finish in the middle of
+  // a real click. Chromium drops it if the pressed button gets replaced.
+  const point = await run(`(() => {
+    const button = document.querySelector('[data-workflow-mode="crew"]');
+    button.scrollIntoView({block:'nearest', behavior:'instant'});
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return JSON.stringify({ x: x + width / 2, y: y + height / 2 });
+  })()`);
+  const mouse = type => pool.sessions.get(sid).send('Input.dispatchMouseEvent', {
+    type, ...JSON.parse(point.result), button: 'left', clickCount: 1,
+  });
+  await mouse('mousePressed');
+  try { await run('window.G0DConclaveWorkflows.refresh().then(() => true)'); }
+  finally { await mouse('mouseReleased'); }
   await waitForBrowserState(pool, sid, "Boolean(document.querySelector('[data-crew-project]'))", 'project setup action');
   await click('[data-crew-project]', 0);
   await waitForBrowserState(pool, sid, "document.querySelector('#create-dialog').open && document.querySelector('#create-form .verify-add').checkVisibility()", 'project checks');

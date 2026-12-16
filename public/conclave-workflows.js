@@ -218,16 +218,17 @@
     if (!host) return;
     const launch = document.getElementById('conclave-launch-btn');
     if (launch instanceof HTMLButtonElement && !launch.disabled) launch.textContent = needsConnection() ? 'Connect model' : 'Launch Conclave';
-    const tabs = { guided: 'Guided', crew: 'Coding crew', custom: 'Custom team' };
-    host.innerHTML = `<div class="cwf-tabs" role="group" aria-label="Conclave setup">${Object.entries(tabs).map(([id, name]) =>
-      `<button type="button" data-workflow-mode="${id}" aria-pressed="${mode === id}">${name}</button>`).join('')}</div>`;
-    if (mode === 'crew') { host.innerHTML += crewPanel(); filterModels(); return; }
-    if (mode === 'custom') return;
+    for (const button of host.querySelectorAll('[data-workflow-mode]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.workflowMode === mode));
+    }
+    const body = host.querySelector('[data-workflow-body]');
+    if (mode === 'crew') { body.innerHTML = crewPanel(); filterModels(); return; }
+    if (mode === 'custom') { body.replaceChildren(); return; }
     if (!preset || loadError) {
-      host.innerHTML += `<p class="cwf-status" role="status">${esc(loadError || 'Loading workflow…')}</p>${loadError ? '<button type="button" class="button button-quiet" data-workflow-refresh>Retry</button>' : ''}`;
+      body.innerHTML = `<p class="cwf-status" role="status">${esc(loadError || 'Loading workflow…')}</p>${loadError ? '<button type="button" class="button button-quiet" data-workflow-refresh>Retry</button>' : ''}`;
       return;
     }
-    host.innerHTML += `<div class="cwf-presets" role="group" aria-label="Workflow preset">${presets.map(p => `<button type="button" data-workflow-preset="${esc(p.id)}" aria-pressed="${p.id === preset.id}"><strong>${esc(p.name)}</strong><span>${esc(p.cost)}</span></button>`).join('')}</div>
+    body.innerHTML = `<div class="cwf-presets" role="group" aria-label="Workflow preset">${presets.map(p => `<button type="button" data-workflow-preset="${esc(p.id)}" aria-pressed="${p.id === preset.id}"><strong>${esc(p.name)}</strong><span>${esc(p.cost)}</span></button>`).join('')}</div>
       ${modelFilter(providers)}
       ${isTeam() ? `<p class="cwf-order">${esc(preset.order)}</p>${teamSetup()}` : `
       <div class="cwf-heading"><div><h4>${esc(preset.name)}</h4><p>${esc(preset.description)}</p><p>${esc(preset.useCase)}</p></div><button type="button" class="button button-quiet" data-workflow-reset>Reset layout</button></div>`}
@@ -277,6 +278,10 @@
     if (!element || element === host) return;
     resizeObserver?.disconnect();
     host = element;
+    // Keep the tabs mounted so async model refreshes preserve focus and clicks in progress.
+    const tabs = { guided: 'Guided', crew: 'Coding crew', custom: 'Custom team' };
+    host.innerHTML = `<div class="cwf-tabs" role="group" aria-label="Conclave setup">${Object.entries(tabs).map(([id, name]) =>
+      `<button type="button" data-workflow-mode="${id}">${name}</button>`).join('')}</div><div data-workflow-body></div>`;
     resizeObserver = new ResizeObserver(drawEdges);
     resizeObserver.observe(host);
     host.addEventListener('click', e => {
